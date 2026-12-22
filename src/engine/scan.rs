@@ -613,6 +613,7 @@ pub mod tests {
     #[cfg(unix)]
     mod unix {
         use super::*;
+        #[cfg(target_os = "linux")]
         use std::os::unix::ffi::OsStringExt;
         use std::os::unix::fs::{PermissionsExt, symlink};
 

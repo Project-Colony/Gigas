@@ -29,6 +29,7 @@ pub enum Refusal {
     /// This program uses it.
     InUse(String),
     /// The user has no right to take it out of its folder.
+    #[cfg_attr(not(unix), allow(dead_code, reason = "Windows says so when it moves"))]
     NotAllowed,
     /// The disk has no bin, or its bin cannot be used.
     NoBin(String),
@@ -70,6 +71,10 @@ impl Refusal {
 
 /// Why something stays in the bin.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "this system puts back from its own bin")
+)]
 pub enum PutBackError {
     /// It left the bin, or the bin has something else under its name.
     Gone,

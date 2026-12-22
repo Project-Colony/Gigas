@@ -6,7 +6,7 @@
 //! `iced::Task::run` turns into messages.
 
 pub mod analysis;
-mod background;
+pub mod background;
 pub mod bin;
 pub mod caches;
 pub mod disks;

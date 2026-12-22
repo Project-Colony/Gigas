@@ -1,15 +1,14 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod app;
-#[expect(
-    dead_code,
-    unused_imports,
-    reason = "no screen uses the engine yet: remove this with the first one"
-)]
+mod desktop;
 mod engine;
 mod i18n;
 mod logging;
 mod preferences;
+mod screens;
+mod ui;
+mod wording;
 
 use i18n::t_with;
 use std::ffi::OsString;
@@ -94,6 +93,17 @@ fn main() -> ExitCode {
         .theme(app::App::theme)
         .subscription(app::App::subscription)
         .default_font(colony_ui::ui_font())
+        .window(iced::window::Settings {
+            size: ui::look::DRAWN_FOR,
+            min_size: Some(iced::Size::new(360.0, 320.0)),
+            // What ties the window to its icon and to the user's window rules.
+            #[cfg(target_os = "linux")]
+            platform_specific: iced::window::settings::PlatformSpecific {
+                application_id: env!("CARGO_PKG_NAME").to_string(),
+                ..Default::default()
+            },
+            ..iced::window::Settings::default()
+        })
         .run();
 
     match result {

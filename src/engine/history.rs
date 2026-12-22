@@ -68,13 +68,6 @@ pub enum Change {
     Same,
 }
 
-impl Change {
-    /// Whether the folder is drawn as one that has grown.
-    pub fn is_growth(self) -> bool {
-        matches!(self, Self::Grown(_) | Self::Appeared)
-    }
-}
-
 impl History {
     /// An empty history.
     pub fn new(request: &Request) -> Self {

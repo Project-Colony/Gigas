@@ -8,7 +8,8 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/Project-Colony/Gigas"
 
 [dependencies]
-iced = "0.14.0"
+# advanced and canvas: the circle, the chart and the controls of src/ui.
+iced = { version = "0.14.0", features = ["advanced", "canvas"] }
 # The Colony theme, fonts, shared labels, paths and Preferences kit. It is
 # built on iced 0.14, so the two move together.
 colony-ui = "0.1.6"
@@ -21,6 +22,12 @@ dua-core = "7.1.0"
 # Moves to the system bin with a rename, or refuses. Called from
 # src/engine/bin/mod.rs only.
 dua-trash = "0.1.0"
+# Dates in the user's time zone, clock changes included.
+jiff = "1.1.1"
+# Opens a folder in the user's file manager. Called from src/desktop.rs only.
+open = "5.4.5"
+# The window that picks a folder, through the desktop portal on Linux.
+rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # Reads the system language on Linux, Windows and macOS for the Automatic
@@ -36,6 +43,18 @@ rustix = { version = "1.1.6", features = ["fs"] }
 # The disks of the systems without /proc/self/mountinfo.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 sysinfo = { version = "0.40.5", default-features = false, features = ["disk"] }
+
+[dev-dependencies]
+# Draws the window without a display, and clicks in it.
+iced_test = "0.14.0"
+# Saves the pictures of the window. The version iced_test uses.
+png = "0.18.1"
+
+# The pictures of the tests take minutes without it.
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

@@ -52,6 +52,26 @@ impl Rule {
         }
     }
 
+    /// The key of the sentence that says how much of a folder it is.
+    pub fn source_key(self) -> &'static str {
+        match self {
+            Self::CargoTarget => "cache_from_cargo_target",
+            Self::CargoRegistry => "cache_from_cargo_registry",
+            Self::NodeModules => "cache_from_node_modules",
+            Self::Npm => "cache_from_npm",
+            Self::Uv => "cache_from_uv",
+            Self::GoBuild => "cache_from_go_build",
+            Self::Ccache => "cache_from_ccache",
+            Self::Sccache => "cache_from_sccache",
+            Self::Paru => "cache_from_paru",
+            Self::Yay => "cache_from_yay",
+            Self::Thumbnails => "cache_from_thumbnails",
+            Self::Mesa => "cache_from_mesa",
+            Self::Nvidia => "cache_from_nvidia",
+            Self::SteamShaders => "cache_from_steam_shaders",
+        }
+    }
+
     /// The key of the sentence that says what happens once it is gone.
     pub fn consequence_key(self) -> &'static str {
         match self {
@@ -61,6 +81,14 @@ impl Rule {
             Self::Paru | Self::Yay => "cache_after_package",
             Self::Thumbnails => "cache_after_thumbnails",
             Self::Mesa | Self::Nvidia | Self::SteamShaders => "cache_after_shaders",
+        }
+    }
+
+    /// The key of a shorter one, for a small place.
+    pub fn remade_key(self) -> &'static str {
+        match self.consequence_key() {
+            "cache_after_build" => "cache_remade",
+            key => key,
         }
     }
 
@@ -391,7 +419,12 @@ mod tests {
             Nvidia,
             SteamShaders,
         ] {
-            for key in [rule.name_key(), rule.consequence_key()] {
+            for key in [
+                rule.name_key(),
+                rule.consequence_key(),
+                rule.remade_key(),
+                rule.source_key(),
+            ] {
                 assert_ne!(crate::i18n::t(key), key, "no text for {key}");
             }
         }

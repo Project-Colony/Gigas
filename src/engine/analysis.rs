@@ -181,7 +181,6 @@ mod tests {
         let path = second.request.root.join("a");
         let size = tree.node(tree.find(&path).unwrap()).size;
         let change = second.history.change(&path, size).unwrap();
-        assert!(change.is_growth());
         assert!(matches!(change, Change::Grown(by) if by >= 20 * MIB as u64));
         assert_eq!(second.history.points(&path).len(), 2);
     }

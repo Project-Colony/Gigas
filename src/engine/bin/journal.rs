@@ -117,6 +117,7 @@ impl Journal {
         self.change(|entries| entries.push(entry))
     }
 
+    #[cfg(unix)] // Elsewhere, the system's bin puts back.
     pub(super) fn remove(&self, trashed: &Path) -> io::Result<()> {
         self.change(|entries| entries.retain(|entry| entry.trashed != trashed))
     }

@@ -1,0 +1,4 @@
+# The tests that draw the window need no graphics card, and give the same
+# pictures everywhere.
+[env]
+ICED_TEST_BACKEND = "tiny-skia"
