@@ -165,6 +165,7 @@ fn choose<'a>(app: &'a App, look: &Look, width: f32, circle: bool) -> Element<'a
             // The largest first, as everywhere.
             let mut disks: Vec<_> = disks.iter().collect();
             disks.sort_by_key(|disk| std::cmp::Reverse(disk.space.map_or(0, |space| space.total)));
+            let is_compressed = disks.iter().any(|disk| disk.compressed);
             let lines = disks.into_iter().map(|disk| disk_line(disk, look, width));
             let key = if circle {
                 "or_a_disk_of_the_circle"
@@ -173,6 +174,8 @@ fn choose<'a>(app: &'a App, look: &Look, width: f32, circle: bool) -> Element<'a
             };
             content = content.push(says(key));
             content = content.push(iced::widget::Column::with_children(lines));
+            content = content
+                .push(is_compressed.then(|| words(look, t("compressed_disk"), 11.0, look.faint)));
         }
     }
     column![

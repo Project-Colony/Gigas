@@ -11,6 +11,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
          \x20 -V, --version  Print the version and exit",
     ),
     ("unknown_argument", "Unknown argument: {arg}"),
+    (
+        "no_display",
+        "{name} opens a window, and there is no display here. Start it from your desktop.",
+    ),
     // Under the name
     ("analysed_today", "Analysed at {time}"),
     ("analysed", "Analysed {day} at {time}"),
@@ -108,6 +112,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "nothing_ticked_first",
         "Tick what you no longer need. Everything goes through the bin.",
     ),
+    ("own_list_empty", "Your list of protected folders is empty."),
+    ("own_list_fill", "Add to it"),
     ("no_cache_here", "No known cache here."),
     ("no_cache", "No known cache in {folder}."),
     ("see_all_caches", "Look in the whole analysis"),
@@ -144,7 +150,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("moved_title_many", "{n} items are in the bin"),
     (
         "moved_after",
-        "Their space comes back when the bin is emptied.",
+        "The space comes back when the bin is emptied.",
     ),
     ("in_the_bin", "In the bin."),
     ("put_all_back", "Put back"),
@@ -196,6 +202,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("listing_disks", "Looking for the disks…"),
     ("no_disk", "No disk was found. Choose a folder."),
     ("disk_space", "{used} used, {free} free, {format}"),
+    (
+        "compressed_disk",
+        "On a compressed disk, the files can add up to more than the space used.",
+    ),
     ("choose_folder", "Choose a folder…"),
     ("last_folder", "Last folder: {path}"),
     ("pick_folder", "Choose a folder"),

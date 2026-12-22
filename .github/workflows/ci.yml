@@ -74,6 +74,10 @@ jobs:
           run --no-such-argument || code=$?
           [ "$code" -eq 2 ] || { echo "::error::an unknown argument exited $code, expected 2"; exit 1; }
 
+          code=0
+          run || code=$?
+          [ "$code" -eq 1 ] || { echo "::error::without a display it exited $code, expected 1"; exit 1; }
+
           [ -z "$(ls -A "$home")" ] || { echo "::error::a flag wrote to the home folder"; exit 1; }
 
   windows:

@@ -138,6 +138,8 @@ pub enum Message {
     /// Sent by the program's name, by the page's Close button and by Escape.
     TogglePreferences,
     Category(usize),
+    /// Opens the page on the list of protected folders.
+    ShowProtection,
     ToggleSection(&'static str),
     Preference(Change),
     Language(Language),
@@ -285,6 +287,10 @@ impl App {
                 self.notice = None;
             }
             Message::Category(index) => self.category = index,
+            Message::ShowProtection => {
+                self.preferences_open = true;
+                self.category = screens::preferences::PROTECTION;
+            }
             Message::ToggleSection(key) => {
                 if !self.expanded.remove(key) {
                     self.expanded.insert(key.to_string());

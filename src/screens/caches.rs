@@ -8,13 +8,13 @@ use crate::app::{App, Message, SIDE};
 use crate::engine::tree::NodeId;
 use crate::i18n::{t, t_with};
 use crate::ui::Look;
-use crate::ui::controls::{Tick, detail, one_line, outline, tick, words};
+use crate::ui::controls::{Tick, detail, link_in, links, one_line, outline, tick, words};
 use crate::ui::fit::measure;
 use crate::ui::rows::{Heights, Rows};
 use crate::wording;
 use iced::alignment::Vertical;
 use iced::widget::{Column, column, container, row, space};
-use iced::{Element, Length};
+use iced::{Element, Length, Padding};
 use std::path::Path;
 
 pub fn view<'a>(
@@ -74,10 +74,25 @@ pub fn view<'a>(
         Message::SideScrolled,
     );
     page.push(words(&look, t("nothing_ticked_first"), 13.0, look.muted))
+        .push(app.prefs.protected.is_empty().then(|| own_list(&look)))
         .push(list)
         .push(kept)
         .push(foot(&look, explorer.ticked().len(), explorer.ticked_gain()))
         .into()
+}
+
+/// Gigas cannot tell which caches the user wants to keep: their own list does.
+fn own_list<'a>(look: &Look) -> Element<'a, Message> {
+    let empty = container(words(look, t("own_list_empty"), 12.0, look.muted));
+    let empty = empty.padding(Padding::from([look.px(5.0), 0.0]));
+    let color = look.text_in(look.accent);
+    let fill = link_in(
+        look,
+        t("own_list_fill"),
+        color,
+        Some(Message::ShowProtection),
+    );
+    links(look, [empty.into(), fill.into()])
 }
 
 /// The heights of the lines: what is written in them differs.
@@ -233,12 +248,12 @@ mod tests {
             (name.replace('\\', "/"), above.to_path_buf())
         };
         assert_eq!(
-            split("/lin/Code/Shift/target"),
-            ("Shift/target".into(), "/lin/Code".into())
+            split("/ada/Code/Shift/target"),
+            ("Shift/target".into(), "/ada/Code".into())
         );
         assert_eq!(
-            split("/lin/.cache/Gigas-target"),
-            ("Gigas-target".into(), "/lin/.cache".into())
+            split("/ada/.cache/Gigas-target"),
+            ("Gigas-target".into(), "/ada/.cache".into())
         );
         assert_eq!(split("/target"), ("target".into(), "/".into()));
     }

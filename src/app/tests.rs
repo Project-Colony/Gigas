@@ -3,6 +3,7 @@ use super::demo::{HOME, NOW, app, app_with, explorer, guard, report, with_global
 use super::explorer::{CacheLine, Explorer, Stage, Step};
 use super::*;
 use crate::engine::scan::ScanError;
+use crate::engine::tree::{Found, Kind, Tree};
 use crate::preferences::tests::Folder;
 use colony_ui::FontSize;
 use iced::keyboard::key::{Code, Named, Physical};
@@ -235,8 +236,11 @@ fn what_can_go_is_grouped_and_leaves_out_what_is_protected() {
     named(&mut app, Named::Space);
     assert!(view(&app).ticked().is_empty());
 
+    send(&mut app, Message::ShowProtection);
+    assert!(app.preferences_open);
     app.entry = "~/.cache/colony-*".into();
     send(&mut app, Message::AddEntry);
+    send(&mut app, Message::TogglePreferences);
     assert!(app.entry.is_empty());
     assert!(matches!(app.side, Side::About), "the list may be wrong now");
     send(&mut app, Message::ShowCaches);
@@ -455,6 +459,43 @@ fn the_window_answers_to_the_mouse() {
         send(&mut app, Message::CloseSide);
         click(&mut app, Point::new(60.0, 40.0));
         assert!(app.preferences_open);
+    });
+}
+
+#[test]
+fn a_disk_left_out_is_read_when_the_user_asks() {
+    with_globals(|| {
+        let found = |name: &'static str, kind| Found {
+            name: name.as_ref(),
+            kind,
+            size: 0,
+            modified: 0,
+            seal: 0,
+        };
+        let mut tree = Tree::new(Path::new(HOME), found("ada", Kind::Folder));
+        tree.add(tree.root(), found("Disque externe", Kind::Mount));
+        tree.finish();
+        let mut report = report(false);
+        report.scan.tree = tree;
+        report.caches.clear();
+        let mut app = app_with(report);
+        app.data = Some("/nowhere/data".into());
+
+        let asked: Vec<_> = {
+            let mut window = Simulator::with_size(settings(), app.window, app.view());
+            window.click("Analyser aussi").unwrap();
+            window.into_messages().collect()
+        };
+        for message in asked {
+            send(&mut app, message);
+        }
+        let Screen::Reading(reading) = &app.screen else {
+            panic!("it reads");
+        };
+        assert_eq!(
+            reading.request.enter,
+            [Path::new(HOME).join("Disque externe")]
+        );
     });
 }
 

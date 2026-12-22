@@ -13,6 +13,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
          \x20 -V, --version  Affiche la version et quitte",
     ),
     ("unknown_argument", "Argument inconnu\u{a0}: {arg}"),
+    (
+        "no_display",
+        "{name} ouvre une fenêtre, et il n’y a pas d’écran ici. Lancez-le depuis votre bureau.",
+    ),
     // Under the name
     ("analysed_today", "Analysé à {time}"),
     ("analysed", "Analysé\u{a0}: {day} à {time}"),
@@ -110,6 +114,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "nothing_ticked_first",
         "Cochez ce dont vous n’avez plus besoin. Tout passe par la corbeille.",
     ),
+    (
+        "own_list_empty",
+        "Votre liste de dossiers protégés est vide.",
+    ),
+    ("own_list_fill", "La remplir"),
     ("no_cache_here", "Aucun cache connu ici."),
     ("no_cache", "Aucun cache connu dans {folder}."),
     ("see_all_caches", "Voir dans toute l’analyse"),
@@ -149,7 +158,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("moved_title_many", "{n} éléments sont dans la corbeille"),
     (
         "moved_after",
-        "Leur place revient quand la corbeille est vidée.",
+        "La place revient quand la corbeille est vidée.",
     ),
     ("in_the_bin", "Dans la corbeille."),
     ("put_all_back", "Remettre en place"),
@@ -204,6 +213,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("listing_disks", "Recherche des disques…"),
     ("no_disk", "Aucun disque trouvé. Choisissez un dossier."),
     ("disk_space", "{used} utilisés, {free} libres, {format}"),
+    (
+        "compressed_disk",
+        "Sur un disque compressé, le total des fichiers peut dépasser la place utilisée.",
+    ),
     ("choose_folder", "Choisir un dossier…"),
     ("last_folder", "Dernier dossier\u{a0}: {path}"),
     ("pick_folder", "Choisir un dossier"),

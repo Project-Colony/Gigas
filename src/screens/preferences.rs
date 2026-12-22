@@ -22,6 +22,9 @@ use iced::{Element, Length, Padding, border};
 const LANGUAGE_SECTION: &str = "language";
 const SHORTCUTS_SECTION: &str = "shortcuts";
 
+/// The place of Protection in the list of categories.
+pub const PROTECTION: usize = STANDARD_CATEGORIES.len();
+
 /// The field for the list of protected folders.
 pub const ENTRY: &str = "entry";
 
@@ -66,7 +69,7 @@ pub fn view<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
             .into(),
         1 => kit.appearance().into(),
         2 => kit.accessibility().into(),
-        3 => protection(app, &typo, look),
+        PROTECTION => protection(app, &typo, look),
         _ => about(app, &typo).into(),
     };
     let labels: Vec<&'static str> = STANDARD_CATEGORIES

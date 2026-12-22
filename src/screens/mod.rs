@@ -204,10 +204,10 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
             let state = State::new(app, explorer);
             let state_lines = f32::from(state.lines(look, width));
             let state = state.view(look, width);
-            let actions = actions(explorer, look, plan, Vec::new());
             let page = column![aligned(state, link_side)].spacing(gap);
             if plan.circle_fits && explorer.stage == Stage::Circle {
                 let circle = circle::of_folder(app, explorer, look, plan);
+                let actions = actions(explorer, look, plan, Vec::new());
                 let used = plan.box_height + 2.0 * NARROW_MARGIN + look.px(135.0);
                 let about = Size::new(width, plan.window.height - used);
                 page.push(aligned(boxed(circle).into(), 0.0))
@@ -217,16 +217,21 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
                     .into()
             } else {
                 let table = list::view(app, explorer, look, width);
-                let page = page
-                    .push(aligned(table, link_side).height(Length::Fill))
-                    .push(aligned(actions, link_side));
                 // The explanation scrolls, and goes away before the list does.
                 let line = list::line_height(look, explorer.stage);
                 let others = 2.0 * (NARROW_MARGIN + line) + look.px(150.0 + 26.0 * state_lines);
                 let about = (plan.window.height * 0.42)
                     .min(look.px(250.0))
                     .min(plan.window.height - others);
-                if about < look.px(60.0) {
+                let has_about = about >= look.px(60.0);
+                // What the explanation leads to stays within reach without it.
+                let caches = (!has_about)
+                    .then(|| (t("what_can_go").to_string(), false, Message::ShowCaches));
+                let actions = actions(explorer, look, plan, caches.into_iter().collect());
+                let page = page
+                    .push(aligned(table, link_side).height(Length::Fill))
+                    .push(aligned(actions, link_side));
+                if !has_about {
                     page.into()
                 } else {
                     let side = side(app, look, plan, Size::new(width, about));
