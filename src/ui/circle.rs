@@ -1,0 +1,796 @@
+//! The circle of the design: the folder in the centre, two rings around it,
+//! and the line that ties the chosen part to its explanation.
+//!
+//! It knows how to draw and what is under the pointer. What the parts are is
+//! the business of the screens.
+
+use super::fit::{fit, measure};
+use super::look::{Look, mix};
+use super::press::paint;
+use super::ring::{self, Move, Slice};
+use colony_ui::effects_enabled;
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::widget::{Tree, Widget, tree};
+use iced::advanced::{Clipboard, Shell, mouse, renderer};
+use iced::time::{Duration, Instant};
+use iced::widget::canvas::{self, Frame, LineCap, Path, Stroke};
+use iced::{Color, Element, Event, Font, Length, Point, Rectangle, Renderer, Size, Theme, touch};
+use iced::{alignment, window};
+use std::f32::consts::TAU;
+
+const MOVE: Duration = Duration::from_millis(280);
+const CHOOSE: Duration = Duration::from_millis(160);
+const SLIDE: Duration = Duration::from_millis(220);
+/// One turn of the light during an analysis.
+const TURN: Duration = Duration::from_millis(2600);
+
+/// How strong the parts are, by rank, as in the design.
+const FIRST_RING: [f32; 5] = [0.53, 0.41, 0.31, 0.235, 0.17];
+/// The second ring is a part of the colour of the first.
+const SECOND_RING: [f32; 3] = [0.72, 0.56, 0.40];
+
+/// A slice with what is written on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Arc<What> {
+    pub slice: Slice<What>,
+    pub name: String,
+    /// The amount and its unit.
+    pub size: (String, &'static str),
+    pub grown: bool,
+    /// How dark it is among those that did not grow, the first being 0.
+    pub shade: usize,
+    /// Out of the subject for now.
+    pub dimmed: bool,
+    /// What a click on it does.
+    pub hint: &'static str,
+}
+
+/// The texts in the centre.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Centre {
+    pub label: String,
+    pub size: (String, &'static str),
+    pub hint: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target<What> {
+    Centre,
+    Part(What),
+    /// What is too thin to be drawn, all together.
+    Rest,
+}
+
+/// Where the line goes, and which slice it starts from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Leader {
+    pub to: Point,
+    pub grown: bool,
+}
+
+type OnPress<'a, What, Message> = Box<dyn Fn(Target<What>) -> Option<Message> + 'a>;
+
+pub struct Circle<'a, What, Message> {
+    pub look: Look,
+    pub at: Point,
+    /// The size of the design's pixel.
+    pub unit: f32,
+    pub arcs: Vec<Arc<What>>,
+    /// The chosen slice.
+    pub chosen: Option<usize>,
+    /// The slice that comes out: the chosen one, or what explains it.
+    pub popped: Option<usize>,
+    pub centre: Centre,
+    /// What the centre shows while the pointer is on the rest.
+    pub rest: Centre,
+    pub leader: Option<Leader>,
+    /// A change of folder, with a number that tells it from the one before.
+    pub motion: Option<(u64, Move)>,
+    pub searching: bool,
+    pub on_press: OnPress<'a, What, Message>,
+}
+
+#[derive(Debug)]
+struct State<What> {
+    /// Nothing moves the first time the circle is drawn.
+    drawn: bool,
+    now: Instant,
+    hover: Option<Target<What>>,
+    pressed: Option<Target<What>>,
+    chosen: Option<What>,
+    chosen_at: Option<Instant>,
+    motion: Option<u64>,
+    moved_at: Option<Instant>,
+    /// Where the circle slides from.
+    from: Point,
+    at: Point,
+    slid_at: Option<Instant>,
+    size: Size,
+    started: Instant,
+}
+
+impl<What> Default for State<What> {
+    fn default() -> Self {
+        let now = Instant::now();
+        Self {
+            drawn: false,
+            now,
+            hover: None,
+            pressed: None,
+            chosen: None,
+            chosen_at: None,
+            motion: None,
+            moved_at: None,
+            from: Point::ORIGIN,
+            at: Point::ORIGIN,
+            slid_at: None,
+            size: Size::ZERO,
+            started: now,
+        }
+    }
+}
+
+impl<What> State<What> {
+    /// How far a movement is, from 0 to 1, slowing down at the end.
+    fn done(&self, since: Option<Instant>, lasts: Duration) -> f32 {
+        let Some(since) = since.filter(|_| effects_enabled()) else {
+            return 1.0;
+        };
+        let part = self.now.saturating_duration_since(since).as_secs_f32() / lasts.as_secs_f32();
+        1.0 - (1.0 - part.min(1.0)).powi(3)
+    }
+
+    fn centre(&self) -> Point {
+        let done = self.done(self.slid_at, SLIDE);
+        self.from + (self.at - self.from) * done
+    }
+}
+
+impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
+    /// Takes note of what changed since the last frame. Returns whether
+    /// something still moves.
+    fn follow(&self, state: &mut State<What>, size: Size, now: Instant) -> bool {
+        state.now = now;
+        let chosen = self.chosen.map(|index| self.arcs[index].slice.what);
+        let motion = self.motion.map(|(number, _)| number);
+        let moves = state.drawn && effects_enabled();
+        if state.chosen != chosen {
+            state.chosen = chosen;
+            state.chosen_at = moves.then_some(now);
+        }
+        if state.motion != motion {
+            state.motion = motion;
+            state.moved_at = moves.then_some(now);
+        }
+        if state.at != self.at {
+            // A window that changes size takes the circle along at once.
+            let slides = moves && state.size == size;
+            state.from = if slides { state.centre() } else { self.at };
+            state.at = self.at;
+            state.slid_at = slides.then_some(now);
+        }
+        state.size = size;
+        state.drawn = true;
+        state.done(state.chosen_at, CHOOSE) < 1.0
+            || state.done(state.moved_at, MOVE) < 1.0
+            || state.done(state.slid_at, SLIDE) < 1.0
+            || (self.searching && effects_enabled())
+    }
+
+    fn slices(&self) -> impl Iterator<Item = &Slice<What>> {
+        self.arcs.iter().map(|arc| &arc.slice)
+    }
+
+    fn target(&self, state: &State<What>, at: Option<Point>) -> Option<Target<What>> {
+        let offset = at? - state.centre();
+        let distance = offset.x.hypot(offset.y) / self.unit;
+        if distance <= ring::CENTRE {
+            return Some(Target::Centre);
+        }
+        let angle = ring::angle_of(offset.x, offset.y);
+        if let Some(index) = ring::hit(self.slices(), distance, angle) {
+            return Some(Target::Part(self.arcs[index].slice.what));
+        }
+        let (inner, outer) = ring::sliding_band(0.0);
+        let (start, _) = ring::rest(self.slices())?;
+        ((inner..=outer).contains(&distance) && angle >= start).then_some(Target::Rest)
+    }
+
+    fn fill_of(&self, state: &State<What>, index: usize) -> Color {
+        let look = &self.look;
+        let arc = &self.arcs[index];
+        let slice = &arc.slice;
+        let is_chosen = self.chosen == Some(index);
+        // After the last one, two shades take turns: neighbours stay apart.
+        let shade = |arc: &Arc<What>| match arc.shade {
+            known @ 0..5 => FIRST_RING[known],
+            more => FIRST_RING[if more % 2 == 0 { 4 } else { 2 }],
+        };
+        let strength = if is_chosen {
+            1.0
+        } else if arc.grown {
+            0.8
+        } else {
+            shade(arc)
+        };
+        let mut fill = match slice.parent {
+            None if is_chosen && !arc.grown => look.part(false, 0.8),
+            None => look.part(arc.grown, strength),
+            Some(_) if self.popped == Some(index) => {
+                if arc.grown {
+                    look.grown_light
+                } else {
+                    mix(look.tint_strong(), look.heading, 0.35)
+                }
+            }
+            Some(parent) => {
+                let parent = &self.arcs[parent];
+                let above = if arc.grown {
+                    look.part(true, 1.0)
+                } else {
+                    look.part(false, shade(parent))
+                };
+                let part = SECOND_RING[slice.rank.min(SECOND_RING.len() - 1)];
+                mix(look.ground, above, part)
+            }
+        };
+        if arc.dimmed {
+            fill = mix(fill, look.ground, 0.72);
+        }
+        let target = Some(Target::Part(slice.what));
+        if state.pressed == target && state.hover == target {
+            fill = mix(fill, look.heading, 0.28);
+        } else if state.hover == target {
+            fill = mix(fill, look.heading, 0.14);
+        }
+        fill
+    }
+
+    fn draw_slices(&self, state: &State<What>, frame: &mut Frame, at: Point) {
+        let moving = self.motion.map(|(_, motion)| motion);
+        let done = state.done(state.moved_at, MOVE);
+        let place = |start: f32, sweep: f32| match moving {
+            Some(motion) if done < 1.0 => motion.place(start, sweep, done),
+            _ => (start, sweep),
+        };
+        let slid = moving.map_or(0.0, |motion| motion.rings() * (1.0 - done));
+        let out = state.done(state.chosen_at, CHOOSE);
+
+        // The chosen one last, above the edges of its neighbours.
+        let mut order: Vec<_> = (0..self.arcs.len()).collect();
+        order.sort_by_key(|index| Some(*index) == self.popped);
+        for index in order {
+            let slice = &self.arcs[index].slice;
+            let resting = ring::sliding_band(slice.ring as f32 + slid);
+            let has_outer = self.popped.is_some() && self.popped != self.chosen;
+            let is_out = self.popped == Some(index);
+            let (inner, outer) = if done < 1.0 {
+                resting
+            } else {
+                let (inner, outer) = ring::band(slice, is_out, has_outer);
+                (inner, resting.1 + (outer - resting.1) * out)
+            };
+            let (start, sweep) = place(slice.start, slice.sweep);
+            let Some(path) = sector(at, self.unit, (inner, outer), start, sweep) else {
+                continue;
+            };
+            fill(frame, &path, self.fill_of(state, index));
+        }
+
+        if let Some((start, sweep)) = ring::rest(self.slices()) {
+            let strength = match state.hover {
+                Some(Target::Rest) => 0.26,
+                _ => 0.09,
+            };
+            let (start, sweep) = place(start, sweep);
+            let band = ring::sliding_band(slid);
+            if let Some(path) = sector(at, self.unit, band, start, sweep) {
+                fill(frame, &path, self.look.part(false, strength));
+            }
+        }
+        if done > 0.6 {
+            for index in 0..self.arcs.len() {
+                self.draw_name(state, frame, at, index);
+            }
+        }
+    }
+
+    /// The name and the size of a part of the first ring, or the name alone, if
+    /// they fit in it.
+    fn draw_name(&self, state: &State<What>, frame: &mut Frame, at: Point, index: usize) {
+        let arc = &self.arcs[index];
+        if arc.slice.ring != 0 || arc.dimmed {
+            return;
+        }
+        let scale = self.text_scale();
+        let (big, small) = (14.0 * scale, 12.0 * scale);
+        let (bold, regular) = (self.look.typo.bold, self.look.typo.regular);
+        let size = format!("{}\u{a0}{}", arc.size.0, arc.size.1);
+        let width = |text: &str, font: Font, size: f32| measure(text, font, size, f32::MAX).width;
+        let whole = width(&arc.name, bold, big);
+        let size_room = Size::new(width(&size, regular, small), small * 1.15);
+
+        // A short name is written whole or not at all. Seven letters of a long
+        // one say something, fewer do not.
+        let shortest = if arc.name.chars().count() <= 8 {
+            whole
+        } else {
+            (big * 0.6 * 7.0).min(whole)
+        };
+        let found = std::iter::successors(Some(whole), |width| Some(width * 0.85))
+            .take_while(|width| *width >= shortest)
+            .find_map(|width| {
+                let room = Size::new(width, big * 1.15);
+                let both = self.place(&arc.slice, room, size_room);
+                let place = both.or_else(|| self.place(&arc.slice, room, Size::ZERO));
+                place.map(|(x, y)| (room.width, x, y, both.is_some()))
+            });
+        let Some((room, x, y, with_size)) = found else {
+            return;
+        };
+
+        let fill = self.fill_of(state, index);
+        let ink = self.look.on(fill);
+        let name = fit(&arc.name, bold, big, room + 1.0, 1);
+        let down = |down: f32| Point::new(at.x + x, at.y + y + down * scale);
+        write(frame, name, down(-7.5), (big, bold, ink));
+        if with_size {
+            let quiet = self.look.readable_on(mix(ink, fill, 0.2), fill);
+            write(frame, size, down(10.0), (small, regular, quiet));
+        }
+    }
+
+    /// Where a text of the size `above` and one of the size `below` under it
+    /// stay inside a slice, from the centre of the circle: in the middle of its
+    /// arc, or further along.
+    fn place(&self, slice: &Slice<What>, above: Size, below: Size) -> Option<(f32, f32)> {
+        /// Free space around the texts, in pixels of the design.
+        const MARGIN: f32 = 3.0;
+        let (inner, outer) = ring::sliding_band(0.0);
+        let fits = |x: f32, y: f32| {
+            let half = above.width / 2.0;
+            let half_below = below.width / 2.0;
+            [
+                (-half, -above.height),
+                (0.0, -above.height),
+                (half, -above.height),
+                (-half, 0.0),
+                (half, 0.0),
+                (-half_below, below.height),
+                (0.0, below.height),
+                (half_below, below.height),
+            ]
+            .iter()
+            .all(|(dx, dy)| {
+                let (x, y) = (x + dx, y + dy);
+                let far = x.hypot(y) / self.unit;
+                let turn = ring::turn(slice.middle(), ring::angle_of(x, y));
+                (inner + MARGIN..=outer - MARGIN).contains(&far)
+                    && turn.abs() <= slice.sweep / 2.0 - MARGIN / inner
+            })
+        };
+        // Alone, a name goes to the middle.
+        let lower = if below.height > 0.0 {
+            0.0
+        } else {
+            above.height / 2.0
+        };
+        let distance = f32::midpoint(inner, outer) * self.unit;
+        [0.0, 0.12, -0.12, 0.24, -0.24, 0.36, -0.36]
+            .into_iter()
+            .map(|along| ring::direction(slice.middle() + along * slice.sweep))
+            .map(|(x, y)| (x * distance, y * distance + lower))
+            .find(|(x, y)| fits(*x, *y))
+    }
+
+    /// The texts of the circle follow its size too.
+    fn text_scale(&self) -> f32 {
+        self.look.typo.scale.min(self.unit * 1.3)
+    }
+
+    fn draw_centre(&self, state: &State<What>, frame: &mut Frame, at: Point) {
+        let look = &self.look;
+        let hovered = state.hover == Some(Target::Centre);
+        let can_press = (self.on_press)(Target::Centre).is_some();
+        let fill = match (hovered && can_press, state.pressed) {
+            (true, Some(Target::Centre)) => mix(look.surface, look.tint_strong(), 0.2),
+            (true, _) => mix(look.surface, look.tint_strong(), 0.1),
+            _ => look.surface,
+        };
+        let disk = Path::circle(at, ring::CENTRE * self.unit);
+        frame.fill(&disk, fill);
+        if look.strong {
+            frame.stroke(
+                &disk,
+                Stroke::default().with_color(look.line).with_width(2.0),
+            );
+        }
+
+        // Under the pointer, a part says its name here: nothing hides the
+        // circle.
+        let hovered = match state.hover {
+            Some(Target::Part(what)) => {
+                self.arcs
+                    .iter()
+                    .find(|arc| arc.slice.what == what)
+                    .map(|arc| Centre {
+                        label: arc.name.clone(),
+                        size: arc.size.clone(),
+                        hint: arc.hint.to_string(),
+                    })
+            }
+            Some(Target::Rest) => Some(self.rest.clone()),
+            _ => None,
+        };
+        let shown = hovered.as_ref().unwrap_or(&self.centre);
+        let scale = self.text_scale();
+        let typo = &look.typo;
+        let radius = ring::CENTRE * self.unit;
+        // The width of the circle at a height.
+        let room = |y: f32| 2.0 * (radius * radius - y * y).max(0.0).sqrt() - 14.0 * self.unit;
+
+        // A long name is written smaller before it loses letters.
+        let label_room = room(52.0 * scale);
+        let label_size = [13.0, 12.0, 11.0, 10.0, 9.0]
+            .map(|size| size * scale)
+            .into_iter()
+            .find(|size| measure(&shown.label, typo.regular, *size, f32::MAX).width <= label_room)
+            .unwrap_or(11.0 * scale);
+        let label = fit(&shown.label, typo.regular, label_size, label_room, 1);
+        let over = |color| look.readable_on(color, fill);
+        let down = |down: f32| Point::new(at.x, at.y + down * scale);
+        let quiet = over(look.muted);
+        write(frame, label, down(-44.5), (label_size, typo.regular, quiet));
+        // "1 023,4" is the longest: it shrinks rather than touch the ring.
+        let big = 46.0 * scale;
+        let taken = measure(&shown.size.0, typo.bold, big, f32::MAX).width;
+        let big = big * (room(24.0 * scale) / taken).min(1.0);
+        let amount = shown.size.0.clone();
+        write(frame, amount, down(-6.0), (big, typo.bold, look.on(fill)));
+        let unit = shown.size.1.to_string();
+        write(frame, unit, down(29.0), (15.0 * scale, typo.regular, quiet));
+        let low = 60.0 * scale;
+        let small = 11.0 * scale;
+        let hint = measure(&shown.hint, typo.regular, small, f32::MAX).width;
+        if hint <= room(low + small * 0.6) {
+            let faint = over(look.faint);
+            write(
+                frame,
+                shown.hint.clone(),
+                down(60.0),
+                (small, typo.regular, faint),
+            );
+        }
+    }
+
+    /// From the chosen part to its name. On the far side, the line goes around
+    /// the circle instead of across it.
+    fn draw_leader(&self, state: &State<What>, frame: &mut Frame, at: Point) {
+        let (Some(leader), Some(index)) = (self.leader, self.popped) else {
+            return;
+        };
+        let done = state.done(state.moved_at, MOVE);
+        let shown = state.done(state.chosen_at, CHOOSE);
+        if done < 1.0 || shown < 0.5 {
+            return;
+        }
+        let look = &self.look;
+        let color = if leader.grown {
+            look.grown
+        } else {
+            look.tint_strong()
+        };
+        let unit = self.unit;
+        let slice = &self.arcs[index].slice;
+        let elbow = Point::new(leader.to.x - 28.0 * look.zoom, leader.to.y);
+        let to_elbow = ring::angle_of(elbow.x - at.x, elbow.y - at.y);
+        // The design leaves the circle a little above the straight way.
+        let aim = to_elbow - 0.13;
+        let margin = (slice.sweep / 2.0).min(0.12);
+        let from_middle = ring::turn(slice.middle(), aim);
+        let reach = slice.sweep / 2.0 - margin;
+        let angle = slice.middle() + from_middle.clamp(-reach, reach);
+        let (_, outer) = ring::band(slice, true, false);
+        let point = |angle: f32, distance: f32| {
+            let (x, y) = ring::direction(angle);
+            Point::new(at.x + x * distance * unit, at.y + y * distance * unit)
+        };
+        let dot = point(angle, outer - 17.0);
+        // Straight, as long as the way out of the circle is ahead.
+        let out = dot - at;
+        let ahead = elbow - dot;
+        let is_straight =
+            out.x * ahead.x + out.y * ahead.y > 0.3 * out.x.hypot(out.y) * ahead.x.hypot(ahead.y);
+        let line = Path::new(|path| {
+            path.move_to(dot);
+            if !is_straight {
+                let around = ring::OUTERMOST + 9.0;
+                let far = ring::turn(angle, aim);
+                // It leaves the circle along a tangent.
+                let leave = aim - 0.45 * far.signum();
+                let turn = ring::turn(angle, leave);
+                let turn = if turn.signum() == far.signum() {
+                    turn
+                } else {
+                    0.0
+                };
+                let steps = (turn.abs() / 0.03).ceil().max(1.0) as u16;
+                for step in 0..=steps {
+                    let part = f32::from(step) / f32::from(steps);
+                    path.line_to(point(angle + turn * part, around));
+                }
+            }
+            path.line_to(elbow);
+            path.line_to(leader.to);
+        });
+        let width = 2.0 * look.zoom.min(1.5);
+        frame.stroke(
+            &line,
+            Stroke::default()
+                .with_color(color)
+                .with_width(width)
+                .with_line_join(canvas::LineJoin::Round),
+        );
+        frame.fill(&Path::circle(dot, 5.0 * unit.max(0.7)), color);
+    }
+
+    /// The empty rings of an analysis, with a light that goes around them.
+    fn draw_search(&self, state: &State<What>, frame: &mut Frame, at: Point) {
+        let look = &self.look;
+        for ring in 0..2_u8 {
+            let (inner, outer) = ring::sliding_band(f32::from(ring));
+            let strength = if ring == 0 { 0.09 } else { 0.05 };
+            if let Some(path) = sector(at, self.unit, (inner, outer), 0.0, TAU) {
+                fill(frame, &path, look.part(false, strength));
+            }
+        }
+        if !effects_enabled() {
+            return;
+        }
+        let elapsed = state.now.saturating_duration_since(state.started);
+        let turn = (elapsed.as_secs_f32() / TURN.as_secs_f32()).fract() * TAU;
+        const TAIL: u8 = 24;
+        for step in 0..TAIL {
+            let part = f32::from(step) / f32::from(TAIL);
+            let start = turn + part * 1.5;
+            let band = ring::sliding_band(0.0);
+            if let Some(path) = sector(at, self.unit, band, start, 1.5 / f32::from(TAIL) + 0.06) {
+                fill(frame, &path, look.part(false, 0.09 + 0.5 * part * part));
+            }
+        }
+    }
+}
+
+/// Fills a shape of [`sector`]. What is inside both circles of a whole ring is
+/// left out.
+fn fill(frame: &mut Frame, path: &Path, color: Color) {
+    let fill = canvas::Fill {
+        rule: canvas::fill::Rule::EvenOdd,
+        ..canvas::Fill::from(color)
+    };
+    frame.fill(path, fill);
+}
+
+/// Writes one line centred on `at`.
+fn write(frame: &mut Frame, content: String, at: Point, (size, font, color): (f32, Font, Color)) {
+    frame.fill_text(canvas::Text {
+        content,
+        position: at,
+        color,
+        size: size.into(),
+        font,
+        align_x: iced::advanced::text::Alignment::Center,
+        align_y: alignment::Vertical::Center,
+        shaping: iced::advanced::text::Shaping::Advanced,
+        ..canvas::Text::default()
+    });
+}
+
+/// A slice as a shape, with a gap of the same width along both sides. `None`
+/// when nothing is left between the gaps.
+fn sector(
+    at: Point,
+    unit: f32,
+    (inner, outer): (f32, f32),
+    start: f32,
+    sweep: f32,
+) -> Option<Path> {
+    /// Half of the gap, in pixels of the design.
+    const GAP: f32 = 2.0;
+    const STEP: f32 = 0.025;
+    if outer - inner < 0.5 {
+        return None;
+    }
+    if sweep >= TAU - 0.001 {
+        // Two circles: a line would show where the ends of an arc touch.
+        return Some(Path::new(|path| {
+            path.circle(at, outer * unit);
+            path.circle(at, inner * unit);
+        }));
+    }
+    let edge = |distance: f32| GAP / distance.max(1.0);
+    if sweep <= 2.0 * edge(inner) {
+        // Too thin for a gap: a line of the right height.
+        let point = |distance: f32, angle: f32| on_circle(at, unit, distance, angle);
+        let half = (sweep * 0.3).min(edge(outer));
+        let middle = start + sweep / 2.0;
+        return Some(Path::new(|path| {
+            path.move_to(point(inner, middle - half));
+            path.line_to(point(outer, middle - half));
+            path.line_to(point(outer, middle + half));
+            path.line_to(point(inner, middle + half));
+            path.close();
+        }));
+    }
+    let along = |distance: f32| {
+        let (from, to) = (start + edge(distance), start + sweep - edge(distance));
+        let steps = ((to - from) / STEP).ceil().max(1.0) as u16;
+        (0..=steps)
+            .map(move |step| from + (to - from) * f32::from(step) / f32::from(steps))
+            .map(move |angle| on_circle(at, unit, distance, angle))
+            .collect::<Vec<_>>()
+    };
+    Some(Path::new(|path| {
+        for (index, point) in along(outer)
+            .into_iter()
+            .chain(along(inner).into_iter().rev())
+            .enumerate()
+        {
+            if index == 0 {
+                path.move_to(point);
+            } else {
+                path.line_to(point);
+            }
+        }
+        path.close();
+    }))
+}
+
+fn on_circle(at: Point, unit: f32, distance: f32, angle: f32) -> Point {
+    let (x, y) = ring::direction(angle);
+    Point::new(at.x + x * distance * unit, at.y + y * distance * unit)
+}
+
+impl<What, Message> Widget<Message, Theme, Renderer> for Circle<'_, What, Message>
+where
+    What: Copy + PartialEq + 'static,
+{
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<State<What>>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(State::<What>::default())
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut Tree,
+        _renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        layout::atomic(limits, Length::Fill, Length::Fill)
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _renderer: &Renderer,
+        _clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_mut::<State<What>>();
+        let under = |state: &State<What>| self.target(state, cursor.position_in(layout.bounds()));
+        match event {
+            Event::Window(window::Event::RedrawRequested(now)) => {
+                if self.follow(state, layout.bounds().size(), *now) {
+                    shell.request_redraw();
+                }
+                state.hover = under(state);
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerPressed { .. }) => {
+                state.pressed = under(state);
+                if state.pressed.is_some() {
+                    shell.request_redraw();
+                    shell.capture_event();
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerLifted { .. }) => {
+                let Some(pressed) = state.pressed.take() else {
+                    return;
+                };
+                if under(state) == Some(pressed)
+                    && let Some(message) = (self.on_press)(pressed)
+                {
+                    shell.publish(message);
+                }
+                shell.request_redraw();
+                shell.capture_event();
+            }
+            Event::Touch(touch::Event::FingerLost { .. }) => state.pressed = None,
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+                let hover = under(state);
+                if state.hover != hover {
+                    state.hover = hover;
+                    shell.request_redraw();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _theme: &Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_ref::<State<What>>();
+        paint(renderer, layout.bounds(), |frame| {
+            let at = state.centre();
+            if self.searching {
+                self.draw_search(state, frame, at);
+            } else if self.arcs.is_empty() {
+                // Nothing in it: the ring is there, and empty.
+                let (inner, outer) = ring::sliding_band(0.0);
+                let line = Stroke {
+                    line_cap: LineCap::Round,
+                    line_dash: canvas::LineDash {
+                        segments: &[2.0, 9.0],
+                        offset: 0,
+                    },
+                    ..Stroke::default()
+                        .with_color(self.look.faint)
+                        .with_width(2.0)
+                };
+                for distance in [inner + 4.0, outer] {
+                    frame.stroke(&Path::circle(at, distance * self.unit), line);
+                }
+            }
+            self.draw_slices(state, frame, at);
+            self.draw_leader(state, frame, at);
+            self.draw_centre(state, frame, at);
+        });
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let state = tree.state.downcast_ref::<State<What>>();
+        let target = self.target(state, cursor.position_in(layout.bounds()));
+        if target.is_some_and(|target| (self.on_press)(target).is_some()) {
+            mouse::Interaction::Pointer
+        } else {
+            mouse::Interaction::None
+        }
+    }
+}
+
+impl<'a, What, Message> From<Circle<'a, What, Message>> for Element<'a, Message>
+where
+    What: Copy + PartialEq + 'static,
+    Message: 'a,
+{
+    fn from(circle: Circle<'a, What, Message>) -> Self {
+        Self::new(circle)
+    }
+}

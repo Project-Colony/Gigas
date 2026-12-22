@@ -1,9 +1,14 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod app;
+mod desktop;
+mod engine;
 mod i18n;
 mod logging;
 mod preferences;
+mod screens;
+mod ui;
+mod wording;
 
 use i18n::t_with;
 use std::ffi::OsString;
@@ -73,6 +78,14 @@ fn main() -> ExitCode {
         }
     }
 
+    // The window library would stop with a stack trace.
+    #[cfg(target_os = "linux")]
+    if !has_display() {
+        eprintln!("{}", t_with("no_display", &[("name", NAME)]));
+        return ExitCode::FAILURE;
+    }
+    without_opengl();
+
     logging::init();
     tracing::info!("{VERSION_LINE}");
 
@@ -88,6 +101,17 @@ fn main() -> ExitCode {
         .theme(app::App::theme)
         .subscription(app::App::subscription)
         .default_font(colony_ui::ui_font())
+        .window(iced::window::Settings {
+            size: ui::look::DRAWN_FOR,
+            min_size: Some(iced::Size::new(360.0, 320.0)),
+            // What ties the window to its icon and to the user's window rules.
+            #[cfg(target_os = "linux")]
+            platform_specific: iced::window::settings::PlatformSpecific {
+                application_id: env!("CARGO_PKG_NAME").to_string(),
+                ..Default::default()
+            },
+            ..iced::window::Settings::default()
+        })
         .run();
 
     match result {
@@ -96,6 +120,24 @@ fn main() -> ExitCode {
             tracing::error!("cannot open the window: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Whether a Wayland or X11 session is there, by the names its programs read.
+#[cfg(target_os = "linux")]
+fn has_display() -> bool {
+    ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
+/// Through OpenGL, iced leaves shapes out or stops: the circle is made of
+/// them. A computer without Vulkan gets iced's software renderer instead.
+fn without_opengl() {
+    const CHOICE: &str = "WGPU_BACKEND";
+    if std::env::var_os(CHOICE).is_none() {
+        // SAFETY: called at the start of main, before any other thread.
+        unsafe { std::env::set_var(CHOICE, "vulkan,metal,dx12") };
     }
 }
 
