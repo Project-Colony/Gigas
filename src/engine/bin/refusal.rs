@@ -129,7 +129,7 @@ mod tests {
     /// A missing string shows its key, and a missing placeholder its braces.
     #[test]
     fn every_refusal_has_its_sentence() {
-        let path = PathBuf::from("/home/lin/a");
+        let path = PathBuf::from("/home/ada/a");
         let refusals = [
             Refusal::Protected(Reason::Home),
             Refusal::Protected(Reason::Colony),

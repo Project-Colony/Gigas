@@ -213,7 +213,7 @@ mod linux {
 61 30 0:30 /@home /home rw - btrfs /dev/nvme1n1p2 rw,compress=zstd:3,subvol=/@home
 62 30 0:30 /@log /var/log rw - btrfs /dev/nvme1n1p2 rw,compress=zstd:3,subvol=/@log
 63 30 259:2 / /mnt/My\040Games rw - ext4 /dev/nvme0n1p1 rw
-64 61 0:30 /@home/lin/.config/One /home/lin/.config/Two rw - btrfs /dev/nvme1n1p2 rw
+64 61 0:30 /@home/ada/.config/One /home/ada/.config/Two rw - btrfs /dev/nvme1n1p2 rw
 65 30 0:80 / /mnt/nas rw - nfs4 nas:/share rw
 66 30 7:1 / /snap/core rw - squashfs /dev/loop1 ro
 ";
@@ -221,7 +221,7 @@ mod linux {
         fn device(path: &Path) -> Option<u64> {
             Some(match path.to_str()? {
                 "/" => 1,
-                "/home" | "/home/lin/.config/Two" => 2,
+                "/home" | "/home/ada/.config/Two" => 2,
                 "/var/log" => 3,
                 "/mnt/My Games" => 5,
                 other => panic!("{other} is not a local disk and must not be read"),
@@ -257,7 +257,7 @@ mod linux {
                 .collect();
 
             assert_eq!(points.len(), 10);
-            assert!(points.contains(&PathBuf::from("/home/lin/.config/Two")));
+            assert!(points.contains(&PathBuf::from("/home/ada/.config/Two")));
             assert!(points.contains(&PathBuf::from("/mnt/My Games")));
         }
 

@@ -274,7 +274,7 @@ mod tests {
 
     const MIB: u64 = 1024 * 1024;
 
-    /// A tree of folders directly below `/home/lin`.
+    /// A tree of folders directly below `/home/ada`.
     fn tree(folders: &[(&str, u64)]) -> Tree {
         fn found(name: &str, kind: Kind, size: u64) -> Found<'_> {
             Found {
@@ -285,7 +285,7 @@ mod tests {
                 seal: 0,
             }
         }
-        let mut tree = Tree::new(Path::new("/home/lin"), found("lin", Kind::Folder, 0));
+        let mut tree = Tree::new(Path::new("/home/ada"), found("ada", Kind::Folder, 0));
         for (name, size) in folders {
             let folder = tree.add(tree.root(), found(name, Kind::Folder, 0)).unwrap();
             tree.add(folder, found("file", Kind::File, *size));
@@ -300,14 +300,14 @@ mod tests {
     }
 
     fn change(history: &History, tree: &Tree, name: &str) -> Option<Change> {
-        let path = Path::new("/home/lin").join(name);
+        let path = Path::new("/home/ada").join(name);
         let size = tree.find(&path).map_or(0, |id| tree.node(id).size);
         history.change(&path, size)
     }
 
     #[test]
     fn growth_is_told_from_the_analysis_before() {
-        let mut history = History::new(&Request::folder("/home/lin"));
+        let mut history = History::new(&Request::folder("/home/ada"));
         let first = tree(&[
             ("grown", 200 * MIB),
             ("same", 200 * MIB),
@@ -340,7 +340,7 @@ mod tests {
         assert_eq!(change("gone"), Some(Change::Shrunk(200 * MIB)));
         assert_eq!(history.previous_date(), Some(1_000));
         assert_eq!(
-            history.points(Path::new("/home/lin/grown")),
+            history.points(Path::new("/home/ada/grown")),
             [
                 Point {
                     date: 1_000,
@@ -353,7 +353,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            history.points(Path::new("/home/lin")).len(),
+            history.points(Path::new("/home/ada")).len(),
             2,
             "the root too"
         );
@@ -362,7 +362,7 @@ mod tests {
     /// Gigas asks for a new analysis after a folder was put back.
     #[test]
     fn analysing_again_at_once_keeps_the_growth() {
-        let mut history = History::new(&Request::folder("/home/lin"));
+        let mut history = History::new(&Request::folder("/home/ada"));
         let (before, after) = (tree(&[("a", 200 * MIB)]), tree(&[("a", 350 * MIB)]));
         history.record(&before, 0);
         for minutes in [600, 605, 610, 640, 670, 675] {
@@ -379,10 +379,10 @@ mod tests {
 
     #[test]
     fn a_clock_that_was_wrong_leaves_the_line_of_time_in_order() {
-        let mut history = History::new(&Request::folder("/home/lin"));
+        let mut history = History::new(&Request::folder("/home/ada"));
         let tree = tree(&[("a", 200 * MIB)]);
         let dates = |history: &History| -> Vec<_> {
-            let points = history.points(Path::new("/home/lin/a"));
+            let points = history.points(Path::new("/home/ada/a"));
             points.iter().map(|point| point.date / DAY).collect()
         };
         for day in [50, 90, 40] {
@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn a_history_is_read_back_and_a_damaged_one_is_kept() {
         let folder = Temporary::new("history");
-        let request = Request::folder("/home/lin");
+        let request = Request::folder("/home/ada");
         let mut history = History::load(&folder.0, &request).unwrap();
         history.record(&tree(&[("a", 200 * MIB)]), 1_000);
         save(&history, &folder.0);
@@ -406,7 +406,7 @@ mod tests {
 
         // The same root with one more disk in it is another place.
         let wider = Request {
-            enter: vec!["/home/lin/disk".into()],
+            enter: vec!["/home/ada/disk".into()],
             ..request.clone()
         };
         let other = History::load(&folder.0, &wider).unwrap();
@@ -432,7 +432,7 @@ mod tests {
 
     #[test]
     fn old_analyses_are_thinned_to_one_a_day_and_then_go() {
-        let mut history = History::new(&Request::folder("/home/lin"));
+        let mut history = History::new(&Request::folder("/home/ada"));
         let tree = tree(&[("a", 200 * MIB)]);
         for hour in 0..48 {
             history.record(&tree, hour * 3_600);
@@ -444,6 +444,6 @@ mod tests {
         }
         assert_eq!(history.dates.len(), MOST_COLUMNS);
         assert_eq!(history.dates.last(), Some(&(199 * DAY)));
-        assert_eq!(history.points(Path::new("/home/lin/a")).len(), MOST_COLUMNS);
+        assert_eq!(history.points(Path::new("/home/ada/a")).len(), MOST_COLUMNS);
     }
 }

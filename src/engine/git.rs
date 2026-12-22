@@ -262,7 +262,7 @@ pub mod tests {
     }
 
     fn work_around(item: &Path) -> Option<(PathBuf, Work)> {
-        super::work_around(item, Path::new("/nowhere/lin"), &GO)
+        super::work_around(item, Path::new("/nowhere/ada"), &GO)
     }
 
     /// Runs git for a test, with an identity and without the user's settings.

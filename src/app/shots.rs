@@ -366,7 +366,7 @@ fn shots_of_the_states() {
                 &[
                     (
                         "path",
-                        "/nowhere/lin/.local/share/Colony/Gigas/history/0f.json",
+                        "/nowhere/ada/.local/share/Colony/Gigas/history/0f.json",
                     ),
                     ("error", &Problem::Damaged.message()),
                 ],
@@ -575,7 +575,7 @@ fn shots_of_preferences_and_english() {
         still(&general, "preferences");
         still(&open(1), "preferences-appearance");
         let mut protection = open(3);
-        protection.prefs.protected = vec!["~/.cache/sbo-*".into(), "Documents".into()];
+        protection.prefs.protected = vec!["~/.cache/keep-*".into(), "Documents".into()];
         protection.entry = "Images".into();
         drop(protection.update(Message::AddEntry));
         protection.prefs.protection_lost = true;

@@ -26,9 +26,9 @@ const DAY: i64 = 86_400;
 pub const NOW: i64 = 1_797_940_800;
 /// Where the invented home folder is. It does not exist.
 pub const HOME: &str = if cfg!(windows) {
-    "C:\\nowhere\\lin"
+    "C:\\nowhere\\ada"
 } else {
-    "/nowhere/lin"
+    "/nowhere/ada"
 };
 
 /// Runs `test` with the theme, the texts and the language of a first start.
@@ -240,7 +240,7 @@ pub fn disks() -> Vec<Disk> {
     vec![
         disk("/dev/nvme1n1p2", "btrfs", "/", 930, 654),
         disk("/dev/nvme0n1p1", "ext4", "/mnt/Jeux", 1832, 1701),
-        disk("/dev/sda1", "exfat", "/run/media/lin/Sauvegardes", 465, 121),
+        disk("/dev/sda1", "exfat", "/run/media/ada/Sauvegardes", 465, 121),
     ]
 }
 

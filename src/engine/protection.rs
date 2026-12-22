@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn a_protected_folder_its_content_and_its_parents_are_refused() {
         let folder = Folder::new("protect-parents");
-        let home = folder.0.join("home/lin");
+        let home = folder.0.join("home/ada");
         make(&home.join(".ssh/keys"));
         make(&home.join("Work/Client/2026"));
         make(&home.join("Work/Other"));
@@ -279,20 +279,20 @@ mod tests {
     fn a_trailing_star_protects_every_name_with_that_beginning() {
         let folder = Folder::new("protect-star");
         let home = &folder.0;
-        make(&home.join(".cache/sbo-eidos/target"));
+        make(&home.join(".cache/keep-one/target"));
         make(&home.join(".cache/thumbnails"));
-        let protection = protection(home, &["~/.cache/sbo-*", "~/Games/*"]);
+        let protection = protection(home, &["~/.cache/keep-*", "~/Games/*"]);
         let reason = |path: &str| protection.reason(&home.join(path));
-        let own = Some(Reason::Own("~/.cache/sbo-*".into()));
+        let own = Some(Reason::Own("~/.cache/keep-*".into()));
 
-        assert_eq!(reason(".cache/sbo-eidos"), own);
-        assert_eq!(reason(".cache/sbo-eidos/target"), own);
+        assert_eq!(reason(".cache/keep-one"), own);
+        assert_eq!(reason(".cache/keep-one/target"), own);
         assert_eq!(reason(".cache"), own, "it holds a protected folder");
         assert_eq!(reason(".cache/thumbnails"), None);
-        assert_eq!(reason(".cache/sb"), None);
+        assert_eq!(reason(".cache/ke"), None);
         assert_eq!(reason("Games/One"), Some(Reason::Own("~/Games/*".into())));
 
-        fs::remove_dir_all(home.join(".cache/sbo-eidos")).unwrap();
+        fs::remove_dir_all(home.join(".cache/keep-one")).unwrap();
         assert_eq!(reason(".cache"), None, "nothing protected is left in it");
     }
 
@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn an_entry_that_would_protect_something_else_is_refused() {
-        let home = Path::new("/home/lin");
+        let home = Path::new("/home/ada");
         let check = |entry| Protection::check_entry(entry, home);
 
         assert_eq!(check("~/Work"), Ok(()));

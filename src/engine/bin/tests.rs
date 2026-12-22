@@ -242,14 +242,14 @@ fn a_bin_that_refuses_leaves_everything_in_place() {
 
 #[test]
 fn protected_paths_and_what_holds_them_are_refused() {
-    let home = Home::new("bin-protected", &["~/.cache/sbo-*"]);
-    write(&home.path(".cache/sbo-eidos/debug/file"), 100_000);
+    let home = Home::new("bin-protected", &["~/.cache/keep-*"]);
+    write(&home.path(".cache/keep-one/debug/file"), 100_000);
     write(&home.path(".cache/other/file"), 100_000);
     write(&home.path(".ssh/id"), 100);
-    let own = Some(Refusal::Protected(Reason::Own("~/.cache/sbo-*".into())));
+    let own = Some(Refusal::Protected(Reason::Own("~/.cache/keep-*".into())));
 
-    assert_eq!(home.refusal(".cache/sbo-eidos/debug"), own);
-    assert_eq!(home.refusal(".cache/sbo-eidos"), own);
+    assert_eq!(home.refusal(".cache/keep-one/debug"), own);
+    assert_eq!(home.refusal(".cache/keep-one"), own);
     assert_eq!(home.refusal(".cache"), own);
     assert_eq!(home.refusal(".cache/other"), None);
     assert_eq!(

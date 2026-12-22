@@ -315,7 +315,7 @@ mod tests {
         let home = &folder.0;
         for target in [
             "app/target",
-            ".cache/sbo-x/Xion-target",
+            ".cache/keep-one/Xion-target",
             "app/target/nested",
         ] {
             text(&home.join(target).join("CACHEDIR.TAG"), CARGO_TAG);
@@ -330,9 +330,13 @@ mod tests {
         text(&home.join("half/CACHEDIR.TAG"), CARGO_TAG);
 
         assert_eq!(
-            found(home, &["~/.cache/sbo-*"]),
+            found(home, &["~/.cache/keep-*"]),
             [
-                (Rule::CargoTarget, ".cache/sbo-x/Xion-target".into(), true),
+                (
+                    Rule::CargoTarget,
+                    ".cache/keep-one/Xion-target".into(),
+                    true
+                ),
                 (Rule::CargoTarget, "app/target".into(), false),
             ]
         );
@@ -357,9 +361,9 @@ mod tests {
         let folder = Folder::new("caches-links");
         let top = folder.0.canonicalize().unwrap();
         write(&top.join("disk/cache/uv/a"), 300_000);
-        write(&top.join("disk/lin/.cargo/registry/a"), 300_000);
-        symlink(top.join("disk/cache"), top.join("disk/lin/.cache")).unwrap();
-        symlink(top.join("disk/lin"), top.join("home")).unwrap();
+        write(&top.join("disk/ada/.cargo/registry/a"), 300_000);
+        symlink(top.join("disk/cache"), top.join("disk/ada/.cache")).unwrap();
+        symlink(top.join("disk/ada"), top.join("home")).unwrap();
 
         let places = Places::below(&top.join("home")).behind_links();
         let protection = Protection::new(&places, &[]);
@@ -368,7 +372,7 @@ mod tests {
         rules.sort_unstable();
         assert_eq!(rules, ["cache_cargo_registry", "cache_uv"]);
         assert_eq!(
-            protection.reason(&top.join("disk/lin")),
+            protection.reason(&top.join("disk/ada")),
             Some(Reason::Home),
             "the home folder at its real place"
         );
