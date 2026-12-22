@@ -15,10 +15,29 @@ folder that has grown since the last analysis is orange, and the text next to
 the circle says by how much and what can go. What you choose goes to the
 system's bin, and Gigas can put it back.
 
-> **Status:** 0.1.0 is not released yet. It is written for Linux first. It builds
-> and its tests pass on Windows and macOS.
+> **Status:** 0.1.0 is not released yet, and nobody has used it on a real
+> desktop so far. At each change, the tests read folders and move them to the
+> system's bin on Linux and Windows, and put them back on Linux. On macOS the
+> tests are started by hand. On Linux the program has also been run whole in a
+> sandbox, from the analysis of a small invented home folder to the bin and back.
+> There the processor drew the window; pictures of the screens were also drawn on
+> an NVIDIA card. Not tried yet: a home folder in daily use, the window that picks a
+> folder, opening the file manager or the system's bin, moving items on NTFS or
+> exFAT disks.
 
-![The circle of a home folder, with the .cache folder in orange](assets/screenshot.png)
+![The circle of a home folder, with the .cache folder in orange](assets/screenshots/circle.png)
+
+## Why Gigas
+
+[GNOME's Disk Usage Analyzer](https://apps.gnome.org/Baobab/) and
+[Filelight](https://apps.kde.org/filelight/) show what is large. They do not
+compare with the time before, so a folder that filled up last week looks like one
+that has been large for years.
+
+- Gigas keeps the sizes of each analysis and opens on the folder that grew.
+- It names the caches it finds and says what each one costs to lose.
+- Before a move it looks for work that exists nowhere else, such as commits that
+  were never pushed, and leaves it in place.
 
 ## What it does
 
@@ -35,7 +54,7 @@ system's bin, and Gigas can put it back.
 - Knows 14 kinds of caches: cargo builds and registry, `node_modules`, npm, uv,
   Go, ccache, sccache, paru, yay, thumbnails, and the shaders of Mesa, NVIDIA and
   Steam. Each one comes with what happens when it goes. Nothing is ticked in
-  advance.
+  advance. A cache you want to keep goes in your own list, below.
 - Asks before every move, with the whole list. Each item is read again first. It
   stays in place when it changed, when a program uses it, or when it holds a
   Lilypad vault, a restic backup or Git work that is only on this computer.
@@ -44,6 +63,8 @@ system's bin, and Gigas can put it back.
 - Never deletes anything for good. "Open the system's bin" shows the bin in your
   file manager, where you empty it.
 
+![What can go from .cache: Rust builds, AUR packages and Python packages, with their sizes and what happens when they go](assets/screenshots/what-can-go.png)
+
 Your home folder itself, the Colony folders, `~/.ssh`, `~/.gnupg` and the
 keyrings are always protected. Add your own folders in Preferences, Protection.
 A line can end with `*`, as in `~/.cache/keep-*`. If the preferences file gets
@@ -51,8 +72,12 @@ damaged, nothing goes to the bin until you confirm that list.
 
 ### Limits
 
-- The space freed is given as "at most": btrfs compression and shared blocks can
-  make it smaller.
+- Sizes are those before btrfs compression, and blocks shared between files
+  count for each of them. The total can be more than the space used on the disk,
+  and the space freed is given as "at most".
+- The window needs Vulkan, Metal or DirectX 12. Without one of them the processor
+  draws it, never OpenGL, where iced cannot draw the circle. `WGPU_BACKEND`
+  replaces this choice.
 - On Windows, put items back from the Recycle Bin. Gigas can do it on Linux and
   macOS.
 - Only Linux can tell which program uses a folder, and only for your own
