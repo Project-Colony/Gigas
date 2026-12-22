@@ -189,12 +189,12 @@ mod tests {
         let (home, history) = (folder.0.join("home"), folder.0.join("history"));
         write(&home.join("a"), 10);
         run(&home, &history, false);
+        // Next to its lock.
         let file = fs::read_dir(&history)
             .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path();
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|end| end == "json"))
+            .unwrap();
         fs::write(&file, "{").unwrap();
 
         let problem = report(&run(&home, &history, false)).history_problem.clone();
