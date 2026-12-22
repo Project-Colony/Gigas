@@ -66,6 +66,8 @@ mod linux {
                     self.format.as_str(),
                     "squashfs" | "erofs" | "iso9660" | "udf"
                 )
+                // What starts the computer: small, and nobody's files.
+                && !["/boot", "/efi"].iter().any(|system| self.at.starts_with(system))
         }
     }
 
@@ -221,7 +223,6 @@ mod linux {
                 "/" => 1,
                 "/home" | "/home/lin/.config/Two" => 2,
                 "/var/log" => 3,
-                "/boot" => 4,
                 "/mnt/My Games" => 5,
                 other => panic!("{other} is not a local disk and must not be read"),
             })
@@ -241,14 +242,7 @@ mod linux {
                     )
                 })
                 .collect();
-            assert_eq!(
-                seen,
-                [
-                    ("/", 2, true),
-                    ("/boot", 0, false),
-                    ("/mnt/My Games", 0, false)
-                ]
-            );
+            assert_eq!(seen, [("/", 2, true), ("/mnt/My Games", 0, false)]);
             assert_eq!(
                 disks[0].parts,
                 [PathBuf::from("/home"), PathBuf::from("/var/log")]
