@@ -521,7 +521,7 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
             let part = f32::from(step) / f32::from(TAIL);
             let start = turn + part * 1.5;
             let band = ring::sliding_band(0.0);
-            if let Some(path) = sector(at, self.unit, band, start, 1.5 / f32::from(TAIL) + 0.03) {
+            if let Some(path) = sector(at, self.unit, band, start, 1.5 / f32::from(TAIL) + 0.06) {
                 frame.fill(&path, look.part(false, 0.09 + 0.5 * part * part));
             }
         }
