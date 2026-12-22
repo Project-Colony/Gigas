@@ -7,6 +7,7 @@ use jiff::tz::TimeZone;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::time::SystemTime;
+use unicode_normalization::UnicodeNormalization;
 
 /// A size as an amount and its unit, in steps of 1024: `187` and `Gio`.
 pub fn amount(bytes: u64) -> (String, &'static str) {
@@ -56,6 +57,15 @@ pub fn visible(name: impl AsRef<OsStr>) -> String {
         }
     }
     shown
+}
+
+/// The letters and digits of a name, without accents or capitals, to compare it
+/// with what somebody typed.
+pub fn bare(name: &str) -> String {
+    name.nfkd()
+        .filter(|letter| letter.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// A path in a sentence. The middle of a very long one is left out.
@@ -249,6 +259,17 @@ mod tests {
         let long = short(Path::new(&"/folder".repeat(500)));
         assert_eq!(long.chars().count(), 201);
         assert!(long.starts_with("/folder") && long.ends_with("/folder"));
+    }
+
+    #[test]
+    fn a_name_can_be_typed_without_its_accents() {
+        assert_eq!(bare("Vidéos (été)"), bare("videos ete"));
+        // The same letters as macOS writes them.
+        assert_eq!(bare("Vide\u{301}os"), bare("Vidéos"));
+        assert_eq!(bare(".config"), "config");
+        assert_ne!(bare("Jeux"), bare("Jeu"));
+        assert_eq!(bare("日本"), "日本");
+        assert_eq!(bare("..."), "");
     }
 
     #[test]

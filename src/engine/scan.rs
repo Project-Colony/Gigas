@@ -80,6 +80,13 @@ pub enum Mark {
     LilypadVault,
     /// A file that cargo locks while it builds.
     CargoLock,
+    /// A file that Firefox or Chromium keeps in each profile.
+    BrowserProfile,
+    /// A `system.reg` file: maybe a Wine prefix.
+    WinePrefix,
+    /// A `compatdata` folder: maybe the Wine prefixes of Steam.
+    SteamPrefixes,
+    VirtualDisk,
 }
 
 impl Mark {
@@ -90,6 +97,9 @@ impl Mark {
         if !is_folder && is_vault(Path::new(name)) {
             return Some((Self::LilypadVault, true));
         }
+        if !is_folder && is_virtual_disk(Path::new(name)) {
+            return Some((Self::VirtualDisk, false));
+        }
         match (name.to_str()?, is_folder) {
             (".git", _) => Some((Self::Git, true)),
             ("snapshots", true) => Some((Self::Snapshots, true)),
@@ -97,6 +107,9 @@ impl Mark {
             ("shadercache", true) => Some((Self::SteamShaders, false)),
             (".rustc_info.json", false) => Some((Self::CargoTarget, true)),
             ("HEAD", false) => Some((Self::Head, true)),
+            ("places.sqlite" | "Login Data", false) => Some((Self::BrowserProfile, true)),
+            ("system.reg", false) => Some((Self::WinePrefix, true)),
+            ("compatdata", true) => Some((Self::SteamPrefixes, false)),
             (".cargo-lock" | ".cargo-build-lock" | ".cargo-artifact-lock", false) => {
                 Some((Self::CargoLock, true))
             }
@@ -109,6 +122,13 @@ impl Mark {
 fn is_vault(path: &Path) -> bool {
     path.extension()
         .is_some_and(|end| end.eq_ignore_ascii_case("lily"))
+}
+
+/// Whether a file is the whole disk of a virtual machine.
+fn is_virtual_disk(path: &Path) -> bool {
+    const ENDS: [&str; 6] = ["qcow2", "qcow", "vdi", "vmdk", "vhd", "vhdx"];
+    path.extension()
+        .is_some_and(|end| ENDS.iter().any(|known| end.eq_ignore_ascii_case(known)))
 }
 
 /// The result of a scan.
@@ -252,6 +272,9 @@ impl Reader {
         let mut marks = Vec::new();
         if kind == Kind::File && is_vault(path) {
             marks.push((Mark::LilypadVault, tree.root()));
+        }
+        if kind == Kind::File && is_virtual_disk(path) {
+            marks.push((Mark::VirtualDisk, tree.root()));
         }
         Ok(Self {
             folders: vec![tree.root()],

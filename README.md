@@ -55,19 +55,48 @@ that has been large for years.
   Go, ccache, sccache, paru, yay, thumbnails, and the shaders of Mesa, NVIDIA and
   Steam. Each one comes with what happens when it goes. Nothing is ticked in
   advance. A cache you want to keep goes in your own list, below.
-- Asks before every move, with the whole list. Each item is read again first. It
-  stays in place when it changed, when a program uses it, or when it holds a
-  Lilypad vault, a restic backup or Git work that is only on this computer.
-  Commits that only a tag holds count as such work: Git does not note whether a
-  tag came from a server.
-- Never deletes anything for good. "Open the system's bin" shows the bin in your
-  file manager, where you empty it.
+- Sets things aside before anything moves. Drag a part of the circle or a line of
+  the list to the bin, or press `Delete`: the bin then shows how many items wait
+  and how much they take. A click on it opens that list, where a cross takes an
+  item out. The list is forgotten when the window closes.
+- Asks before the move, with every path, its size and its number of files. Each
+  item is read again first. It stays in place when it changed, when a program
+  uses it, or when it holds a Lilypad vault, a restic backup, the profile of your
+  browser or Git work that is only on this computer. Commits that only a tag
+  holds count as such work: Git does not note whether a tag came from a server. A
+  repository that a worktree elsewhere works with stays too.
+- Asks you to write the name of what no program can make again: a folder right in
+  your home folder, the whole folder of a program in `~/.config` or
+  `~/.local/share`, a Wine prefix, the disk of a virtual machine, or more than
+  50 GiB or 100,000 files that are not a known cache. Accents and capitals do not
+  matter.
+- Names the files that Git ignores in a repository, such as `.env`, because no
+  server has them.
+- On Linux, counts what the chosen files share with others (copies made by btrfs
+  or XFS), since that part may stay taken.
+- Lists the bins of all your disks on Linux, whoever filled them, and puts items
+  back. When the old place is taken, it offers a second name. `Ctrl+Z` puts back
+  the last move of this window. On Windows and macOS the list has what Gigas
+  moved.
+- Never deletes anything for good. "Open the system's bin" shows the bin in
+  Nautilus, Nemo, Caja, Thunar or Dolphin, where you empty it. For the next ten
+  minutes Gigas looks at the bins, then for one minute at the free space, and says
+  how much came back. The next question repeats both figures. Without one of these
+  programs, Gigas opens the folder and shows the command that empties the bins.
 
 ![What can go from .cache: Rust builds, AUR packages and Python packages, with their sizes and what happens when they go](assets/screenshots/what-can-go.png)
 
-Your home folder itself, the Colony folders, `~/.ssh`, `~/.gnupg` and the
-keyrings are always protected. Add your own folders in Preferences, Protection.
-A line can end with `*`, as in `~/.cache/keep-*`. If the preferences file gets
+A small lock marks what never goes to the bin, and the text next to the circle
+says why. Some folders are locked with everything in them: the Colony folders,
+`~/.ssh`, `~/.gnupg`, the keyrings, the saved games of Steam, the browser profiles
+of your home folder, and the notes, settings and keys of Claude Code and Codex.
+Others are locked themselves, and what they hold can go: your home folder,
+`~/.config`, `~/.cache`, `~/.cargo`, `~/.claude`, `~/.codex`, `~/.local` with its
+`share` and `state` folders, and your own folders such as Documents, under the
+names that your desktop gives them.
+
+"Protect" adds a part to your own list, which is in Preferences, Protection. A
+line there can end with `*`, as in `~/.cache/keep-*`. If the preferences file gets
 damaged, nothing goes to the bin until you confirm that list.
 
 ### Limits
@@ -80,6 +109,8 @@ damaged, nothing goes to the bin until you confirm that list.
   replaces this choice.
 - On Windows, put items back from the Recycle Bin. Gigas can do it on Linux and
   macOS.
+- An item in a folder that is mounted at a second place (a bind mount) does not
+  go: its bin would be made inside your own files. Gigas gives the real place.
 - Only Linux can tell which program uses a folder, and only for your own
   programs: those of root or of another user, such as Docker, are not seen.
   Elsewhere Gigas checks the locks of cargo.
@@ -95,7 +126,9 @@ damaged, nothing goes to the bin until you confirm that list.
 | `Enter`, `Backspace` | open the chosen folder, go up |
 | `1` to `9` | choose by size, the largest first |
 | `Space` | tick a line |
-| `Delete` | ask to move to the bin |
+| `Delete` | put the chosen part, or the ticked lines, with what waits for the bin |
+| `Menu`, `Shift+F10` | what can be done with the chosen part, as a right click |
+| `Ctrl+Z` | put back what moved last, or take back "Protect" |
 | `L`, `F`, `C`, `B` | list or circle, large files, what can go, the bin |
 | `F5` | analyse again |
 | `Ctrl+O` | open the chosen folder in the file manager |
@@ -191,6 +224,7 @@ the repositories you want to move, with every download turned off.
 |---|---|---|
 | Your preferences | stored on this computer | `preferences/preferences.json` in the config folder, written when you change one and read at launch |
 | Sizes of large folders | stored on this computer | `history/` in the data folder: the path and size of each folder of 100 MiB or more at each analysis, 90 analyses at most for one place |
+| What the last emptying gave back | stored on this computer | `returned.json` in the data folder: two sizes, the one that left the bins and the one the disks gave back |
 | What Gigas moved to the bin | stored on this computer | `bin.json` in the data folder: old path, place in the bin, size and date, to put it back |
 | Log | stored on this computer | `gigas.log` in the data folder: the version, then warnings and errors from the program and its graphics libraries. Each launch starts the file over |
 

@@ -8,7 +8,9 @@ use crate::app::{App, Message, SIDE};
 use crate::engine::tree::NodeId;
 use crate::i18n::{t, t_with};
 use crate::ui::Look;
-use crate::ui::controls::{Tick, detail, link_in, links, one_line, outline, tick, words};
+use crate::ui::controls::{
+    Tick, detail, link_in, links, lock, one_line, outline, tick, waits, words,
+};
 use crate::ui::fit::measure;
 use crate::ui::rows::{Heights, Rows};
 use crate::wording;
@@ -69,7 +71,7 @@ pub fn view<'a>(
         |index| {
             let (top, bottom) = rows.heights.place(index);
             let entry = Entry::new(app, explorer, &lines[index]);
-            entry.view(&look, width, bottom - top, index == line)
+            entry.view(&look, width, bottom - top, index, index == line)
         },
         Message::SideScrolled,
     );
@@ -105,14 +107,25 @@ pub fn heights(app: &App, explorer: &Explorer, look: &Look, width: f32) -> Heigh
     )
 }
 
+/// What stands before a line.
+enum Sign {
+    /// The box and what it does.
+    Box(Tick, Message),
+    /// It waits next to the bin already.
+    Waits,
+    /// A program is at work in it.
+    Busy,
+}
+
 /// What a line says: a kind of cache, one of its folders, or both when it has
 /// only one.
 struct Entry {
     name: String,
     details: Vec<String>,
     size: u64,
-    tick: Tick,
-    message: Message,
+    sign: Sign,
+    /// What the pointer carries with the line.
+    nodes: Vec<NodeId>,
     /// A folder under the line of its kind.
     is_under: bool,
 }
@@ -125,8 +138,10 @@ impl Entry {
             let ago = wording::ago(explorer.modified(node), app.now);
             t_with("changed_short", &[("ago", &ago)])
         };
+        let waits = |node: &&NodeId| app.waiting.holding(&tree.path(**node)).is_some();
         match line {
             CacheLine::Group { rule, size, nodes } => {
+                let free: Vec<_> = nodes.iter().filter(|node| !waits(node)).copied().collect();
                 let mut details = vec![t(rule.consequence_key()).to_string()];
                 if let [only] = nodes[..] {
                     let path = short_path(app, &tree.path(only));
@@ -136,12 +151,17 @@ impl Entry {
                     name: t(rule.name_key()).to_string(),
                     details,
                     size: *size,
-                    tick: match nodes.iter().filter(ticked).count() {
-                        0 => Tick::No,
-                        all if all == nodes.len() => Tick::Yes,
-                        _ => Tick::Some,
+                    nodes: free.clone(),
+                    sign: if free.is_empty() {
+                        Sign::Waits
+                    } else {
+                        let tick = match free.iter().filter(ticked).count() {
+                            0 => Tick::No,
+                            all if all == free.len() => Tick::Yes,
+                            _ => Tick::Some,
+                        };
+                        Sign::Box(tick, Message::TickAll(free))
                     },
-                    message: Message::TickAll(nodes.clone()),
                     is_under: false,
                 }
             }
@@ -149,13 +169,30 @@ impl Entry {
                 let path = tree.path(*node);
                 let (name, above) = split(&path);
                 let above = short_path(app, above);
+                let is_ticked = if ticked(&node) { Tick::Yes } else { Tick::No };
                 Self {
                     name,
                     details: vec![format!("{above}, {}", changed(*node))],
                     size: tree.node(*node).size,
-                    tick: if ticked(&node) { Tick::Yes } else { Tick::No },
-                    message: Message::Tick(*node),
+                    nodes: explorer.with_ticked(*node),
+                    sign: if waits(&node) {
+                        Sign::Waits
+                    } else {
+                        Sign::Box(is_ticked, Message::Tick(*node))
+                    },
                     is_under: true,
+                }
+            }
+            CacheLine::Busy(node) => {
+                let path = tree.path(*node);
+                let (name, above) = split(&path);
+                Self {
+                    name,
+                    details: vec![t("cache_busy").to_string(), short_path(app, above)],
+                    size: tree.node(*node).size,
+                    nodes: Vec::new(),
+                    sign: Sign::Busy,
+                    is_under: false,
                 }
             }
         }
@@ -187,6 +224,7 @@ impl Entry {
         look: &Look,
         width: f32,
         height: f32,
+        index: usize,
         is_chosen: bool,
     ) -> Element<'a, Message> {
         let room = self.room(look, width);
@@ -206,9 +244,17 @@ impl Entry {
             .details
             .iter()
             .map(|text| detail(look, text, room).into());
+        let (sign, message) = match &self.sign {
+            Sign::Box(state, message) => {
+                let sign = tick(look, *state, message.clone()).into();
+                (sign, message.clone())
+            }
+            Sign::Waits => (waits(look), Message::SideLine(index)),
+            Sign::Busy => (lock(look), Message::SideLine(index)),
+        };
         let line = row![
             space().width(self.indent(look)),
-            tick(look, self.tick, self.message.clone()),
+            sign,
             column![first, Column::with_children(details)]
                 .spacing(look.px(1.0))
                 .width(Length::Fill),
@@ -218,7 +264,13 @@ impl Entry {
         let line = container(line)
             .height(Length::Fill)
             .align_y(Vertical::Center);
-        list_line(look, line, height, is_chosen, self.message.clone()).into()
+        let line = list_line(look, line, height, is_chosen, message);
+        match &self.sign {
+            Sign::Box(..) => line
+                .on_drag(Message::Carry(self.nodes.clone()), Message::Drop(false))
+                .into(),
+            Sign::Waits | Sign::Busy => line.into(),
+        }
     }
 }
 

@@ -6,7 +6,7 @@ use super::press::{Press, Status};
 use colony_ui::contrast_on;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
-use iced::widget::{Row, Text, column, container, row, scrollable, space, text};
+use iced::widget::{Row, Text, column, container, row, scrollable, space, text, text_input};
 use iced::{Border, Color, Element, Length, Padding, Point, Rectangle, Size, Theme, border};
 
 /// A text in the interface font.
@@ -327,12 +327,13 @@ fn gear(frame: &mut Frame, at: Point, radius: f32, color: Color, hole: Color) {
 /// The size of the drawing of the bin, in the design.
 const BIN: Size = Size::new(52.0, 53.0);
 
-/// The bin in its corner: what it holds, and how full it is from 0 to 1.
+/// The bin in its corner: what it holds, and how full it is from 0 to 1. With
+/// `waiting`, how full it would be: it is outlined, because nothing moved yet.
 pub fn bin<'a, Message: Clone + 'a>(
     look: &Look,
     title: &str,
     detail: String,
-    level: f32,
+    (level, waiting): (f32, Option<f32>),
     message: Message,
 ) -> Press<'a, Message> {
     let look = *look;
@@ -362,21 +363,34 @@ pub fn bin<'a, Message: Clone + 'a>(
         }
         if status.focused {
             draw_ring(frame, &look, look.ground, 10.0);
+        } else if waiting.is_some() {
+            let size = Size::new(frame.width() - 2.0, frame.height() - 2.0);
+            let shape = Path::rounded_rectangle(Point::new(1.0, 1.0), size, border::radius(10.0));
+            let line = Stroke::default().with_color(look.accent).with_width(1.5);
+            frame.stroke(&shape, line);
         }
         let at = Point::new(
             frame.width() - margin - drawing.width / 2.0,
             (frame.height() - drawing.height) / 2.0 + look.px(29.0),
         );
         // Under the pointer, the lid opens a little.
-        draw_bin(frame, &look, at, level, status.hover * look.px(4.0));
+        let lift = status.hover * look.px(if waiting.is_some() { 2.0 } else { 4.0 });
+        draw_bin(frame, &look, at, (level, waiting), lift);
     })
     .on_press(message)
     .width(Length::Fill)
     .padding(margin)
 }
 
-/// `at` is the origin of the drawing in the design.
-fn draw_bin(frame: &mut Frame, look: &Look, at: Point, level: f32, lift: f32) {
+/// `at` is the origin of the drawing in the design. What waits is drawn above
+/// what is there, as an empty shape.
+pub fn draw_bin(
+    frame: &mut Frame,
+    look: &Look,
+    at: Point,
+    (level, waiting): (f32, Option<f32>),
+    lift: f32,
+) {
     let point = |x: f32, y: f32| Point::new(at.x + look.px(x), at.y + look.px(y));
     let line = Stroke::default()
         .with_color(look.accent)
@@ -388,18 +402,35 @@ fn draw_bin(frame: &mut Frame, look: &Look, at: Point, level: f32, lift: f32) {
         path.line_to(point(-15.0, 24.0));
         path.close();
     });
+    let content = |from: f32, to: f32| {
+        let height = |level: f32| 24.0 - 44.0 * level.clamp(0.0, 1.0);
+        let half = |y: f32| 15.0 + 5.0 * (24.0 - y) / 46.0;
+        let (bottom, top) = (height(from), height(to));
+        Path::new(|path| {
+            path.move_to(point(-half(top), top));
+            path.line_to(point(half(top), top));
+            path.line_to(point(half(bottom), bottom));
+            path.line_to(point(-half(bottom), bottom));
+            path.close();
+        })
+    };
+    if let Some(waiting) = waiting {
+        let shape = content(level, (level + waiting).max(level + 0.12));
+        frame.fill(&shape, mix(look.ground, look.accent, 0.22));
+        let dashes = Stroke {
+            line_dash: iced::widget::canvas::LineDash {
+                segments: &[3.0, 3.0],
+                offset: 0,
+            },
+            ..Stroke::default()
+                .with_color(look.accent)
+                .with_width(look.px(1.2))
+        };
+        frame.stroke(&shape, dashes);
+    }
     frame.stroke(&body, line);
     if level > 0.0 {
-        let top = 24.0 - 44.0 * level.clamp(0.0, 1.0);
-        let half = 15.0 + 5.0 * (24.0 - top) / 46.0;
-        let content = Path::new(|path| {
-            path.move_to(point(-half, top));
-            path.line_to(point(half, top));
-            path.line_to(point(15.0, 24.0));
-            path.line_to(point(-15.0, 24.0));
-            path.close();
-        });
-        frame.fill(&content, look.accent);
+        frame.fill(&content(0.0, level), look.accent);
     }
     let lid = |x: f32, y: f32| {
         let point = point(x, y);
@@ -500,4 +531,80 @@ pub fn links<'a, Message: 'a>(
         .wrap()
         .vertical_spacing(0.0)
         .into()
+}
+
+/// Takes a line out of its list.
+pub fn cross<'a, Message: Clone + 'a>(look: &Look, message: Message) -> Press<'a, Message> {
+    let look = *look;
+    let side = look.px(26.0);
+    Press::new(space(), move |frame: &mut Frame, status: Status| {
+        let strength = if status.pressed {
+            0.3
+        } else {
+            0.18 * status.hover
+        };
+        if strength > 0.0 {
+            fill_rounded(frame, 0.0, 7.0, mix(look.ground, look.accent, strength));
+        }
+        let color = mix(look.muted, look.heading, status.hover);
+        let line = Stroke {
+            line_cap: LineCap::Round,
+            ..Stroke::default().with_color(color).with_width(look.px(1.7))
+        };
+        let (near, far) = (side * 0.32, side * 0.68);
+        for (from, to) in [((near, near), (far, far)), ((far, near), (near, far))] {
+            let line_at = Path::line(Point::new(from.0, from.1), Point::new(to.0, to.1));
+            frame.stroke(&line_at, line);
+        }
+    })
+    .on_press(message)
+    .tab_stop(false)
+    .width(side)
+    .height(side)
+}
+
+/// In the place of a tick box: this line stays where it is.
+pub fn lock<'a, Message: 'a>(look: &Look) -> Element<'a, Message> {
+    words(look, "\u{f023}", 11.0, look.faint)
+        .font(colony_ui::fonts::glyph_font())
+        .width(look.px(16.0) + 2.0 * look.px(8.0))
+        .align_x(Horizontal::Center)
+        .into()
+}
+
+/// In the place of a tick box: this line waits next to the bin.
+pub fn waits<'a, Message: 'a>(look: &Look) -> Element<'a, Message> {
+    words(look, "\u{f1f8}", 12.0, look.text_in(look.accent))
+        .font(colony_ui::fonts::glyph_font())
+        .width(look.px(16.0) + 2.0 * look.px(8.0))
+        .align_x(Horizontal::Center)
+        .into()
+}
+
+/// A line to write in, as wide as its place.
+pub fn field<'a, Message: Clone + 'a>(
+    look: &Look,
+    example: &str,
+    value: &str,
+    on_input: impl Fn(String) -> Message + 'a,
+) -> text_input::TextInput<'a, Message> {
+    let look = *look;
+    text_input(example, value)
+        .on_input(on_input)
+        .size(look.px(13.0).round())
+        .font(look.typo.regular)
+        .padding(Padding::from([look.px(7.0), look.px(11.0)]))
+        .style(move |_theme, status| {
+            let focused = matches!(status, text_input::Status::Focused { .. });
+            text_input::Style {
+                background: look.surface.into(),
+                border: border::rounded(8)
+                    .color(if focused { look.accent } else { look.line })
+                    .width(if focused { 2.0 } else { 1.0 }),
+                icon: look.muted,
+                placeholder: look.faint,
+                value: look.heading,
+                selection: mix(look.ground, look.accent, 0.35),
+            }
+        })
 }

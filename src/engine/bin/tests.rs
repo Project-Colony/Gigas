@@ -47,7 +47,7 @@ impl Home {
         Candidate::new(&tree, tree.find(&self.path(path)).unwrap(), rule)
     }
 
-    fn check(&self, candidate: &Candidate) -> Result<(), Refusal> {
+    fn check(&self, candidate: &Candidate) -> Result<Review, Refusal> {
         review(candidate, &self.guard, &AtomicBool::new(false))
     }
 
@@ -55,9 +55,19 @@ impl Home {
         self.check(&self.pick(path, None)).err()
     }
 
+    /// What the user agreed to in the question.
+    fn agreed(&self, candidate: &Candidate) -> Candidate {
+        let mut candidate = candidate.clone();
+        candidate.agreed = self
+            .check(&candidate)
+            .ok()
+            .and_then(|review| review.caution);
+        candidate
+    }
+
     fn put_in_bin(&self, candidate: &Candidate) -> Result<Entry, Refusal> {
         move_with(
-            candidate,
+            &self.agreed(candidate),
             &self.guard,
             &self.journal,
             &AtomicBool::new(false),
@@ -98,7 +108,7 @@ fn a_folder_goes_to_the_bin_and_comes_back() {
     }
 
     fs::remove_dir(home.path("Work")).unwrap();
-    put_back(&entry, &home.journal).unwrap();
+    put_back(&entry, &home.journal, Naming::Same).unwrap();
     assert_eq!(
         fs::read(home.path("Work/old/deep/file")).unwrap().len(),
         100_000,
@@ -109,7 +119,10 @@ fn a_folder_goes_to_the_bin_and_comes_back() {
         .unwrap()
         .count();
     assert_eq!(notes, u32::from(cfg!(windows)) as usize);
-    assert_eq!(put_back(&entry, &home.journal), Err(PutBackError::Gone));
+    assert_eq!(
+        put_back(&entry, &home.journal, Naming::Same),
+        Err(PutBackError::Gone)
+    );
 }
 
 #[test]
@@ -121,14 +134,14 @@ fn putting_back_replaces_nothing_and_follows_no_link() {
 
     write(&home.path("Work/old/new"), 10);
     assert_eq!(
-        put_back(&entry, &home.journal),
+        put_back(&entry, &home.journal, Naming::Same),
         Err(PutBackError::PlaceTaken)
     );
     assert!(home.path("Work/old/new").exists());
     // An empty folder is something too.
     fs::remove_file(home.path("Work/old/new")).unwrap();
     assert_eq!(
-        put_back(&entry, &home.journal),
+        put_back(&entry, &home.journal, Naming::Same),
         Err(PutBackError::PlaceTaken)
     );
 
@@ -136,10 +149,76 @@ fn putting_back_replaces_nothing_and_follows_no_link() {
     fs::create_dir(home.path("Elsewhere")).unwrap();
     std::os::unix::fs::symlink(home.path("Elsewhere"), home.path("Work")).unwrap();
     assert_eq!(
-        put_back(&entry, &home.journal),
+        put_back(&entry, &home.journal, Naming::Same),
         Err(PutBackError::PlaceMoved)
     );
     assert_eq!(home.journal.in_bin().unwrap().len(), 1, "it is still there");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_second_name_is_found_when_the_place_is_taken() {
+    let home = Home::new("bin-second-name", &[]);
+    let back = |path: &str| {
+        write(&home.path(path), 100_000);
+        let entry = home.put_in_bin(&home.pick(path, None)).unwrap();
+        write(&home.path(path), 10);
+        let place = put_back(&entry, &home.journal, Naming::Second).unwrap();
+        assert_eq!(fs::read(&place).unwrap().len(), 100_000);
+        assert_eq!(fs::read(home.path(path)).unwrap().len(), 10, "{path}");
+        let place = place.file_name().unwrap().to_str().unwrap().to_string();
+        fs::remove_file(home.path(path)).unwrap();
+        place
+    };
+    assert_eq!(back("w/film.mkv"), "film (2).mkv");
+    assert_eq!(back("w/film.mkv"), "film (3).mkv");
+    assert_eq!(back("w/old.tar.zst"), "old (2).tar.zst");
+    assert_eq!(back("w/.hidden"), ".hidden (2)");
+    assert_eq!(back("w/README"), "README (2)");
+
+    write(&home.path("w/v1.2/file"), 100_000);
+    let entry = home.put_in_bin(&home.pick("w/v1.2", None)).unwrap();
+    fs::create_dir(home.path("w/v1.2")).unwrap();
+    let place = put_back(&entry, &home.journal, Naming::Second).unwrap();
+    assert!(place.ends_with("v1.2 (2)"), "a folder has no extension");
+    assert_eq!(home.journal.in_bin().unwrap(), []);
+}
+
+/// Another program puts something else under the same name between the last look
+/// and the rename.
+#[test]
+#[cfg(unix)]
+fn what_takes_the_place_of_the_item_during_the_move_comes_back() {
+    let home = Home::new("bin-swap", &[]);
+    write(&home.path("w/a/file"), 100_000);
+    let candidate = home.agreed(&home.pick("w/a", None));
+    let move_after = |swap: &dyn Fn(), after: &dyn Fn()| {
+        let trash = |path: &Path| {
+            swap();
+            let place = home.trash(path)?;
+            after();
+            Ok(place)
+        };
+        let go = AtomicBool::new(false);
+        move_with(&candidate, &home.guard, &home.journal, &go, trash)
+    };
+    let swap = || {
+        fs::rename(home.path("w/a"), home.path("w/saved")).unwrap();
+        write(&home.path("w/a/thesis"), 5_000);
+    };
+
+    assert_eq!(move_after(&swap, &|| ()), Err(Refusal::Changed));
+    assert!(home.path("w/a/thesis").exists(), "it is back");
+    assert!(home.path("w/saved/file").exists());
+    assert_eq!(home.journal.in_bin().unwrap(), []);
+
+    // Nothing can come back where something is again: the bin keeps it.
+    fs::remove_dir_all(home.path("w/a")).unwrap();
+    fs::rename(home.path("w/saved"), home.path("w/a")).unwrap();
+    let again = || write(&home.path("w/a/other"), 10);
+    assert_eq!(move_after(&swap, &again), Err(Refusal::Swapped));
+    let kept = home.journal.in_bin().unwrap();
+    assert!(kept[0].trashed.join("thesis").exists());
 }
 
 #[test]
@@ -153,10 +232,13 @@ fn an_entry_that_the_system_bin_deleted_leaves_the_list() {
     assert_eq!(home.journal.in_bin().unwrap(), [b.clone(), a.clone()]);
 
     // Another `a` takes its place in the bin.
-    let note = info_file(&a.trashed).unwrap();
+    let note = put_back::info_file(&a.trashed).unwrap();
     fs::write(note, "Path=/somewhere/else/a").unwrap();
     assert_eq!(home.journal.in_bin().unwrap(), std::slice::from_ref(&b));
-    assert_eq!(put_back(&a, &home.journal), Err(PutBackError::Gone));
+    assert_eq!(
+        put_back(&a, &home.journal, Naming::Same),
+        Err(PutBackError::Gone)
+    );
 
     // The disk of the bin is not plugged in: the entry waits for it.
     let (bin, away) = (home.folder.0.join("bin"), home.folder.0.join("away"));
@@ -172,8 +254,8 @@ fn a_change_between_the_analysis_and_the_move_stops_it() {
     write(&home.path("a/deep/file"), 1_000);
     write(&home.path("film"), 100_000);
     let (folder, film) = (home.pick("a", None), home.pick("film", None));
-    assert_eq!(home.check(&folder), Ok(()));
-    assert_eq!(home.check(&film), Ok(()));
+    assert!(home.check(&folder).is_ok());
+    assert!(home.check(&film).is_ok());
 
     write(&home.path("a/deep/file"), 1_001);
     write(&home.path("film"), 100_001);
@@ -230,7 +312,7 @@ fn a_bin_that_refuses_leaves_everything_in_place() {
     let home = Home::new("bin-refuses", &[]);
     write(&home.path("a/file"), 100_000);
     let result = move_with(
-        &home.pick("a", None),
+        &home.agreed(&home.pick("a", None)),
         &home.guard,
         &home.journal,
         &AtomicBool::new(false),
@@ -250,7 +332,10 @@ fn protected_paths_and_what_holds_them_are_refused() {
 
     assert_eq!(home.refusal(".cache/keep-one/debug"), own);
     assert_eq!(home.refusal(".cache/keep-one"), own);
-    assert_eq!(home.refusal(".cache"), own);
+    assert_eq!(
+        home.refusal(".cache"),
+        Some(Refusal::Protected(Reason::Base))
+    );
     assert_eq!(home.refusal(".cache/other"), None);
     assert_eq!(
         home.refusal(".ssh"),
@@ -309,6 +394,177 @@ fn a_repository_with_work_is_refused_and_its_build_folder_is_not() {
 }
 
 #[test]
+fn what_git_ignores_is_named_and_what_it_makes_again_is_not() {
+    let home = Home::new("bin-ignored", &[]);
+    fs::create_dir_all(home.path("Code/x")).unwrap();
+    let clone = git::tests::pushed_repository(&home.path("Code/x"));
+    let ignored = "/target/\n.env\nnotes/\n__pycache__/\n*.log\n";
+    fs::write(clone.join(".git/info/exclude"), ignored).unwrap();
+    let target = clone.join("target");
+    write(&target.join("debug/program"), 100_000);
+    fs::write(target.join(".rustc_info.json"), "{}").unwrap();
+    fs::write(
+        target.join("CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n# created by cargo\n",
+    )
+    .unwrap();
+    write(&clone.join("tools/__pycache__/a.pyc"), 10);
+    write(&clone.join("notes/idea.txt"), 10);
+    write(&clone.join(".env"), 10);
+
+    let review = |path: &str| home.check(&home.pick(path, None)).unwrap().ignored;
+    let found = review("Code/x/clone");
+    assert_eq!(found.first, [clone.join(".env"), clone.join("notes")]);
+    assert_eq!(found.count, 2);
+    assert_eq!(review("Code/x/clone/target").count, 0, "it is what goes");
+
+    for number in 0..20 {
+        write(&clone.join(format!("{number}.log")), 10);
+    }
+    let found = review("Code/x/clone");
+    assert_eq!((found.first.len(), found.count), (6, 22));
+}
+
+#[test]
+fn a_repository_that_another_folder_works_with_stays() {
+    let home = Home::new("bin-worktree", &[]);
+    fs::create_dir_all(home.path("Code/x")).unwrap();
+    let clone = git::tests::pushed_repository(&home.path("Code/x"));
+    git::tests::run(&clone, &["worktree", "add", "--quiet", "-d", "../../side"]);
+    let side = home.path("Code/side");
+
+    let refusal = Some(Refusal::Worktree(clone, side.clone()));
+    assert_eq!(home.refusal("Code/x/clone"), refusal);
+    assert_eq!(home.refusal("Code/side"), None, "a worktree can go");
+    fs::remove_dir_all(side).unwrap();
+    assert_eq!(home.refusal("Code/x/clone"), None);
+}
+
+/// What asks for its name, and what does not.
+#[test]
+fn whole_folders_prefixes_and_virtual_disks_ask_for_their_name() {
+    let home = Home::new("bin-caution", &[]);
+    for path in [
+        "Projects/one/file",
+        "archive.iso",
+        ".app/file",
+        ".config/app/file",
+        ".local/share/app/file",
+        ".local/share/app/logs/file",
+        ".claude/plugins/file",
+        ".cache/app/file",
+        "Projects/vm/disk.QCOW2",
+        "Projects/wine/system.reg",
+        "Projects/wine/drive_c/game/file",
+        "Projects/reg/system.reg",
+        "Games/steamapps/compatdata/42/file",
+        "Games/steamapps/common/One/file",
+    ] {
+        write(&home.path(path), 100_000);
+    }
+    let caution = |path: &str| home.check(&home.pick(path, None)).unwrap().caution;
+
+    for path in ["Projects/one", "archive.iso", ".cache/app", "Projects/reg"] {
+        assert_eq!(caution(path), None, "{path}");
+    }
+    assert_eq!(caution(".local/share/app/logs"), None);
+    assert_eq!(caution("Games/steamapps/common/One"), None);
+    for path in [".app", ".config/app", ".local/share/app"] {
+        assert_eq!(caution(path), Some(Caution::WholeFolder), "{path}");
+    }
+    assert_eq!(caution(".claude/plugins"), Some(Caution::Assistant));
+    let disk = home.path("Projects/vm/disk.QCOW2");
+    assert_eq!(
+        caution("Projects/vm"),
+        Some(Caution::VirtualDisk(disk.clone()))
+    );
+    assert_eq!(
+        caution("Projects/vm/disk.QCOW2"),
+        Some(Caution::VirtualDisk(disk))
+    );
+    let prefix = Some(Caution::WinePrefix(home.path("Projects/wine")));
+    assert_eq!(caution("Projects/wine"), prefix);
+    assert_eq!(caution("Projects/wine/drive_c/game"), prefix);
+    let steam = Some(Caution::WinePrefix(home.path("Games/steamapps/compatdata")));
+    assert_eq!(caution("Games/steamapps/compatdata/42"), steam);
+    assert_eq!(caution("Games"), steam, "what it holds is said first");
+
+    let mut large = home.pick("Projects/one", None);
+    large.files = 100_000;
+    assert_eq!(home.check(&large).unwrap().caution, Some(Caution::Large));
+    large.files = 1;
+    large.size = 50 << 30;
+    assert_eq!(home.check(&large).unwrap().caution, Some(Caution::Large));
+}
+
+#[test]
+fn a_known_cache_needs_no_name_whatever_its_size() {
+    let home = Home::new("bin-large-cache", &[]);
+    write(&home.path(".cache/uv/wheels/file"), 100_000);
+    let mut cache = home.pick(".cache/uv", Some(Rule::Uv));
+    cache.size = 80 << 30;
+    assert_eq!(home.check(&cache).unwrap().caution, None);
+    cache.rule = None;
+    assert_eq!(home.check(&cache).unwrap().caution, Some(Caution::Large));
+}
+
+/// The window asks for the name, and the move checks that it did.
+#[test]
+fn nothing_that_asks_for_its_name_moves_without_it() {
+    let home = Home::new("bin-unnamed", &[]);
+    write(&home.path("a/file"), 100_000);
+    let candidate = home.pick("a", None);
+    let move_it = |candidate: &Candidate| {
+        let go = AtomicBool::new(false);
+        let trash = |path: &Path| home.trash(path);
+        move_with(candidate, &home.guard, &home.journal, &go, trash)
+    };
+    assert_eq!(move_it(&candidate), Err(Refusal::Changed));
+    assert!(home.path("a/file").exists());
+    assert!(move_it(&home.agreed(&candidate)).is_ok());
+}
+
+#[test]
+fn the_profile_of_a_browser_stays_and_an_old_copy_asks_for_its_name() {
+    let home = Home::new("bin-browser", &[]);
+    write(
+        &home.path(".mozilla/firefox/ab.default/places.sqlite"),
+        100_000,
+    );
+    write(
+        &home.path(".mozilla/firefox/ab.default/storage/file"),
+        100_000,
+    );
+    write(&home.path(".var/app/x/config/Default/Login Data"), 100_000);
+    let profile = home.path(".mozilla/firefox/ab.default");
+    let locked = Some(Refusal::Browser(profile));
+    assert_eq!(home.refusal(".mozilla"), locked);
+    assert_eq!(home.refusal(".mozilla/firefox/ab.default/storage"), locked);
+    assert!(matches!(
+        home.refusal(".var/app/x"),
+        Some(Refusal::Browser(_))
+    ));
+
+    // The same answer before anybody asks, from the analysis alone.
+    let scan = read(&home.path(""));
+    let kept = Kept::new(&scan, &home.guard.places);
+    let told = |path: &str| {
+        let node = scan.tree.find(&home.path(path)).unwrap();
+        kept.refusal(&scan.tree, node).cloned()
+    };
+    assert_eq!(told(".mozilla"), locked);
+    assert_eq!(told(".mozilla/firefox/ab.default/storage"), locked);
+    assert!(told("").is_some());
+
+    let copy = home.folder.0.join("disk/copy");
+    write(&copy.join("places.sqlite"), 100_000);
+    let tree = read(&home.folder.0.join("disk")).tree;
+    let candidate = Candidate::new(&tree, tree.find(&copy).unwrap(), None);
+    let caution = home.check(&candidate).unwrap().caution;
+    assert_eq!(caution, Some(Caution::Browser(copy)));
+}
+
+#[test]
 fn a_package_folder_goes_with_what_was_built_in_it() {
     let home = Home::new("bin-package", &[]);
     let clones = home.path(".cache/paru/clone");
@@ -324,7 +580,7 @@ fn a_package_folder_goes_with_what_was_built_in_it() {
     write(&clone.join("src/new"), 100_000);
 
     let pick = || home.pick(".cache/paru/clone/clone", Some(Rule::Paru));
-    assert_eq!(home.check(&pick()), Ok(()));
+    assert!(home.check(&pick()).is_ok());
     assert!(home.refusal(".cache/paru/clone/clone").is_some());
 
     fs::write(&recipe, "pkgname=mine").unwrap();
@@ -350,7 +606,7 @@ fn a_cache_must_still_prove_what_it_is_and_must_be_idle() {
     )
     .unwrap();
     let candidate = home.pick("app/target", Some(Rule::CargoTarget));
-    assert_eq!(home.check(&candidate), Ok(()));
+    assert!(home.check(&candidate).is_ok());
 
     let build = fs::File::open(target.join("debug/.cargo-lock")).unwrap();
     build.lock().unwrap();
@@ -359,7 +615,7 @@ fn a_cache_must_still_prove_what_it_is_and_must_be_idle() {
         Err(Refusal::InUse("cargo".to_string()))
     );
     drop(build);
-    assert_eq!(home.check(&candidate), Ok(()));
+    assert!(home.check(&candidate).is_ok());
 }
 
 #[test]
@@ -386,20 +642,6 @@ fn a_folder_that_cannot_be_read_or_left_is_refused() {
 }
 
 #[test]
-fn a_selection_inside_another_goes_with_it() {
-    let home = Home::new("bin-outermost", &[]);
-    write(&home.path("a/b/file"), 100_000);
-    write(&home.path("ab/file"), 100_000);
-    let all = ["a/b/file", "a", "ab", "a/b"].map(|path| home.pick(path, None));
-
-    let kept: Vec<_> = outermost(all.to_vec())
-        .into_iter()
-        .map(|one| one.path)
-        .collect();
-    assert_eq!(kept, [home.path("a"), home.path("ab")]);
-}
-
-#[test]
 fn a_whole_selection_is_answered_in_order_and_can_be_cancelled() {
     use iced::futures::{StreamExt, executor};
     let home = Home::new("bin-stream", &["~/b"]);
@@ -407,7 +649,7 @@ fn a_whole_selection_is_answered_in_order_and_can_be_cancelled() {
     write(&home.path("b/file"), 100_000);
     let all = vec![home.pick("a", None), home.pick("b", None)];
     let review = |cancelled| -> Vec<_> {
-        executor::block_on(
+        let answers: Vec<_> = executor::block_on(
             review_all(
                 all.clone(),
                 {
@@ -417,7 +659,10 @@ fn a_whole_selection_is_answered_in_order_and_can_be_cancelled() {
                 Arc::new(AtomicBool::new(cancelled)),
             )
             .collect(),
-        )
+        );
+        let without_review =
+            |(position, answer): (usize, Result<Review, _>)| (position, answer.map(|_| ()));
+        answers.into_iter().map(without_review).collect()
     };
 
     let refused = Err(Refusal::Protected(Reason::Own("~/b".into())));
@@ -446,15 +691,30 @@ fn what_happens_while_git_works_stops_the_move() {
     let pipe = slow_repository(&home);
     let cancelled = AtomicBool::new(false);
     let move_during = |change: &(dyn Fn() + Sync)| {
-        let candidate = home.pick("Work", None);
+        let mut candidate = home.pick("Work", None);
+        candidate.agreed = Some(Caution::WholeFolder);
+        let is_over = AtomicBool::new(false);
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 // Opens once git reads, and lets it go on when it is closed.
-                let _open = fs::File::options().write(true).open(&pipe).unwrap();
+                let open = fs::File::options().write(true).open(&pipe).unwrap();
                 change();
+                drop(open);
+                // Git reads the list again for the next questions.
+                while !is_over.load(Ordering::Relaxed) {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    let nonblock = rustix::fs::OFlags::NONBLOCK.bits().cast_signed();
+                    let _ = fs::File::options()
+                        .write(true)
+                        .custom_flags(nonblock)
+                        .open(&pipe);
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
             });
             let trash = |path: &Path| home.trash(path);
-            move_with(&candidate, &home.guard, &home.journal, &cancelled, trash)
+            let answer = move_with(&candidate, &home.guard, &home.journal, &cancelled, trash);
+            is_over.store(true, Ordering::Relaxed);
+            answer
         })
     };
 
@@ -510,7 +770,8 @@ fn the_rules_are_read_again_before_each_item() {
     };
     let answers: Vec<_> = executor::block_on(review_all(all, guards, Arc::default()).collect());
     let refused = Err(Refusal::Protected(Reason::Own("~/b".into())));
-    assert_eq!(answers, [(0, Ok(())), (1, refused)]);
+    assert!(answers[0].1.is_ok());
+    assert_eq!(answers[1], (1, refused));
 }
 
 /// The whole way through the system's own bin. In the sandbox or on a test
@@ -523,7 +784,7 @@ fn the_real_bin_takes_a_folder_and_gives_it_back() {
     let candidate = home.pick("a", None);
 
     let entry = move_to_bin(
-        &candidate,
+        &home.agreed(&candidate),
         &home.guard,
         &home.journal,
         &AtomicBool::new(false),
@@ -533,7 +794,7 @@ fn the_real_bin_takes_a_folder_and_gives_it_back() {
     assert_eq!(home.journal.in_bin().unwrap(), std::slice::from_ref(&entry));
 
     if CAN_PUT_BACK {
-        put_back(&entry, &home.journal).unwrap();
+        put_back(&entry, &home.journal, Naming::Same).unwrap();
         assert!(home.path("a/deep/file").exists());
         assert!(!entry.trashed.exists());
         assert_eq!(home.journal.in_bin().unwrap(), []);

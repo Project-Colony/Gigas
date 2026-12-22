@@ -1,14 +1,21 @@
 //! What was asked to go to the bin, from the check to the result.
 
-use crate::engine::bin::{Candidate, Entry, Refusal};
+use crate::engine::bin::emptying::Returned;
+use crate::engine::bin::{Candidate, Entry, Refusal, Review};
 use crate::engine::tree::NodeId;
+use crate::wording;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// The keys and clicks of what came before the question are not answers to it.
+pub const DEAF: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum State {
     Waiting,
-    Accepted,
+    Accepted(Review),
     /// It stays where it is, with the reason to show.
     Refused(Refusal),
     Moved(Entry),
@@ -17,8 +24,40 @@ pub enum State {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     pub candidate: Candidate,
-    pub node: NodeId,
+    /// `None` when the analysis on screen does not have it.
+    pub node: Option<NodeId>,
     pub state: State,
+    /// What the user wrote, when the name has to be written.
+    pub typed: String,
+}
+
+impl Item {
+    /// The name to write.
+    pub fn name(&self) -> String {
+        let path = &self.candidate.path;
+        wording::visible(path.file_name().unwrap_or(path.as_os_str()))
+    }
+
+    pub fn is_accepted(&self) -> bool {
+        matches!(self.state, State::Accepted(_))
+    }
+
+    /// Whether the name is still missing.
+    pub fn needs_its_name(&self) -> bool {
+        matches!(&self.state, State::Accepted(review) if review.caution.is_some())
+            && !self.is_named()
+    }
+
+    /// Without its accents and its capitals: writing it is what counts.
+    pub fn is_named(&self) -> bool {
+        let path = &self.candidate.path;
+        let raw = path.file_name().unwrap_or(path.as_os_str());
+        let typed = wording::bare(&self.typed);
+        if typed.is_empty() {
+            return !self.typed.trim().is_empty() && self.typed.trim() == self.name();
+        }
+        typed == wording::bare(&raw.to_string_lossy()) || typed == wording::bare(&self.name())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +69,15 @@ pub enum Phase {
     Done,
 }
 
+/// The part of the items that other files use too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shared {
+    Counting,
+    /// The disk does not say.
+    Unknown,
+    Known(u64),
+}
+
 #[derive(Debug)]
 pub struct Basket {
     /// Tells its answers from those of a basket that was closed.
@@ -38,13 +86,22 @@ pub struct Basket {
     pub phase: Phase,
     /// The space that the accepted items free at most.
     pub gain: u64,
+    pub shared: Shared,
+    /// What the last emptying gave back.
+    pub last: Option<Returned>,
+    pub asked_at: Instant,
+    pub ready_at: Option<Instant>,
     /// The items being moved, in the order they were sent.
     sent: Vec<usize>,
     pub cancelled: Arc<AtomicBool>,
 }
 
 impl Basket {
-    pub fn new(number: u64, items: Vec<(Candidate, NodeId)>) -> Self {
+    pub fn new(
+        number: u64,
+        items: Vec<(Candidate, Option<NodeId>)>,
+        last: Option<Returned>,
+    ) -> Self {
         Self {
             number,
             items: items
@@ -53,10 +110,15 @@ impl Basket {
                     candidate,
                     node,
                     state: State::Waiting,
+                    typed: String::new(),
                 })
                 .collect(),
             phase: Phase::Checking,
             gain: 0,
+            shared: Shared::Counting,
+            last,
+            asked_at: Instant::now(),
+            ready_at: None,
             sent: Vec::new(),
             cancelled: Arc::default(),
         }
@@ -69,41 +131,67 @@ impl Basket {
             .collect()
     }
 
-    pub fn reviewed(&mut self, position: usize, answer: Result<(), Refusal>) {
+    pub fn reviewed(&mut self, position: usize, answer: Result<Review, Refusal>) {
         if let Some(item) = self.items.get_mut(position) {
             item.state = match answer {
-                Ok(()) => State::Accepted,
+                Ok(review) => State::Accepted(review),
                 Err(refusal) => State::Refused(refusal),
             };
         }
         if self.waiting() == 0 {
-            self.phase = Phase::Ready;
+            self.ready();
         }
+    }
+
+    fn ready(&mut self) {
+        self.phase = Phase::Ready;
+        self.ready_at = Some(Instant::now());
+    }
+
+    /// Whether the button that moves everything works: something can go, every
+    /// name that is asked for is written, and the question was there to be seen.
+    pub fn can_move(&self) -> bool {
+        self.is_complete() && self.ready_at.is_some_and(|since| since.elapsed() >= DEAF)
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.phase == Phase::Ready
+            && self.accepted().next().is_some()
+            && !self.items.iter().any(Item::needs_its_name)
     }
 
     /// Takes the accepted items, which are to be moved now.
     pub fn send(&mut self) -> Vec<Candidate> {
         self.phase = Phase::Moving;
         self.sent = (0..self.items.len())
-            .filter(|index| self.items[*index].state == State::Accepted)
+            .filter(|index| self.items[*index].is_accepted())
             .collect();
         self.sent
             .iter()
             .map(|index| {
-                self.items[*index].state = State::Waiting;
-                self.items[*index].candidate.clone()
+                let item = &mut self.items[*index];
+                let is_named = item.is_named();
+                if let State::Accepted(review) = &mut item.state {
+                    item.candidate.agreed = review.caution.take().filter(|_| is_named);
+                }
+                item.state = State::Waiting;
+                item.candidate.clone()
             })
             .collect()
     }
 
     /// Notes the answer for the item at `position` among those sent. Returns
-    /// the node that is gone.
-    pub fn moved(&mut self, position: usize, answer: Result<Entry, Refusal>) -> Option<NodeId> {
+    /// what is gone.
+    pub fn moved(
+        &mut self,
+        position: usize,
+        answer: Result<Entry, Refusal>,
+    ) -> Option<(PathBuf, Option<NodeId>)> {
         let item = &mut self.items[*self.sent.get(position)?];
         let gone = match answer {
             Ok(entry) => {
                 item.state = State::Moved(entry);
-                Some(item.node)
+                Some((item.candidate.path.clone(), item.node))
             }
             Err(refusal) => {
                 item.state = State::Refused(refusal);
@@ -124,11 +212,11 @@ impl Basket {
                 item.state = State::Refused(Refusal::Stopped);
             }
         }
-        self.phase = match self.phase {
-            Phase::Checking => Phase::Ready,
-            Phase::Moving => Phase::Done,
-            phase => phase,
-        };
+        match self.phase {
+            Phase::Checking => self.ready(),
+            Phase::Moving => self.phase = Phase::Done,
+            Phase::Ready | Phase::Done => {}
+        }
     }
 
     pub fn waiting(&self) -> usize {
@@ -140,9 +228,7 @@ impl Basket {
     }
 
     pub fn accepted(&self) -> impl Iterator<Item = &Item> {
-        self.items
-            .iter()
-            .filter(|item| item.state == State::Accepted)
+        self.items.iter().filter(|item| item.is_accepted())
     }
 
     /// Whether something stays only because the analysis is too old.

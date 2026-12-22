@@ -2,13 +2,14 @@
 //! nothing that touches the user's files.
 
 use crate::engine::analysis::Report;
-use crate::engine::bin::Candidate;
+use crate::engine::bin::{Candidate, Refusal};
 use crate::engine::caches::{self, Cache, Rule};
 use crate::engine::history::{Change, Point, RECORDED_SIZE};
-use crate::engine::protection::{Protection, Reason};
+use crate::engine::protection::Protection;
 use crate::engine::tree::{Kind, NodeId, Tree};
 use crate::ui::ring::{self, Move, Part, Slice};
 use crate::wording;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -59,7 +60,8 @@ pub struct About {
     pub points: Vec<Point>,
     /// The caches in it, for each rule, largest first.
     pub caches: Vec<(Rule, u64)>,
-    pub protected: Option<Reason>,
+    /// Why it stays where it is.
+    pub locked: Option<Refusal>,
 }
 
 /// The arrows, from the chosen part.
@@ -80,6 +82,9 @@ pub struct Explorer {
     pub stage: Stage,
     folder: NodeId,
     chosen: Option<NodeId>,
+    /// Whether the user chose it. A part that was chosen for them goes nowhere
+    /// with a key.
+    is_picked: bool,
     about: Option<About>,
     /// What is ticked in the list on screen. It is emptied when another list
     /// is shown: nobody sends to the bin what is out of sight.
@@ -95,6 +100,9 @@ pub struct Explorer {
     caches_below: NodeId,
     groups: Vec<CacheLine>,
     motion: Option<(u64, Move)>,
+    /// What cannot go, among the parts that were drawn. The answer takes a look
+    /// at the disk, which no frame waits for twice.
+    locks: RefCell<HashMap<NodeId, Option<Refusal>>>,
 }
 
 /// A line of the list of what can go. The folder of a group of one has no line
@@ -107,6 +115,8 @@ pub enum CacheLine {
         nodes: Vec<NodeId>,
     },
     Folder(NodeId),
+    /// A build writes in this one: it cannot be ticked.
+    Busy(NodeId),
 }
 
 impl Explorer {
@@ -125,6 +135,7 @@ impl Explorer {
             stage: Stage::Circle,
             folder,
             chosen: None,
+            is_picked: false,
             about: None,
             ticked: HashSet::new(),
             ticked_gain: 0,
@@ -134,6 +145,7 @@ impl Explorer {
             caches_below: folder,
             groups: Vec::new(),
             motion: None,
+            locks: RefCell::default(),
         };
         explorer.choose_first();
         explorer
@@ -153,6 +165,10 @@ impl Explorer {
 
     pub fn chosen(&self) -> Option<NodeId> {
         self.chosen
+    }
+
+    pub fn is_picked(&self) -> bool {
+        self.is_picked
     }
 
     pub fn about(&self) -> Option<&About> {
@@ -186,6 +202,37 @@ impl Explorer {
             Some(Change::Appeared) => true,
             _ => false,
         }
+    }
+
+    /// Why `node` cannot go to the bin, as far as can be told without reading it
+    /// again.
+    pub fn locked(&self, node: NodeId) -> Option<Refusal> {
+        if let Some(known) = self.locks.borrow().get(&node) {
+            return known.clone();
+        }
+        let answer = self.look_at_lock(node);
+        self.locks.borrow_mut().insert(node, answer.clone());
+        answer
+    }
+
+    fn look_at_lock(&self, node: NodeId) -> Option<Refusal> {
+        let tree = self.tree();
+        let path = tree.path(node);
+        if matches!(tree.node(node).kind, Kind::Mount | Kind::Subvolume) {
+            return Some(Refusal::OtherDisk(path));
+        }
+        if let Some(reason) = self.protection.reason(&path) {
+            return Some(Refusal::Protected(reason));
+        }
+        if let Some(refusal) = self.report.kept.refusal(tree, node) {
+            return Some(refusal.clone());
+        }
+        if path.components().any(|part| part.as_os_str() == ".git") {
+            return Some(Refusal::GitStore);
+        }
+        let caches = &self.report.caches;
+        let is_building = caches.iter().any(|cache| cache.node == node && cache.busy);
+        is_building.then_some(Refusal::Building)
     }
 
     /// Whether `node` is `above` or somewhere in it.
@@ -240,10 +287,12 @@ impl Explorer {
         let first = children.iter().take(200).rev().max_by_key(|id| grown(id));
         let first = first.copied();
         self.choose(first);
+        self.is_picked = false;
     }
 
     pub fn choose(&mut self, node: Option<NodeId>) {
         self.chosen = node;
+        self.is_picked = node.is_some();
         self.refresh();
     }
 
@@ -260,7 +309,7 @@ impl Explorer {
                 grown,
                 points: self.report.history.points(&path),
                 caches: caches::totals_below(&self.report.caches, tree, node),
-                protected: self.protection.reason(&path),
+                locked: self.locked(node),
             }
         });
     }
@@ -336,6 +385,7 @@ impl Explorer {
         });
         self.large = self.tree().large_files(self.filter.minimum, since);
         self.choose(self.large.first().copied());
+        self.is_picked = false;
     }
 
     /// The lines of the list on screen.
@@ -461,6 +511,8 @@ impl Explorer {
                 std::iter::once(CacheLine::Group { rule, size, nodes }).chain(folders)
             })
             .collect();
+        let busy = self.busy_caches().into_iter().map(CacheLine::Busy);
+        self.groups.extend(busy);
     }
 
     pub fn cache_lines(&self) -> &[CacheLine] {
@@ -473,10 +525,20 @@ impl Explorer {
     }
 
     fn caches_that_can_go(&self) -> impl Iterator<Item = &Cache> {
-        self.report
-            .caches
-            .iter()
-            .filter(|cache| cache.protected.is_none())
+        let caches = self.report.caches.iter();
+        caches.filter(|cache| cache.protected.is_none() && !cache.busy)
+    }
+
+    /// The caches of the listed folder that a build was writing in, largest
+    /// first.
+    pub fn busy_caches(&self) -> Vec<NodeId> {
+        let below = self.caches_below;
+        let caches = self.report.caches.iter();
+        caches
+            .filter(|cache| cache.busy && cache.protected.is_none())
+            .map(|cache| cache.node)
+            .filter(|node| self.is_in(*node, below))
+            .collect()
     }
 
     /// The caches of the listed folder that a rule protects, and their size.
@@ -509,18 +571,25 @@ impl Explorer {
             .map(|cache| cache.rule)
     }
 
-    /// What is asked to go: what is ticked, or else the chosen part.
-    pub fn wanted(&self) -> Vec<Candidate> {
-        let mut nodes: Vec<_> = if self.ticked.is_empty() {
-            self.chosen.into_iter().collect()
-        } else {
-            self.ticked.iter().copied().collect()
-        };
+    /// `node` as it goes to the bin.
+    pub fn candidate(&self, node: NodeId) -> Candidate {
+        Candidate::new(self.tree(), node, self.rule_of(node))
+    }
+
+    /// `nodes`, largest first.
+    pub fn by_size(&self, nodes: impl IntoIterator<Item = NodeId>) -> Vec<NodeId> {
+        let mut nodes: Vec<_> = nodes.into_iter().collect();
         nodes.sort_by_key(|node| std::cmp::Reverse(self.tree().node(*node).size));
         nodes
-            .into_iter()
-            .map(|node| Candidate::new(self.tree(), node, self.rule_of(node)))
-            .collect()
+    }
+
+    /// What moves along with `node`: everything that is ticked when it is.
+    pub fn with_ticked(&self, node: NodeId) -> Vec<NodeId> {
+        if self.ticked.contains(&node) {
+            self.by_size(self.ticked.iter().copied())
+        } else {
+            vec![node]
+        }
     }
 
     pub fn gain(&self, nodes: impl IntoIterator<Item = NodeId>) -> u64 {
@@ -533,6 +602,7 @@ impl Explorer {
         let gone: HashSet<NodeId> = self.tree().below(node).collect();
         let parent = self.tree().parent(node);
 
+        self.locks.borrow_mut().clear();
         let report = Arc::make_mut(&mut self.report);
         report.caches.retain(|cache| !gone.contains(&cache.node));
         report.scan.tree.remove(node);
@@ -557,6 +627,7 @@ impl Explorer {
     pub fn protect(&mut self, protection: Protection) {
         mark_protected(&mut self.report, &protection);
         self.protection = protection;
+        self.locks.borrow_mut().clear();
         self.refresh();
     }
 

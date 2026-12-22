@@ -66,7 +66,7 @@ pub fn view<'a>(
             &look,
             |index| match nodes.get(index) {
                 Some(node) if large => large_file(app, explorer, &look, *node, width),
-                Some(node) => entry(explorer, &look, *node, width),
+                Some(node) => entry(app, explorer, &look, *node, width),
                 None => small_files(explorer, &look, height),
             },
             Message::TableScrolled,
@@ -141,10 +141,38 @@ fn icon_text<'a>(look: &Look, kind: Kind, grown: bool) -> Element<'a, Message> {
         .into()
 }
 
-fn tick_of<'a>(explorer: &Explorer, look: &Look, node: NodeId) -> Press<'a, Message> {
+/// The box to tick, or what is there instead: a lock for what stays, a small
+/// bin for what waits already.
+fn tick_of<'a>(app: &App, explorer: &Explorer, look: &Look, node: NodeId) -> Element<'a, Message> {
+    if explorer.locked(node).is_some() {
+        return controls::lock(look);
+    }
+    if app.waiting.holding(&explorer.tree().path(node)).is_some() {
+        return controls::waits(look);
+    }
     let is_ticked = explorer.ticked().contains(&node);
     let state = if is_ticked { Tick::Yes } else { Tick::No };
-    tick(look, state, Message::Tick(node))
+    tick(look, state, Message::Tick(node)).into()
+}
+
+/// Lets the pointer carry a line, and opens its menu.
+fn with_hand<'a>(
+    app: &App,
+    explorer: &Explorer,
+    line: Press<'a, Message>,
+    node: NodeId,
+) -> Element<'a, Message> {
+    if matches!(app.side, Side::Basket(_)) {
+        return line.into();
+    }
+    // The list gives places from its top, wherever it is scrolled.
+    let offset = app.table_offset;
+    line.on_drag(
+        Message::Carry(explorer.with_ticked(node)),
+        Message::Drop(false),
+    )
+    .on_menu(move |at| Message::OpenMenu(node, Point::new(at.x, at.y - offset)))
+    .into()
 }
 
 /// The widths of the columns after the name.
@@ -166,7 +194,13 @@ impl Columns {
     }
 }
 
-fn entry<'a>(explorer: &Explorer, look: &Look, id: NodeId, width: f32) -> Element<'a, Message> {
+fn entry<'a>(
+    app: &App,
+    explorer: &Explorer,
+    look: &Look,
+    id: NodeId,
+    width: f32,
+) -> Element<'a, Message> {
     let tree = explorer.tree();
     let node = tree.node(id);
     let whole = tree.node(explorer.folder()).size.max(1);
@@ -199,7 +233,7 @@ fn entry<'a>(explorer: &Explorer, look: &Look, id: NodeId, width: f32) -> Elemen
     };
     let bar = bar(look, node.size as f32 / whole as f32, grown, columns.bar);
     let line = row![
-        tick_of(explorer, look, id),
+        tick_of(app, explorer, look, id),
         icon_text(look, node.kind, grown),
         name,
     ]
@@ -219,7 +253,8 @@ fn entry<'a>(explorer: &Explorer, look: &Look, id: NodeId, width: f32) -> Elemen
 
     let height = line_height(look, Stage::List);
     let is_chosen = explorer.chosen() == Some(id);
-    list_line(look, line, height, is_chosen, Message::Press(id)).into()
+    let line = list_line(look, line, height, is_chosen, Message::Press(id));
+    with_hand(app, explorer, line, id)
 }
 
 /// The part of the folder that a line takes.
@@ -289,7 +324,7 @@ fn large_file<'a>(
     let folder = tree.parent(id).map(|folder| tree.path(folder));
     let folder = folder.map_or(String::new(), |folder| short_path(app, &folder));
     let line = row![
-        tick_of(explorer, look, id),
+        tick_of(app, explorer, look, id),
         icon_text(look, node.kind, false),
         column![
             one_line(look, &name, 13.0, look.heading, room, true),
@@ -314,7 +349,8 @@ fn large_file<'a>(
     .align_y(Vertical::Center);
     let height = line_height(look, Stage::LargeFiles);
     let is_chosen = explorer.chosen() == Some(id);
-    list_line(look, line, height, is_chosen, Message::Press(id)).into()
+    let line = list_line(look, line, height, is_chosen, Message::Press(id));
+    with_hand(app, explorer, line, id)
 }
 
 /// What is ticked, and where it can go. Nothing while nothing is.
@@ -337,10 +373,10 @@ pub fn foot<'a>(look: &Look, count: usize, gain: u64) -> Element<'a, Message> {
             &[("count", &count), ("size", &wording::size(gain))],
         )
     };
-    let message = (count > 0).then_some(Message::AskToMove);
+    let message = (count > 0).then_some(Message::SetTickedAside);
     row![
         words(look, text, 13.0, look.heading).width(Length::Fill),
-        pill(look, t("move_to_bin_ask"), message),
+        pill(look, t("set_aside"), message),
     ]
     .spacing(look.px(12.0))
     .align_y(Vertical::Center)

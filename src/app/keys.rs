@@ -1,10 +1,11 @@
 //! The keyboard. Tab goes through the buttons, everything else is here: the
 //! arrows move in the circle or in the list on screen.
 
+use super::basket::Phase;
 use super::explorer::{CacheLine, Stage, Step};
 use super::{App, Message, PAGE, SIDE, Screen, Side};
-use crate::engine::bin;
 use crate::engine::scan::Request;
+use crate::i18n::t;
 use crate::screens;
 use crate::ui::rows::Heights;
 use crate::ui::{Look, Plan, focus, rows};
@@ -27,8 +28,16 @@ impl App {
             return Task::none();
         };
         match key.as_ref() {
+            Key::Named(Named::Tab) if self.menu.is_some() => {
+                return self.key_in_menu(if modifiers.shift() {
+                    Named::ArrowUp
+                } else {
+                    Named::ArrowDown
+                });
+            }
             Key::Named(Named::Tab) => return focus::step(!modifiers.shift()),
             Key::Named(Named::Escape) => return self.back(),
+            Key::Named(key) if self.menu.is_some() => return self.key_in_menu(key),
             Key::Character(",") if modifiers.command() => {
                 return self.update(Message::TogglePreferences);
             }
@@ -43,6 +52,10 @@ impl App {
         if modifiers.command() {
             return match key.as_ref() {
                 Key::Character("o" | "O") => self.open_chosen(),
+                // A question is answered first, and a name is being written.
+                Key::Character("z" | "Z") if !self.is_asking() || self.basket_is_over() => {
+                    self.update(Message::Undo)
+                }
                 _ => Task::none(),
             };
         }
@@ -50,10 +63,14 @@ impl App {
             return Task::none();
         }
         match key.as_ref() {
+            Key::Named(Named::F10) if modifiers.shift() => self.menu_of_chosen(),
+            Key::Named(Named::ContextMenu) => self.menu_of_chosen(),
             Key::Named(Named::F5) => self.update(Message::AnalyseAgain),
             Key::Named(key) => match &self.side {
                 Side::About => self.key_in_main(key),
-                Side::Caches(_) | Side::NotRead(_) | Side::Bin(_) => self.key_in_side(key),
+                Side::Caches(_) | Side::NotRead(_) | Side::Waiting(_) | Side::Bin(_) => {
+                    self.key_in_side(key)
+                }
                 // The whole list is there to be read before the answer.
                 Side::Basket(_) => self.scroll(SIDE, key),
             },
@@ -68,7 +85,11 @@ impl App {
 
     /// Escape closes one thing at a time.
     fn back(&mut self) -> Task<Message> {
-        let message = if self.notice.is_some() {
+        let message = if self.carried.is_some() {
+            Message::Drop(false)
+        } else if self.menu.is_some() {
+            Message::CloseMenu
+        } else if self.notice.is_some() {
             Message::DismissNotice
         } else if self.preferences_open {
             Message::TogglePreferences
@@ -85,6 +106,46 @@ impl App {
             }
         };
         self.update(message)
+    }
+
+    /// The arrows and Enter in the menu of a part.
+    fn key_in_menu(&mut self, key: Named) -> Task<Message> {
+        let mut choices = self.menu_choices();
+        let count = choices.len();
+        let Some(menu) = &mut self.menu else {
+            return Task::none();
+        };
+        match (key, menu.line) {
+            (Named::ArrowDown, line) => {
+                menu.line = Some(line.map_or(0, |line| (line + 1) % count.max(1)));
+            }
+            (Named::ArrowUp, line) => {
+                let line = line.unwrap_or(0);
+                menu.line = Some((line + count).saturating_sub(1) % count.max(1));
+            }
+            (Named::Enter | Named::Space, Some(line)) if line < count => {
+                let (_, message) = choices.swap_remove(line);
+                return self.update(Message::Choose(Box::new(message)));
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    fn menu_of_chosen(&mut self) -> Task<Message> {
+        let Screen::Ready(explorer) = &self.screen else {
+            return Task::none();
+        };
+        let Some(node) = explorer.chosen() else {
+            return Task::none();
+        };
+        let at = screens::place_of(self, explorer, node);
+        self.open_menu(node, at);
+        self.key_in_menu(Named::ArrowDown)
+    }
+
+    fn basket_is_over(&self) -> bool {
+        matches!(&self.side, Side::Basket(basket) if basket.phase == Phase::Done)
     }
 
     /// The view that shows folders: the circle, or the list where the circle
@@ -186,19 +247,27 @@ impl App {
             (Named::ArrowRight, Some(node)) => self.update(Message::Enter(node)),
             (Named::Backspace | Named::ArrowLeft, _) => self.update(Message::Up),
             (Named::Space, Some(node)) if !in_circle => self.update(Message::Tick(node)),
-            (Named::Delete, Some(_)) => self.update(Message::AskToMove),
+            (Named::Delete, _) if !explorer.ticked().is_empty() => {
+                self.update(Message::SetTickedAside)
+            }
+            // Nothing is chosen in advance for this one.
+            (Named::Delete, Some(node)) if explorer.is_picked() => {
+                self.update(Message::SetAside(vec![node]))
+            }
+            (Named::Delete, Some(_)) => self.tell(t("choose_before").to_string()),
             _ => Task::none(),
         }
     }
 
     fn key_in_side(&mut self, key: Named) -> Task<Message> {
         let count = match (&self.side, &self.screen) {
-            (Side::Bin(_), _) => self.bin.len(),
+            (Side::Bin(_), _) => self.bin.items.len(),
+            (Side::Waiting(_), _) => self.waiting.items().len(),
             (Side::Caches(_), Screen::Ready(explorer)) => explorer.cache_lines().len(),
             (Side::NotRead(_), Screen::Ready(explorer)) => screens::not_read::count(explorer),
             _ => 0,
         };
-        let (Side::Caches(line) | Side::NotRead(line) | Side::Bin(line)) = &mut self.side else {
+        let Some(line) = self.side_line() else {
             return Task::none();
         };
         let last = count.saturating_sub(1);
@@ -226,20 +295,27 @@ impl App {
 
     fn act_in_side(&mut self, key: Named) -> Task<Message> {
         let message = match (&self.side, &self.screen, key) {
-            (Side::Bin(line), _, Named::Enter) if bin::CAN_PUT_BACK => self
-                .bin
-                .get(*line)
-                .map(|entry| Message::PutBack(vec![entry.clone()])),
+            (Side::Bin(line), _, Named::Enter) => {
+                let item = self.bin.items.get(*line);
+                item.and_then(|item| screens::bin::way_back(self, item))
+            }
+            (Side::Waiting(line), _, Named::Delete | Named::Backspace) => {
+                let item = self.waiting.items().get(*line);
+                item.map(|item| Message::TakeOut(item.candidate.path.clone()))
+            }
+            (Side::Waiting(_), _, Named::Enter) => Some(Message::AskToMove),
             (Side::Caches(line), Screen::Ready(explorer), Named::Space) => {
-                explorer.cache_lines().get(*line).map(|line| match line {
-                    CacheLine::Group { nodes, .. } => Message::TickAll(nodes.clone()),
-                    CacheLine::Folder(node) => Message::Tick(*node),
+                let line = explorer.cache_lines().get(*line);
+                line.and_then(|line| match line {
+                    CacheLine::Group { nodes, .. } => Some(Message::TickAll(nodes.clone())),
+                    CacheLine::Folder(node) => Some(Message::Tick(*node)),
+                    CacheLine::Busy(_) => None,
                 })
             }
             (Side::Caches(_), Screen::Ready(explorer), Named::Enter | Named::Delete)
                 if !explorer.ticked().is_empty() =>
             {
-                Some(Message::AskToMove)
+                Some(Message::SetTickedAside)
             }
             (Side::NotRead(line), Screen::Ready(explorer), Named::Enter) => explorer
                 .not_entered()

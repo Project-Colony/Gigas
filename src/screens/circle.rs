@@ -4,7 +4,7 @@ use super::folder_name;
 use crate::app::explorer::Explorer;
 use crate::app::{App, Message, Side};
 use crate::i18n::t;
-use crate::ui::circle::{Arc, Centre, Circle, Leader, Target};
+use crate::ui::circle::{Arc, Centre, Circle, Hand, Leader, Target};
 use crate::ui::{Look, Plan};
 use crate::wording;
 use iced::{Element, Point};
@@ -29,7 +29,11 @@ pub fn of_folder<'a>(
     };
     // What can go is lit, the rest of the circle steps back.
     let lit = matches!(app.side, Side::Caches(_)).then(|| explorer.holds_caches());
-    let is_moving = matches!(&app.side, Side::Basket(_));
+    let is_asked = matches!(&app.side, Side::Basket(_));
+    let waiting = app.waiting.nodes();
+    let waits = |node| {
+        waiting.contains(&node) || tree.ancestors(node).any(|above| waiting.contains(&above))
+    };
     let mut calm = 0;
     let arcs: Vec<_> = slices
         .into_iter()
@@ -44,11 +48,13 @@ pub fn of_folder<'a>(
                 (true, false) => "",
             };
             Arc {
-                hint: if is_moving { "" } else { hint },
+                hint: if is_asked { "" } else { hint },
                 name: wording::visible(tree.name(slice.what)),
                 size: wording::amount(tree.node(slice.what).size),
                 grown,
                 shade,
+                locked: explorer.locked(slice.what).is_some(),
+                waits: !waiting.is_empty() && waits(slice.what),
                 dimmed: lit.as_ref().is_some_and(|lit| !lit.contains(&slice.what)),
                 slice,
             }
@@ -83,11 +89,17 @@ pub fn of_folder<'a>(
         motion: explorer.motion(),
         searching: false,
         on_press: Box::new(move |target| match target {
-            _ if is_moving => None,
+            _ if is_asked => None,
             Target::Centre => Some(Message::Up),
             Target::Part(node) => Some(Message::Press(node)),
             Target::Rest => Some(Message::Show(crate::app::explorer::Stage::List)),
         }),
+        hand: (!is_asked).then(|| Hand {
+            on_drag: Box::new(|node| Message::Carry(vec![node])),
+            on_let_go: Message::Drop(false),
+            on_menu: Box::new(Message::OpenMenu),
+        }),
+        held: app.menu.as_ref().map(|menu| menu.node),
     }
     .into()
 }

@@ -3,10 +3,12 @@
 //!
 //! `GIGAS_SHOTS=/some/folder cargo test shots`
 
+use super::basket::Shared;
 use super::demo::{self, HOME, app, app_with, report, with_globals};
 use super::explorer::{Explorer, Filter, Stage};
-use super::{App, Message, Notice, Reading, Screen, Side};
-use crate::engine::bin::Refusal;
+use super::{App, Message, Notice, Reading, Screen, Side, live};
+use crate::engine::bin::emptying::Returned;
+use crate::engine::bin::{Caution, Ignored, Refusal, Review};
 use crate::engine::git::Work;
 use crate::engine::problem::Problem;
 use crate::engine::scan::{Progress, Request, ScanError};
@@ -15,16 +17,14 @@ use crate::i18n::{Locale, set_locale};
 use colony_ui::preferences::Change;
 use colony_ui::{FontSize, TextSize};
 use iced::advanced::clipboard;
-use iced::advanced::graphics::text::font_system;
 use iced::advanced::renderer::{Headless, Style};
-use iced::advanced::widget::operation::{Operation, Outcome, focusable};
+use iced::advanced::widget::operation::Outcome;
 use iced::time::{Duration, Instant};
-use iced::{Color, Event, Pixels, Point, Renderer, Size, Task, Theme, mouse, window};
+use iced::{Color, Event, Point, Renderer, Size, Task, Theme, mouse, window};
 use iced_test::runtime::user_interface::{Cache, UserInterface};
 use iced_test::runtime::{Action, task};
 use std::fs::File;
 use std::path::PathBuf;
-use std::sync::Once;
 
 /// Two pixels for one, as on a sharp screen.
 const SCALE: f32 = 2.0;
@@ -39,15 +39,7 @@ struct Window<'a> {
 
 impl<'a> Window<'a> {
     fn new(app: &'a App) -> Self {
-        static FONTS: Once = Once::new();
-        FONTS.call_once(|| {
-            let mut fonts = font_system().write().unwrap();
-            for font in colony_ui::fonts::BYTES {
-                fonts.load_font(font.into());
-            }
-        });
-        let renderer = Renderer::new(colony_ui::ui_font(), Pixels(16.0), Some("tiny-skia"));
-        let mut renderer = iced::futures::executor::block_on(renderer).unwrap();
+        let mut renderer = live::renderer();
         let interface =
             UserInterface::build(app.view(), app.window, Cache::default(), &mut renderer);
         let mut window = Self {
@@ -94,7 +86,7 @@ impl<'a> Window<'a> {
 
     /// Presses Tab.
     fn tab(&mut self) {
-        let mut operation: Box<dyn Operation<()>> = Box::new(focusable::focus_next());
+        let mut operation = live::tab_operation();
         loop {
             self.interface.operate(
                 &self.renderer,
@@ -206,9 +198,9 @@ fn node(app: &App, path: &str) -> NodeId {
 }
 
 /// Asks to move `paths`, largest first, and gives the answers of the check.
-fn asked(mut app: App, paths: &[&str], answers: Vec<Result<(), Refusal>>) -> App {
+fn asked(mut app: App, paths: &[&str], answers: Vec<Result<Review, Refusal>>) -> App {
     let ticks: Vec<_> = paths.iter().map(|path| node(&app, path)).collect();
-    app = with(app, [Message::TickAll(ticks), Message::AskToMove]);
+    app = with(app, [Message::SetAside(ticks), Message::AskToMove]);
     let Side::Basket(basket) = &app.side else {
         panic!("the question is asked");
     };
@@ -226,8 +218,8 @@ fn asked_for_three() -> App {
     let refusal = Refusal::Git(repository, Work::Unpushed);
     asked(
         main_screen(),
-        &["Documents", BUILDS, ".cache/uv"],
-        vec![Err(refusal), Ok(()), Ok(())],
+        &["Documents/Repositories", BUILDS, ".cache/uv"],
+        vec![Err(refusal), Ok(Review::default()), Ok(Review::default())],
     )
 }
 
@@ -274,7 +266,7 @@ fn shots_of_the_circle() {
             (1, "focus-first"),
             (2, "focus-second"),
             (5, "focus-fifth"),
-            (9, "focus-ninth"),
+            (8, "focus-last"),
         ] {
             let mut window = Window::new(&app);
             (0..stops).for_each(|_| window.tab());
@@ -316,7 +308,7 @@ fn shots_of_the_states() {
         hovered(&app(), "start-hover", 430.0, 130.0);
         let mut again = app();
         again.prefs.last_folder = Some(PathBuf::from(HOME).join("Documents/Repositories"));
-        again.bin = demo::entries();
+        again.bin.items = demo::binned();
         still(&again, "start-again");
         let mut searching = app();
         searching.disks = None;
@@ -372,6 +364,7 @@ fn shots_of_the_states() {
                 ],
             ),
             is_error: true,
+            can_undo: false,
         });
         still(&problems, "error-message");
         problems.notice = None;
@@ -405,9 +398,16 @@ fn shots_of_the_lists() {
         still(&caches, "what-can-go-ticked");
 
         let two = [BUILDS, ".cache/uv"];
-        let checked = asked(main_screen(), &two, vec![Ok(()), Ok(())]);
+        let checked = asked(
+            main_screen(),
+            &two,
+            vec![Ok(Review::default()), Ok(Review::default())],
+        );
         still(&checked, "confirmation");
-        still(&asked(main_screen(), &two, vec![Ok(())]), "checking");
+        still(
+            &asked(main_screen(), &two, vec![Ok(Review::default())]),
+            "checking",
+        );
         let old = vec![Err(Refusal::Changed), Err(Refusal::Missing)];
         still(&asked(main_screen(), &two, old), "all-refused");
 
@@ -426,9 +426,161 @@ fn shots_of_the_lists() {
 
         still(&with(main_screen(), [Message::ShowBin]), "bin");
         let mut nothing = main_screen();
-        nothing.bin.clear();
+        nothing.bin.items.clear();
         still(&nothing, "bin-empty-corner");
         still(&with(nothing, [Message::ShowBin]), "bin-empty");
+    });
+}
+
+/// The window of the design with two parts next to the bin.
+fn waiting() -> App {
+    let app = main_screen();
+    let nodes = [BUILDS, ".cache/uv", "Jeux/Skyrim"].map(|path| node(&app, path));
+    with(app, [Message::SetAside(nodes.into())])
+}
+
+/// Everything that a question can say.
+fn careful_question() -> App {
+    let home = PathBuf::from(HOME);
+    let whole = Review {
+        caution: Some(Caution::WinePrefix(home.join("Jeux/Skyrim/pfx"))),
+        ..Review::default()
+    };
+    let ignored = Review {
+        ignored: Ignored {
+            first: [".env", "notes", "données/clients.csv"]
+                .map(|name| home.join("Documents/Repositories").join(name))
+                .into(),
+            count: 5,
+        },
+        ..Review::default()
+    };
+    let mut app = asked(
+        main_screen(),
+        &["Jeux", "Documents/Repositories", ".cache/uv"],
+        vec![Ok(whole), Ok(ignored), Ok(Review::default())],
+    );
+    let Side::Basket(basket) = &mut app.side else {
+        panic!("the question is asked");
+    };
+    basket.shared = Shared::Known(14 * demo::GIB);
+    basket.last = Some(Returned {
+        announced: 62 * demo::GIB,
+        returned: 28 * demo::GIB,
+    });
+    app
+}
+
+#[test]
+fn shots_of_the_way_to_the_bin() {
+    with_globals(|| {
+        still(&waiting(), "waiting");
+        still(&with(waiting(), [Message::ShowBin]), "waiting-list");
+        still(
+            &with(waiting(), [Message::Show(Stage::List)]),
+            "waiting-in-list",
+        );
+        let carry = |app: App, path: &str| {
+            let part = node(&app, path);
+            with(app, [Message::Carry(vec![part])])
+        };
+        hovered(&carry(main_screen(), "Jeux"), "carry", 700.0, 330.0);
+        hovered(
+            &carry(main_screen(), "Jeux"),
+            "carry-over-the-bin",
+            950.0,
+            480.0,
+        );
+        hovered(
+            &carry(main_screen(), ".cache"),
+            "carry-refused",
+            950.0,
+            480.0,
+        );
+        let caches = with(main_screen(), [Message::ShowCaches]);
+        hovered(&carry(caches, "Jeux"), "carry-over-a-list", 700.0, 330.0);
+        let small = sized(main_screen(), 400.0, 640.0);
+        hovered(&carry(small, "Jeux"), "carry-window-400x640", 200.0, 300.0);
+
+        let menu = |app: App, path: &str, x: f32, y: f32| {
+            let part = node(&app, path);
+            with(app, [Message::OpenMenu(part, Point::new(x, y))])
+        };
+        hovered(
+            &menu(main_screen(), "Jeux", 300.0, 225.0),
+            "menu",
+            340.0,
+            330.0,
+        );
+        still(
+            &menu(main_screen(), ".cache", 1100.0, 540.0),
+            "menu-in-a-corner",
+        );
+
+        let games = node(&main_screen(), "Jeux");
+        let protected = with(
+            main_screen(),
+            [Message::Press(games), Message::Protect(games)],
+        );
+        still(&protected, "protected");
+        still(&with(main_screen(), [Message::Press(games)]), "chosen-free");
+
+        still(&careful_question(), "confirmation-careful");
+        let named = with(careful_question(), [Message::TypeName(0, "jeux".into())]);
+        still(&named, "confirmation-named");
+
+        let mut bin = with(main_screen(), [Message::ShowContents]);
+        bin.bin.items = demo::binned_by_others();
+        still(&bin, "bin-of-everybody");
+        bin.bin.taken.insert(bin.bin.items[0].entry.trashed.clone());
+        bin.needs_command = true;
+        still(&bin, "bin-command");
+        bin = with(bin, [Message::BinOpened(Ok(crate::desktop::Shown::Bin))]);
+        still(&bin, "bin-emptying");
+
+        let mut building = report(true);
+        building.caches[0].busy = true;
+        let building = app_with(building);
+        still(
+            &with(building, [Message::ShowCaches]),
+            "what-can-go-building",
+        );
+    });
+}
+
+#[test]
+fn shots_of_the_way_to_the_bin_for_all_eyes() {
+    with_globals(|| {
+        let large = [
+            Change::FontSize(FontSize::Large),
+            Change::TextSize(TextSize::XLarge),
+        ];
+        still(&change(careful_question(), large), "text-168-careful");
+        still(&change(waiting(), large), "text-168-waiting");
+        let list = with(waiting(), [Message::ShowBin]);
+        still(&change(list, large), "text-168-waiting-list");
+        crate::preferences::Prefs::default().apply();
+        let light = Change::Theme {
+            family: "stellar_blade",
+            variant: "enya",
+        };
+        still(&change(waiting(), [light]), "light-waiting");
+        still(&change(careful_question(), [light]), "light-careful");
+        crate::preferences::Prefs::default().apply();
+        still(
+            &change(waiting(), [Change::HighContrast(true)]),
+            "high-contrast-waiting",
+        );
+        crate::preferences::Prefs::default().apply();
+        still(&sized(waiting(), 400.0, 640.0), "window-400x640-waiting");
+        still(
+            &sized(careful_question(), 400.0, 640.0),
+            "window-400x640-careful",
+        );
+        set_locale(Locale::En);
+        still(&waiting(), "english-waiting");
+        still(&careful_question(), "english-careful");
+        still(&with(waiting(), [Message::ShowBin]), "english-waiting-list");
     });
 }
 
@@ -533,7 +685,11 @@ fn shots_of_other_folders() {
         let filtered = [Message::Show(Stage::LargeFiles), Message::Filter(none)];
         still(&with(main_screen(), filtered), "large-files-none");
         let mut misleading = of(vec![demo::Item::of("photo\u{202e}gpj.exe\nautre", 200)]);
-        misleading = with(misleading, [Message::AskToMove]);
+        let file = explorer(&misleading).chosen().unwrap();
+        misleading = with(
+            misleading,
+            [Message::SetAside(vec![file]), Message::AskToMove],
+        );
         still(&misleading, "misleading-name");
     });
 }

@@ -70,6 +70,18 @@ pub fn open_normal(path: &Path) -> io::Result<File> {
     }
 }
 
+/// A path that another program wrote as bytes.
+#[cfg(unix)]
+pub fn path_of(bytes: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStringExt;
+    OsString::from_vec(bytes.to_vec()).into()
+}
+
+#[cfg(not(unix))]
+pub fn path_of(bytes: &[u8]) -> PathBuf {
+    String::from_utf8_lossy(bytes).into_owned().into()
+}
+
 /// A path in a JSON file. JSON holds text only, so a name that is not valid
 /// text is written as its numbers.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

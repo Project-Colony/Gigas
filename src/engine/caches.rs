@@ -3,6 +3,7 @@
 //! A folder of a project proves what it is by the files around it. The others
 //! are known by their place in the home folder.
 
+use super::in_use;
 use super::places::{Places, real};
 use super::protection::{Protection, Reason};
 use super::scan::{Mark, Scan};
@@ -10,8 +11,10 @@ use super::storage::open_normal;
 use super::tree::{NodeId, Tree};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -51,6 +54,14 @@ impl Rule {
             Self::Nvidia => "cache_nvidia",
             Self::SteamShaders => "cache_steam_shaders",
         }
+    }
+
+    /// Whether a program writes in it while it builds, for minutes on end.
+    fn is_a_build(self) -> bool {
+        matches!(
+            self,
+            Self::CargoTarget | Self::GoBuild | Self::Ccache | Self::Sccache
+        )
     }
 
     /// The key of the sentence that says how much of a folder it is.
@@ -117,7 +128,12 @@ pub struct Cache {
     pub path: PathBuf,
     /// Set when it cannot go because of its path.
     pub protected: Option<Reason>,
+    /// A build wrote in it during the analysis or right before.
+    pub busy: bool,
 }
+
+/// A build that wrote its last file longer ago is over.
+const STILL_BUILDING: Duration = Duration::from_secs(5 * 60);
 
 /// The caches in an analysis, largest first. One inside another is left out.
 pub fn find(scan: &Scan, places: &Places, protection: &Protection) -> Vec<Cache> {
@@ -139,6 +155,7 @@ pub fn find(scan: &Scan, places: &Places, protection: &Protection) -> Vec<Cache>
         .filter_map(|(rule, path)| Some((rule, tree.find(&path)?)))
         .flat_map(|(rule, clones)| tree.children(clones).iter().map(move |node| (rule, *node)));
 
+    let now = SystemTime::now();
     let mut caches: Vec<_> = marked
         .chain(placed)
         .chain(packages)
@@ -149,6 +166,10 @@ pub fn find(scan: &Scan, places: &Places, protection: &Protection) -> Vec<Cache>
             rule,
             node,
             protected: protection.reason(&path),
+            busy: rule.is_a_build() && {
+                let quiet_since = tree.node(node).modified() + STILL_BUILDING;
+                quiet_since > now || in_use::cargo_builds_in(&path)
+            },
             path,
         })
         .collect();
@@ -226,6 +247,16 @@ fn package_clones(places: &Places) -> [(Rule, PathBuf); 2] {
         (Rule::Yay, places.cache.join("yay")),
     ]
     .map(|(rule, path)| (rule, real(&path).unwrap_or(path)))
+}
+
+/// Whether what git ignores at `path` is made again by itself, so that nobody
+/// has to be told about it.
+pub fn is_made_again(path: &Path, home: &Path) -> bool {
+    let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
+    matches!(name, "__pycache__" | ".DS_Store" | "Thumbs.db")
+        || path.extension().is_some_and(|end| end == "pyc")
+        || is_cargo_target(path)
+        || is_node_modules(path, home)
 }
 
 /// `CACHEDIR.TAG` alone proves nothing: uv puts one on installed programs.
@@ -307,6 +338,45 @@ mod tests {
             .collect();
         caches.sort_by(|a, b| a.1.cmp(&b.1));
         caches
+    }
+
+    #[test]
+    fn a_build_that_runs_is_seen_by_its_lock_or_by_its_last_file() {
+        let folder = Folder::new("caches-busy");
+        let home = &folder.0.canonicalize().unwrap();
+        let target = home.join("app/target");
+        text(&target.join("CACHEDIR.TAG"), CARGO_TAG);
+        text(&target.join(".rustc_info.json"), "{}");
+        text(&target.join("debug/.cargo-lock"), "");
+        write(&target.join("debug/program"), 100_000);
+        write(&home.join(".cache/uv/file"), 100_000);
+        let busy = || -> Vec<_> {
+            let places = Places::below(home);
+            let caches = find(&read(home), &places, &Protection::new(&places, &[]));
+            caches
+                .into_iter()
+                .filter(|cache| cache.busy)
+                .map(|cache| cache.rule)
+                .collect()
+        };
+        assert_eq!(busy(), [Rule::CargoTarget], "written a moment ago");
+
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        for path in [
+            "debug/program",
+            "debug/.cargo-lock",
+            "CACHEDIR.TAG",
+            ".rustc_info.json",
+            "debug",
+            "",
+        ] {
+            let file = fs::File::open(target.join(path)).unwrap();
+            file.set_modified(old).unwrap();
+        }
+        assert_eq!(busy(), []);
+        let build = fs::File::open(target.join("debug/.cargo-lock")).unwrap();
+        build.lock().unwrap();
+        assert_eq!(busy(), [Rule::CargoTarget], "cargo holds its lock");
     }
 
     #[test]

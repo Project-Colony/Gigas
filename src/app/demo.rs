@@ -4,7 +4,7 @@
 use super::explorer::Explorer;
 use super::{App, Screen};
 use crate::engine::analysis::Report;
-use crate::engine::bin::{Entry, Guard};
+use crate::engine::bin::{Binned, Entry, Guard, Kept};
 use crate::engine::caches::{Cache, Rule};
 use crate::engine::disks::{Disk, Space};
 use crate::engine::history::History;
@@ -153,8 +153,14 @@ pub fn tree_of(root: &Path, items: &[Item]) -> Tree {
     tree
 }
 
+/// With the names that a French desktop gives to the user's folders.
 pub fn places() -> Places {
-    Places::below(Path::new(HOME))
+    let home = Path::new(HOME);
+    let personal = ["Documents", "Vidéos", "Musique", "Téléchargements"];
+    Places {
+        personal: personal.map(|name| home.join(name)).into(),
+        ..Places::below(home)
+    }
 }
 
 pub fn guard() -> Guard {
@@ -197,6 +203,7 @@ pub fn report(with_past: bool) -> Report {
             node: tree.find(&path).unwrap(),
             path,
             protected: None,
+            busy: false,
         }
     };
     let caches = vec![
@@ -215,6 +222,7 @@ pub fn report(with_past: bool) -> Report {
             marks: Vec::new(),
         },
         caches,
+        kept: Kept::default(),
         history,
         history_problem: None,
     }
@@ -262,6 +270,36 @@ pub fn entries() -> Vec<Entry> {
     ]
 }
 
+/// The same in the bin, after what another program threw away.
+pub fn binned() -> Vec<Binned> {
+    let own = entries().into_iter().map(|entry| Binned {
+        entry,
+        measured: true,
+        by_gigas: true,
+    });
+    own.collect()
+}
+
+/// With what other programs threw away: one that is still measured, one that
+/// comes from another disk and does not say where it was.
+pub fn binned_by_others() -> Vec<Binned> {
+    let mut items = binned();
+    for (name, size) in [("Images/Captures", 0), ("bin/files/sans adresse.zip", 3)] {
+        let mut entry = entries().remove(1);
+        entry.original = Path::new(HOME).join(name);
+        entry.trashed = Path::new(HOME).join("bin/files").join(name);
+        entry.size = size * GIB / 10;
+        entry.date -= 12 * DAY;
+        items.push(Binned {
+            entry,
+            measured: size > 0,
+            by_gigas: false,
+        });
+    }
+    items[3].entry.original = PathBuf::new();
+    items
+}
+
 /// The window of the design, before any analysis.
 pub fn app() -> App {
     let mut app = App::new(Prefs::default(), None, Some(places()), None);
@@ -274,7 +312,7 @@ pub fn app() -> App {
 /// The window of the design.
 pub fn app_with(report: Report) -> App {
     let mut app = app();
-    app.bin = entries();
+    app.bin.items = binned();
     app.screen = Screen::Ready(Box::new(explorer(report)));
     app
 }

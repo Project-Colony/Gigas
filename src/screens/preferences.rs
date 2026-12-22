@@ -7,7 +7,7 @@ use crate::i18n::{t, t_with};
 use crate::logging;
 use crate::preferences::{Language, damaged_path};
 use crate::ui::Look;
-use crate::ui::controls::{choice, link, outline, scroll, words};
+use crate::ui::controls::{choice, field, link, outline, scroll, words};
 use crate::ui::look::typography;
 use crate::ui::reach::Reach;
 use crate::wording;
@@ -15,8 +15,8 @@ use colony_ui::Typography;
 use colony_ui::theme::Palette;
 use colony_ui::widgets::{self, ABOUT_CATEGORY, PreferencesView, STANDARD_CATEGORIES};
 use iced::alignment::Vertical;
-use iced::widget::{Column, Row, column, container, row, space, text, text_input};
-use iced::{Element, Length, Padding, border};
+use iced::widget::{Column, Row, column, container, row, space, text};
+use iced::{Element, Length, Padding};
 
 /// The keys of the program's own sections in General.
 const LANGUAGE_SECTION: &str = "language";
@@ -29,7 +29,7 @@ pub const PROTECTION: usize = STANDARD_CATEGORIES.len();
 pub const ENTRY: &str = "entry";
 
 /// The shortcuts, as pairs of string keys: what to press, what happens.
-const SHORTCUTS: [(&str, &str); 17] = [
+const SHORTCUTS: [(&str, &str); 21] = [
     ("keys_arrows", "shortcut_arrows"),
     ("keys_pages", "shortcut_pages"),
     ("keys_ends", "shortcut_ends"),
@@ -39,6 +39,10 @@ const SHORTCUTS: [(&str, &str); 17] = [
     ("keys_digits", "shortcut_digits"),
     ("keys_space", "shortcut_space"),
     ("keys_delete", "shortcut_delete"),
+    ("keys_drag", "shortcut_drag"),
+    ("keys_drag_escape", "shortcut_drag_escape"),
+    ("keys_menu", "shortcut_menu"),
+    ("keys_undo", "shortcut_undo"),
     ("keys_letters_list", "shortcut_list"),
     ("keys_letters_large", "shortcut_large"),
     ("keys_letters_caches", "shortcut_caches"),
@@ -167,29 +171,14 @@ fn protection<'a>(app: &'a App, typo: &Typography, look: &Look) -> Element<'a, M
         let color = look.text_in(look.error);
         words(look, error.message(), 12.0, color)
     });
-    let field = text_input(t("protection_example"), &app.entry)
-        .id(ENTRY)
-        .on_input(Message::TypeEntry)
-        .on_submit(Message::AddEntry)
-        .size(typo.sz(13))
-        .font(typo.regular)
-        .padding([9, 12])
-        .style({
-            let look = *look;
-            move |_theme, status| {
-                let focused = matches!(status, text_input::Status::Focused { .. });
-                text_input::Style {
-                    background: Palette::BG_INPUT().into(),
-                    border: border::rounded(8)
-                        .color(if focused { look.accent } else { look.line })
-                        .width(if focused { 2.0 } else { 1.0 }),
-                    icon: look.muted,
-                    placeholder: look.faint,
-                    value: look.heading,
-                    selection: crate::ui::look::mix(look.ground, look.accent, 0.35),
-                }
-            }
-        });
+    let field = field(
+        look,
+        t("protection_example"),
+        &app.entry,
+        Message::TypeEntry,
+    )
+    .id(ENTRY)
+    .on_submit(Message::AddEntry);
     let entries = app.prefs.protected.iter().map(|entry| {
         let is_bad = app.places.as_ref().is_some_and(|places| {
             crate::engine::protection::Protection::check_entry(entry, &places.home).is_err()

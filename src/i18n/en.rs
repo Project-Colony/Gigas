@@ -78,8 +78,16 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("enter", "Go in"),
     ("open_folder", "File manager"),
     ("open_its_folder", "Open its folder"),
-    ("move_to_bin", "Move to the bin"),
-    ("move_to_bin_ask", "Move to the bin…"),
+    ("set_aside", "To the bin"),
+    ("take_out", "Take out of the bin"),
+    ("protect", "Protect"),
+    ("own_list_show", "See your list"),
+    (
+        "only_its_content",
+        "This folder stays in place. What it holds can go.",
+    ),
+    ("is_building", "In use."),
+    ("choose_before", "Choose a part first, then press Delete."),
     // The lists
     ("go_up", "Go up"),
     ("new", "new"),
@@ -104,6 +112,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("ticked_one", "{n} ticked"),
     ("ticked_many", "{n} ticked"),
     ("ticked_at_most", "{count}, {size} at most"),
+    ("items_one", "{n} item"),
+    ("items_many", "{n} items"),
     ("nothing_ticked", "Nothing is ticked."),
     // What can go
     ("what_can_go", "What can go"),
@@ -114,6 +124,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("own_list_empty", "Your list of protected folders is empty."),
     ("own_list_fill", "Add to it"),
+    ("cache_busy", "In use: a build was writing in it."),
     ("no_cache_here", "No known cache here."),
     ("no_cache", "No known cache in {folder}."),
     ("see_all_caches", "Look in the whole analysis"),
@@ -126,6 +137,38 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "not_read_desc",
         "Nothing below these folders counts in the total.",
     ),
+    // What waits next to the bin
+    ("waiting_one", "{n} item waiting"),
+    ("waiting_many", "{n} items waiting"),
+    ("up_to", "up to {size}, nothing has moved"),
+    ("waiting_title", "Waiting for the bin"),
+    (
+        "waiting_desc",
+        "Nothing has moved yet. This list is forgotten when the window closes.",
+    ),
+    ("waiting_gain", "{count}, up to {size}."),
+    ("ask_to_move_one", "Move {n} item to the bin…"),
+    ("ask_to_move_many", "Move {n} items to the bin…"),
+    ("take_all_out", "Empty this list"),
+    ("see_bin", "See the bin ({size})"),
+    (
+        "waits_already",
+        "It is already waiting, alone or with the folder it is in.",
+    ),
+    (
+        "no_longer_waiting_one",
+        "{n} item no longer waits: it is gone or protected now.",
+    ),
+    (
+        "no_longer_waiting_many",
+        "{n} items no longer wait: they are gone or protected now.",
+    ),
+    (
+        "refusal_on_screen",
+        "This is the folder on screen. Choose something inside it.",
+    ),
+    ("drop_here", "Drop it here. Nothing moves yet."),
+    ("let_go", "Let go to put it with what waits."),
     // The confirmation
     ("ask_title_one", "Move {n} item to the bin?"),
     ("ask_title_many", "Move {n} items to the bin?"),
@@ -139,10 +182,52 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("reasons_below", "The reasons are below."),
     ("stay_one", "{n} stays in place."),
     ("stay_many", "{n} stay in place."),
+    ("leave_out", "Leave out"),
+    ("write_its_name", "To confirm, write its name: {name}"),
+    (
+        "caution_whole_folder",
+        "This is a whole folder of yours, or everything a program keeps.",
+    ),
+    (
+        "caution_assistant",
+        "This belongs to a coding assistant, with your conversations.",
+    ),
+    (
+        "caution_wine",
+        "Windows programs live in {path}, often with the saves of your games.",
+    ),
+    (
+        "caution_virtual_disk",
+        "{path} is the whole disk of a virtual machine.",
+    ),
+    (
+        "caution_browser",
+        "There is a browser profile in {path}, with bookmarks and passwords.",
+    ),
+    (
+        "caution_large",
+        "This is more than 50 GiB or 100,000 files, and Gigas does not know what it is.",
+    ),
+    (
+        "ignored_by_git",
+        "Git ignores these, so no server has them: {names}",
+    ),
+    ("and_more_one", "and {n} other"),
+    ("and_more_many", "and {n} others"),
+    ("counting_shared", "Looking for what other files share…"),
+    (
+        "shared_may_stay",
+        "{size} are also used by other files and may stay taken.",
+    ),
+    ("nothing_shared", "No other file shares this space."),
+    (
+        "last_time",
+        "Last time, {announced} announced gave back about {returned}.",
+    ),
     ("size_and_files", "{size}, {files}"),
     ("cancel", "Cancel"),
-    ("move_items_one", "Move {n} item"),
-    ("move_items_many", "Move {n} items"),
+    ("move_items_one", "Move {n} item to the bin"),
+    ("move_items_many", "Move {n} items to the bin"),
     ("moving_title", "To the bin…"),
     ("moving", "{done} of {total}"),
     ("stop", "Stop"),
@@ -154,6 +239,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("in_the_bin", "In the bin."),
     ("put_all_back", "Put back"),
+    ("see_the_bin", "See the bin"),
     ("close", "Close"),
     (
         "basket_stopped",
@@ -161,21 +247,53 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     // The bin
     ("bin", "Bin"),
-    ("bin_empty", "Gigas put nothing in it"),
-    ("bin_holds", "{size} from Gigas, recoverable"),
+    ("bin_empty", "empty"),
+    ("bin_empty_own", "Gigas put nothing in it"),
+    ("bin_measuring", "adding up the sizes…"),
+    ("bin_holds", "{size}, all recoverable"),
     ("bin_short", "Bin: {size}"),
     (
         "bin_desc",
+        "The bins of all your disks. Gigas never deletes: they are emptied in your file manager.",
+    ),
+    (
+        "bin_desc_own",
         "What Gigas moved here. Gigas never deletes: the bin is emptied in your file manager.",
     ),
-    ("bin_nothing", "Nothing yet."),
+    ("bin_total", "{size} in all."),
+    ("bin_at_least", "{size} so far, still adding up…"),
+    ("bin_nothing", "The bin is empty."),
     ("bin_entry", "{size}, {ago}, from {folder}"),
+    (
+        "bin_entry_no_place",
+        "{size}, {ago}. Its old place is not known.",
+    ),
+    (
+        "place_is_taken",
+        "Its place is taken. It can come back under a second name.",
+    ),
     (
         "bin_unreadable",
         "Gigas cannot read the list of what it moved. {error} The system’s bin still has everything. To start a new list, rename {path}.",
     ),
     ("open_bin", "Open the system’s bin"),
+    (
+        "empty_there",
+        "Empty the bin in the window that opened. Gigas looks at what comes back.",
+    ),
+    ("coming_back", "About {size} came back so far…"),
+    ("came_back", "About {size} came back."),
+    (
+        "no_bin_program",
+        "No file manager here shows the bin. In a terminal, this command empties all of it, also what Gigas did not put there:",
+    ),
+    ("copy_command", "Copy"),
+    ("command_copied", "The command is copied."),
     ("put_back", "Put back"),
+    ("put_back_beside", "Put back beside"),
+    ("put_own_back_one", "Put back what Gigas moved ({n})"),
+    ("put_own_back_many", "Put back what Gigas moved ({n})"),
+    ("was_put_back_as", "It is back under the name {name}."),
     (
         "was_put_back_one",
         "{n} item is back in its place. Choose “Analyse again” to see it here.",
@@ -227,6 +345,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("open_failed", "The file manager did not open. {error}"),
     ("dismiss", "OK"),
+    ("undo", "Undo"),
+    ("nothing_to_undo", "There is nothing to undo."),
     // Sizes and dates
     ("size_units", "B KiB MiB GiB TiB"),
     (
@@ -363,6 +483,19 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "This is your home folder, or a folder that holds it.",
     ),
     (
+        "refusal_base",
+        "Programs rely on this folder, or on one that it holds. Choose something inside it.",
+    ),
+    (
+        "refusal_personal",
+        "This is one of your own folders, such as Documents, or it holds one. Choose something inside it.",
+    ),
+    (
+        "refusal_assistant",
+        "It holds the notes, settings or keys of your coding assistant.",
+    ),
+    ("refusal_saves", "It holds your saved Steam games."),
+    (
         "refusal_colony",
         "It holds the files of the Colony programs.",
     ),
@@ -392,6 +525,22 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "It is the inside of a Git repository. Choose the whole project.",
     ),
     (
+        "refusal_worktree",
+        "{worktree} works with the Git repository {path} and would no longer find its commits.",
+    ),
+    (
+        "refusal_browser",
+        "Your browser keeps a profile in {path}, with your bookmarks and passwords.",
+    ),
+    (
+        "refusal_bound_from",
+        "This folder is only shown here. Move it from its real place: {path}",
+    ),
+    (
+        "refusal_bound",
+        "A folder from elsewhere is shown at {path}. Its bin would be made inside your files.",
+    ),
+    (
         "refusal_other_disk",
         "Another disk or volume starts at {path}.",
     ),
@@ -405,10 +554,18 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "It has changed since the analysis. Choose “Analyse again”.",
     ),
     (
+        "refusal_swapped",
+        "Something else took its place during the move. It is in the bin, where you can put it back.",
+    ),
+    (
         "refusal_not_a_cache",
         "It no longer looks like a cache. Choose “Analyse again”.",
     ),
     ("refusal_in_use", "{program} is using it. Close it first."),
+    (
+        "refusal_building",
+        "A build wrote in it during the analysis. Wait until it is over, then choose “Analyse again”.",
+    ),
     (
         "refusal_not_allowed",
         "You do not have the right to move it.",
@@ -437,6 +594,14 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "Its old folder is now a link to another place. Take it out of the system's bin instead.",
     ),
     (
+        "put_back_other_disk",
+        "Its old place is on another disk. Take it out in your file manager.",
+    ),
+    (
+        "put_back_no_place",
+        "The bin does not say where it was, or names a place that is not on its disk. Take it out in your file manager.",
+    ),
+    (
         "put_back_use_system_bin",
         "On this system, open the bin to put it back.",
     ),
@@ -459,7 +624,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("protection_desc", "Folders that never go to the bin."),
     (
         "protection_always",
-        "Always protected: your home folder itself, Colony folders, keys and keyrings, Lilypad vaults, restic backups, and Git repositories with work that is only on this computer.",
+        "Always protected: your home folder and the folders in it that programs expect, your own folders such as Documents (what they hold can go), Colony folders, keys and keyrings, browser profiles, Steam saves, the notes and settings of coding assistants, Lilypad vaults, restic backups, and Git repositories with work that is only on this computer.",
     ),
     (
         "protection_example",
@@ -469,6 +634,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("protection_pick", "Choose a folder…"),
     ("protection_remove", "Remove"),
     ("protection_none", "Your list is empty."),
+    ("now_protected", "{entry} is now protected."),
     (
         "protection_entry_ignored",
         "This line of your list protects nothing: {entry}",
@@ -497,7 +663,21 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("keys_space", "Space"),
     ("shortcut_space", "Tick a line"),
     ("keys_delete", "Delete"),
-    ("shortcut_delete", "Ask to move to the bin"),
+    (
+        "shortcut_delete",
+        "Put the chosen part with what waits for the bin",
+    ),
+    ("keys_drag", "Drag"),
+    ("shortcut_drag", "Take a part or a line to the bin"),
+    ("keys_drag_escape", "Esc while dragging"),
+    ("shortcut_drag_escape", "Leave it where it is"),
+    ("keys_menu", "Menu, Shift+F10"),
+    (
+        "shortcut_menu",
+        "What can be done with the chosen part, as a right click",
+    ),
+    ("keys_undo", "Ctrl+Z"),
+    ("shortcut_undo", "Put back what moved last"),
     ("keys_letters_list", "L"),
     ("shortcut_list", "Circle or list"),
     ("keys_letters_large", "F"),

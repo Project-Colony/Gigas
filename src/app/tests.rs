@@ -2,6 +2,7 @@ use super::basket::State;
 use super::demo::{HOME, NOW, app, app_with, explorer, guard, report, with_globals};
 use super::explorer::{CacheLine, Explorer, Stage, Step};
 use super::*;
+use crate::engine::bin::CAN_PUT_BACK;
 use crate::engine::scan::ScanError;
 use crate::engine::tree::{Found, Kind, Tree};
 use crate::preferences::tests::Folder;
@@ -218,7 +219,7 @@ fn what_can_go_is_grouped_and_leaves_out_what_is_protected() {
         lines
             .filter_map(|line| match line {
                 CacheLine::Group { rule, nodes, .. } => Some((*rule, nodes.len())),
-                CacheLine::Folder(_) => None,
+                CacheLine::Folder(_) | CacheLine::Busy(_) => None,
             })
             .collect()
     };
@@ -286,14 +287,19 @@ fn a_picked_folder_is_protected_or_an_error_is_shown() {
     assert_eq!(app.prefs.protected.len(), 1);
 }
 
+fn accepted() -> Result<Review, Refusal> {
+    Ok(Review::default())
+}
+
 /// A demo window that asks to move two folders.
 fn asked() -> App {
     let mut app = demo();
     send(&mut app, Message::Show(Stage::List));
-    for path in ["Jeux", "Vidéos"] {
+    for path in ["Jeux", "Documents/Factures"] {
         let tick = node(&app, path);
         send(&mut app, Message::Tick(tick));
     }
+    send(&mut app, Message::SetTickedAside);
     send(&mut app, Message::AskToMove);
     app
 }
@@ -321,9 +327,12 @@ fn only_what_was_accepted_moves_and_leaves_the_circle() {
 
     let refusal = Refusal::InUse("steam".into());
     send(&mut app, Message::Reviewed(number, 0, Err(refusal)));
-    send(&mut app, Message::Reviewed(number, 1, Ok(())));
+    send(&mut app, Message::Reviewed(number, 1, accepted()));
     assert_eq!(basket(&app).phase, Phase::Ready);
-    let size = view(&app).tree().node(node(&app, "Vidéos")).size;
+    let size = view(&app)
+        .tree()
+        .node(node(&app, "Documents/Factures"))
+        .size;
     assert_eq!(basket(&app).gain, size);
 
     let candidates = match &mut app.side {
@@ -339,13 +348,16 @@ fn only_what_was_accepted_moves_and_leaves_the_circle() {
     assert!(basket(&app).cancelled.load(Ordering::Relaxed));
 
     let before = view(&app).tree().node(view(&app).folder()).size;
-    send(&mut app, Message::Moved(number, 0, Ok(entry("Vidéos"))));
+    send(
+        &mut app,
+        Message::Moved(number, 0, Ok(entry("Documents/Factures"))),
+    );
     assert_eq!(basket(&app).phase, Phase::Done);
     assert!(matches!(basket(&app).items[0].state, State::Refused(_)));
     let explorer = view(&app);
     let after = explorer.tree().node(explorer.folder()).size;
     assert_eq!(before - after, size);
-    let gone = Path::new(HOME).join("Vidéos");
+    let gone = Path::new(HOME).join("Documents/Factures");
     assert_eq!(explorer.tree().find(&gone), None);
     assert!(
         explorer
@@ -360,13 +372,14 @@ fn answers_for_a_closed_question_are_ignored() {
     let number = basket(&app).number;
     let cancelled = Arc::clone(&basket(&app).cancelled);
     named(&mut app, Named::Escape);
-    assert!(matches!(app.side, Side::About));
+    assert!(matches!(app.side, Side::Waiting(0)));
     assert!(cancelled.load(Ordering::Relaxed), "the checks stop");
     assert!(view(&app).ticked().is_empty());
 
-    named(&mut app, Named::Delete);
+    assert_eq!(app.waiting.items().len(), 2, "they still wait");
+    named(&mut app, Named::Enter);
     assert_ne!(basket(&app).number, number);
-    send(&mut app, Message::Reviewed(number, 0, Ok(())));
+    send(&mut app, Message::Reviewed(number, 0, accepted()));
     assert_eq!(basket(&app).waiting(), basket(&app).items.len());
 }
 
@@ -374,7 +387,7 @@ fn answers_for_a_closed_question_are_ignored() {
 fn checks_that_die_refuse_what_is_left() {
     let mut app = asked();
     let number = basket(&app).number;
-    send(&mut app, Message::Reviewed(number, 0, Ok(())));
+    send(&mut app, Message::Reviewed(number, 0, accepted()));
     send(&mut app, Message::BasketEnded(number));
     assert_eq!(basket(&app).phase, Phase::Ready);
     assert_eq!(basket(&app).accepted().count(), 1);
@@ -383,6 +396,8 @@ fn checks_that_die_refuse_what_is_left() {
 #[test]
 fn without_the_list_of_protected_folders_nothing_moves() {
     let mut app = demo();
+    let games = node(&app, "Jeux");
+    send(&mut app, Message::SetAside(vec![games]));
     app.prefs.protection_lost = true;
     send(&mut app, Message::AskToMove);
     assert!(matches!(app.side, Side::About));
@@ -543,6 +558,8 @@ fn a_list_lost_with_a_damaged_file_stays_lost_until_it_is_confirmed() {
         let path = folder.0.join("preferences.json");
         std::fs::write(&path, r#"{"protected": ["~/keep"], "language": "#).unwrap();
         let mut app = demo();
+        let games = node(&app, "Jeux");
+        send(&mut app, Message::SetAside(vec![games]));
         app.prefs = Prefs::after_a_loss();
         app.prefs_path = Some(path.clone());
 
@@ -653,6 +670,442 @@ fn space_after_a_click_is_not_for_the_button() {
     });
 }
 
+mod by_hand {
+    //! What the pointer and the keys do to what waits, over several events.
+
+    use super::super::live::Live;
+    use super::*;
+    use crate::engine::bin::Caution;
+    use iced::mouse::Button;
+    use std::time::{Duration, Instant};
+
+    /// The bin in the corner of the design.
+    const BIN: Point = Point::new(1030.0, 480.0);
+    const LONG_AGO: Duration = Duration::from_secs(2);
+
+    fn place(live: &Live, path: &str) -> Point {
+        let node = node(&live.app, path);
+        screens::place_of(&live.app, view(&live.app), node)
+    }
+
+    fn waiting(app: &App) -> Vec<String> {
+        let items = app.waiting.items().iter();
+        items
+            .map(|item| item.candidate.path.strip_prefix(HOME).unwrap())
+            .map(|path| path.display().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_part_is_carried_to_the_bin_and_nothing_moves() {
+        with_globals(|| {
+            let mut live = Live::new(demo());
+            let games = place(&live, "Jeux");
+            live.point_at(games);
+            live.press(Button::Left);
+            live.point_at(games + iced::Vector::new(5.0, 4.0));
+            assert_eq!(live.app.carried, None, "a hand that shakes is a click");
+            live.release(Button::Left);
+            assert_eq!(chosen_name(view(&live.app)), "Jeux");
+
+            live.drag(games, Point::new(700.0, 400.0));
+            let carried = live.app.carried.as_ref().unwrap();
+            assert_eq!((carried.name.as_str(), &carried.refusal), ("Jeux", &None));
+            live.release(Button::Left);
+            assert_eq!(live.app.carried, None);
+            assert!(live.app.waiting.items().is_empty(), "away from the bin");
+
+            live.drag(games, BIN);
+            live.key(Named::Escape, Modifiers::empty());
+            assert_eq!(live.app.carried, None);
+            live.release(Button::Left);
+            assert!(live.app.waiting.items().is_empty(), "Escape takes it back");
+
+            live.drag(games, BIN);
+            live.release(Button::Left);
+            assert_eq!(waiting(&live.app), ["Jeux"]);
+            assert_eq!(view(&live.app).folder(), node(&live.app, ""));
+            let size = view(&live.app).tree().node(node(&live.app, "Jeux")).size;
+            assert_eq!(live.app.waiting.gain, size);
+
+            // A click on the bin shows it, and the cross takes it out.
+            live.click(BIN);
+            assert!(matches!(live.app.side, Side::Waiting(0)));
+            live.key(Named::Delete, Modifiers::empty());
+            assert!(waiting(&live.app).is_empty());
+            assert!(matches!(live.app.side, Side::About));
+        });
+    }
+
+    #[test]
+    fn the_bin_does_not_take_what_stays_nor_the_centre() {
+        with_globals(|| {
+            let mut live = Live::new(demo());
+            let cache = place(&live, ".cache");
+            live.drag(cache, BIN);
+            let carried = live.app.carried.as_ref().unwrap();
+            assert!(carried.refusal.is_some());
+            live.release(Button::Left);
+            assert!(live.app.waiting.items().is_empty());
+            let told = live.app.notice.as_ref().unwrap();
+            assert_eq!(told.text, t("refusal_base"));
+
+            live.drag(Point::new(430.0, 290.0), BIN);
+            assert_eq!(live.app.carried, None);
+            live.release(Button::Left);
+            let root = view(&live.app).tree().root();
+            send(&mut live.app, Message::SetAside(vec![root]));
+            assert!(live.app.waiting.items().is_empty());
+        });
+    }
+
+    #[test]
+    fn a_line_is_carried_too_and_takes_the_ticked_ones_along() {
+        with_globals(|| {
+            let mut app = demo();
+            let documents = node(&app, "Documents");
+            send(&mut app, Message::Enter(documents));
+            send(&mut app, Message::Show(Stage::List));
+            let mut live = Live::new(app);
+            for path in ["Documents/Photos de famille", "Documents/Factures"] {
+                let tick = node(&live.app, path);
+                send(&mut live.app, Message::Tick(tick));
+            }
+            // The three lines of the folder, from the largest.
+            let look = Look::current(live.app.window);
+            let height = screens::list::line_height(&look, Stage::List);
+            let first = live.app.window.height;
+            let line = |live: &Live, path: &str| {
+                let at = place(live, path);
+                assert!(at.y < first);
+                at
+            };
+            let top = line(&live, "Documents/Repositories");
+            live.drag(top + iced::Vector::new(0.0, height), BIN);
+            assert_eq!(live.app.carried.as_ref().unwrap().nodes.len(), 2);
+            live.release(Button::Left);
+            assert_eq!(
+                waiting(&live.app),
+                ["Documents/Photos de famille", "Documents/Factures"]
+            );
+            live.drag(top, BIN);
+            live.release(Button::Left);
+            assert_eq!(live.app.waiting.items().len(), 3);
+        });
+    }
+
+    /// The menu acts on the line it opened on, wherever the pointer went since.
+    #[test]
+    fn a_menu_keeps_its_item() {
+        with_globals(|| {
+            let mut live = Live::new(demo());
+            let at = place(&live, "Jeux");
+            live.point_at(at);
+            live.press(Button::Right);
+            live.release(Button::Right);
+            let menu = live.app.menu.clone().unwrap();
+            assert_eq!(menu.node, node(&live.app, "Jeux"));
+            assert_eq!(
+                chosen_name(view(&live.app)),
+                ".cache",
+                "nothing else changes"
+            );
+
+            // Another part is chosen, by a click that only closes the menu.
+            live.point_at(place(&live, "Documents"));
+            assert_eq!(live.app.menu.as_ref().unwrap().node, menu.node);
+            live.press(Button::Left);
+            live.release(Button::Left);
+            assert_eq!(live.app.menu, None);
+            assert_eq!(chosen_name(view(&live.app)), ".cache");
+
+            live.point_at(at);
+            live.press(Button::Right);
+            // Go in, file manager, to the bin.
+            for _ in 0..3 {
+                live.key(Named::ArrowDown, Modifiers::empty());
+            }
+            live.key(Named::Enter, Modifiers::empty());
+            assert_eq!(waiting(&live.app), ["Jeux"]);
+            assert_eq!(live.app.menu, None);
+
+            // By the keyboard, on the chosen part. It cannot go to the bin.
+            live.key(Named::ContextMenu, Modifiers::empty());
+            assert_eq!(
+                live.app.menu.as_ref().unwrap().node,
+                node(&live.app, ".cache")
+            );
+            let choices = live.app.menu_choices();
+            assert!(
+                !choices.iter().any(|(_, message)| matches!(
+                    message,
+                    Message::SetAside(_) | Message::Protect(_)
+                ))
+            );
+            live.key(Named::Escape, Modifiers::empty());
+            assert_eq!(live.app.menu, None);
+        });
+    }
+
+    #[test]
+    fn delete_is_for_the_circle_and_only_for_what_was_chosen() {
+        with_globals(|| {
+            let mut app = demo();
+            send(&mut app, Message::Show(Stage::List));
+            let games = node(&app, "Jeux");
+            send(&mut app, Message::Show(Stage::Circle));
+            let mut live = Live::new(app);
+            // The analysis chose a part to talk about. Nobody chose it to go.
+            live.key(Named::Delete, Modifiers::empty());
+            assert!(live.app.waiting.items().is_empty());
+            assert_eq!(live.app.notice.as_ref().unwrap().text, t("choose_before"));
+
+            send(&mut live.app, Message::DismissNotice);
+            send(&mut live.app, Message::Press(games));
+            live.tab(1);
+            live.key(Named::Delete, Modifiers::empty());
+            assert!(
+                live.app.waiting.items().is_empty(),
+                "the keyboard is on a button"
+            );
+
+            let mut live = Live::new(live.app);
+            live.key(Named::Delete, Modifiers::empty());
+            assert_eq!(waiting(&live.app), ["Jeux"]);
+            assert!(matches!(live.app.side, Side::About), "nothing is asked");
+            live.key(Named::Delete, Modifiers::empty());
+            assert_eq!(waiting(&live.app), ["Jeux"], "once");
+        });
+    }
+
+    /// A demo window with the question on screen, and its answers.
+    fn asking(answers: Vec<Result<Review, Refusal>>) -> Live {
+        let mut app = asked();
+        let number = basket(&app).number;
+        for (position, answer) in answers.into_iter().enumerate() {
+            send(&mut app, Message::Reviewed(number, position, answer));
+        }
+        // The move that the tests start finds none of these folders.
+        app.data = Some("/nowhere/data".into());
+        Live::new(app)
+    }
+
+    fn make_old(live: &mut Live) {
+        let Side::Basket(basket) = &mut live.app.side else {
+            panic!("a question is asked");
+        };
+        basket.asked_at = Instant::now() - LONG_AGO;
+        basket.ready_at = Some(Instant::now() - LONG_AGO);
+    }
+
+    fn focus(live: &mut Live, control: impl Into<iced::widget::Id>) {
+        use iced::advanced::widget::operation::focusable;
+        live.operate(Box::new(focusable::focus(control.into())));
+    }
+
+    #[test]
+    fn the_first_half_second_of_a_question_answers_nothing() {
+        with_globals(|| {
+            let mut live = asking(vec![accepted(), accepted()]);
+            focus(&mut live, CANCEL);
+            live.key(Named::Enter, Modifiers::empty());
+            assert!(matches!(live.app.side, Side::Basket(_)));
+            send(&mut live.app, Message::Move);
+            assert_eq!(basket(&live.app).phase, Phase::Ready, "a double click");
+
+            make_old(&mut live);
+            live.key(Named::Enter, Modifiers::empty());
+            assert!(
+                matches!(live.app.side, Side::Waiting(0)),
+                "Cancel had the keyboard, and what waited still does"
+            );
+            assert_eq!(live.app.waiting.items().len(), 2);
+
+            let mut live = asking(vec![accepted(), accepted()]);
+            make_old(&mut live);
+            send(&mut live.app, Message::Move);
+            assert_eq!(basket(&live.app).phase, Phase::Moving);
+        });
+    }
+
+    #[test]
+    fn the_name_of_a_whole_folder_is_written_before_it_goes() {
+        with_globals(|| {
+            let careful = Ok(Review {
+                caution: Some(Caution::WholeFolder),
+                ..Review::default()
+            });
+            let mut live = asking(vec![careful, accepted()]);
+            make_old(&mut live);
+            send(&mut live.app, Message::Move);
+            assert_eq!(basket(&live.app).phase, Phase::Ready);
+
+            focus(&mut live, format!("{NAME_FIELD}0"));
+            live.typewrite("jeu");
+            assert_eq!(
+                basket(&live.app).items[0].typed,
+                "jeu",
+                "the field is there"
+            );
+            assert!(!basket(&live.app).is_complete());
+            live.typewrite("x");
+            assert!(basket(&live.app).is_complete());
+            // A letter in the field is not a shortcut.
+            assert!(matches!(live.app.side, Side::Basket(_)));
+
+            live.key(Named::Enter, Modifiers::empty());
+            let Side::Basket(basket) = &live.app.side else {
+                panic!("it moves");
+            };
+            assert_eq!(basket.phase, Phase::Moving);
+            assert_eq!(basket.items[0].candidate.agreed, Some(Caution::WholeFolder));
+            assert_eq!(basket.items[1].candidate.agreed, None);
+        });
+    }
+
+    #[test]
+    fn an_item_can_be_left_out_of_the_question() {
+        with_globals(|| {
+            let mut live = asking(vec![Err(Refusal::GitStore), accepted()]);
+            send(&mut live.app, Message::LeaveOut(0));
+            assert_eq!(basket(&live.app).items.len(), 1);
+            assert_eq!(waiting(&live.app), ["Documents/Factures"]);
+            send(&mut live.app, Message::LeaveOut(0));
+            assert!(matches!(live.app.side, Side::About));
+            assert!(waiting(&live.app).is_empty());
+        });
+    }
+}
+
+#[test]
+fn protecting_a_part_takes_it_off_the_bin_and_can_be_undone() {
+    let mut app = demo();
+    let (uv, builds) = (node(&app, ".cache/uv"), node(&app, ".cache/colony-builds"));
+    send(&mut app, Message::SetAside(vec![uv, builds]));
+    assert_eq!(app.waiting.items().len(), 2);
+
+    send(&mut app, Message::Protect(uv));
+    assert_eq!(app.prefs.protected, ["~/.cache/uv"]);
+    assert_eq!(app.waiting.items().len(), 1, "it no longer waits");
+    assert!(app.notice.as_ref().unwrap().can_undo);
+    let locked = view(&app).locked(uv);
+    assert_eq!(
+        locked,
+        Some(Refusal::Protected(crate::engine::protection::Reason::Own(
+            "~/.cache/uv".into()
+        )))
+    );
+
+    let undo = |app: &mut App| {
+        press(
+            app,
+            Key::Character("z".into()),
+            Code::KeyW,
+            Modifiers::COMMAND,
+        );
+    };
+    undo(&mut app);
+    assert!(app.prefs.protected.is_empty());
+    assert_eq!(view(&app).locked(uv), None);
+    undo(&mut app);
+    assert_eq!(app.notice.as_ref().unwrap().text, t("nothing_to_undo"));
+}
+
+#[test]
+fn what_waits_follows_to_the_next_analysis() {
+    let mut app = demo();
+    app.data = Some("/nowhere/data".into());
+    let nodes = [node(&app, "Jeux"), node(&app, ".cache/uv")];
+    send(&mut app, Message::SetAside(nodes.into()));
+    send(&mut app, Message::AnalyseAgain);
+    send(&mut app, Message::AskToMove);
+    assert!(!matches!(app.side, Side::Basket(_)), "not while it reads");
+
+    // Without the games.
+    let mut next = report(true);
+    let games = next.scan.tree.find(&Path::new(HOME).join("Jeux")).unwrap();
+    next.scan.tree.remove(games);
+    let finished = analysis::Event::Finished(Arc::new(next));
+    let number = app.number;
+    send(&mut app, Message::Analysis(number, finished));
+    assert_eq!(app.waiting.items().len(), 1);
+    assert_eq!(app.waiting.items()[0].node, Some(node(&app, ".cache/uv")));
+    assert!(app.notice.is_some(), "it says that one is gone");
+
+    // The choice of another disk: it still waits, with its size.
+    let gain = app.waiting.gain;
+    send(&mut app, Message::Start);
+    send(&mut app, Message::SideLine(0));
+    assert_eq!(app.waiting.items()[0].node, None);
+    send(&mut app, Message::AskToMove);
+    assert_eq!(basket(&app).items.len(), 1);
+    assert_eq!(app.waiting.gain, gain);
+}
+
+#[test]
+fn a_place_that_is_taken_offers_a_second_name() {
+    use crate::engine::bin::PutBackError;
+    let mut app = demo();
+    let entry = app.bin.items[0].entry.clone();
+    let way_back = |app: &App| match screens::bin::way_back(app, &app.bin.items[0]) {
+        Some(Message::PutBack(_, naming)) => naming,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(way_back(&app), Naming::Same);
+    let answer = vec![(entry.clone(), Err(PutBackError::PlaceTaken))];
+    send(&mut app, Message::WasPutBack(answer));
+    assert!(matches!(app.side, Side::Bin(0)), "where the offer is");
+    assert!(app.notice.as_ref().unwrap().is_error);
+    assert_eq!(way_back(&app), Naming::Second);
+
+    let place = entry.original.with_file_name("target (2)");
+    send(&mut app, Message::WasPutBack(vec![(entry, Ok(place))]));
+    assert!(app.notice.as_ref().unwrap().text.contains("target (2)"));
+
+    app.bin.items[0].entry.original = PathBuf::new();
+    let item = &app.bin.items[0];
+    assert!(
+        screens::bin::way_back(&app, item).is_none(),
+        "nobody knows where"
+    );
+}
+
+#[test]
+fn what_came_back_is_told_and_kept_for_the_next_question() {
+    let folder = Folder::new("app-emptied");
+    let mut app = demo();
+    app.data = Some(folder.0.clone());
+    send(&mut app, Message::BinOpened(Ok(desktop::Shown::Files)));
+    assert!(app.needs_command, "no program here empties the bin");
+    if !contents::SEES_ALL {
+        return;
+    }
+    let number = app.number;
+    let returned = Returned {
+        announced: 62 << 30,
+        returned: 28 << 30,
+    };
+    let old = Message::Emptying(number - 1, emptying::Event::Over(Some(returned)));
+    send(&mut app, old);
+    assert!(app.emptying.is_some(), "an answer for another time");
+    send(
+        &mut app,
+        Message::Emptying(number, emptying::Event::Returning(returned)),
+    );
+    let over = Message::Emptying(number, emptying::Event::Over(Some(returned)));
+    send(&mut app, over);
+    assert!(app.emptying.is_none());
+    assert!(app.notice.as_ref().unwrap().text.contains("28"));
+
+    let mut later = demo();
+    later.data = Some(folder.0.clone());
+    later.load_returned();
+    let games = node(&later, "Jeux");
+    send(&mut later, Message::SetAside(vec![games]));
+    send(&mut later, Message::AskToMove);
+    assert_eq!(basket(&later).last, Some(returned));
+}
+
 mod for_real {
     //! The whole way, on real folders, with the tasks that the window starts.
 
@@ -698,6 +1151,8 @@ mod for_real {
         assert_eq!(chosen_name(view(&app)), "project");
         assert!(folder.0.join("data/history").is_dir());
 
+        let project = view(&app).chosen().unwrap();
+        run(&mut app, Message::SetAside(vec![project]));
         run(&mut app, Message::AskToMove);
         assert_eq!(basket(&app).phase, Phase::Ready);
         assert_eq!(basket(&app).accepted().count(), 1);
@@ -716,19 +1171,29 @@ mod for_real {
     fn the_real_bin_from_the_window_and_back() {
         let folder = Folder::new("app-real-bin");
         let mut app = real_app(&folder);
-        let project = view(&app).tree().path(view(&app).chosen().unwrap());
+        let chosen = view(&app).chosen().unwrap();
+        let project = view(&app).tree().path(chosen);
+        run(&mut app, Message::SetAside(vec![chosen]));
         run(&mut app, Message::AskToMove);
+        // It is right in the home folder.
+        run(&mut app, Message::Move);
+        assert!(project.exists(), "its name is missing");
+        run(&mut app, Message::TypeName(0, "Project".into()));
+        let Side::Basket(question) = &mut app.side else {
+            panic!("the question is asked");
+        };
+        question.ready_at = Some(std::time::Instant::now() - basket::DEAF);
         run(&mut app, Message::Move);
         assert_eq!(basket(&app).phase, Phase::Done);
         assert!(!project.exists());
-        assert_eq!(app.bin.len(), 1);
+        assert_eq!(app.bin.items.len(), 1);
         assert_eq!(chosen_name(view(&app)), "other");
 
-        if bin::CAN_PUT_BACK {
-            let entries = app.bin.clone();
-            run(&mut app, Message::PutBack(entries));
+        if CAN_PUT_BACK {
+            run(&mut app, Message::Undo);
             assert!(project.join("deep/two").exists());
-            assert!(app.bin.is_empty());
+            assert!(app.undo.is_empty());
+            assert!(app.bin.own().is_empty());
         }
     }
 }

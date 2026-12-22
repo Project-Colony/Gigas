@@ -1,18 +1,22 @@
 //! The question before a move to the bin, with everything that would go, then
 //! its result.
 
-use crate::app::basket::{Basket, Item, Phase, State};
-use crate::app::{App, CANCEL, Message, SIDE};
+use crate::app::basket::{Basket, DEAF, Item, Phase, Shared, State};
+use crate::app::{App, CANCEL, Message, NAME_FIELD, SIDE};
+use crate::engine::bin::{CAN_PUT_BACK, Ignored, Naming};
 use crate::i18n::{t, t_with};
-use crate::screens::short_path;
+use crate::screens::{short_path, with_short_paths};
 use crate::ui::Look;
-use crate::ui::controls::{bold, outline, pill, scroll, words};
+use crate::ui::controls::{bold, field, link, outline, pill, scroll, words};
 use crate::wording;
 use iced::alignment::Vertical;
 use iced::widget::{Column, Row, column, container, row};
-use iced::{Element, Length};
+use iced::{Element, Length, Padding, Size};
 
-pub fn view<'a>(app: &App, basket: &'a Basket, look: &Look) -> Element<'a, Message> {
+/// The least height, in pixels of the design, for a list between fixed lines.
+const TALL: f32 = 420.0;
+
+pub fn view<'a>(app: &App, basket: &'a Basket, look: &Look, size: Size) -> Element<'a, Message> {
     let total = basket.items.len() as u64;
     let moved = basket.count(|state| matches!(state, State::Moved(_))) as u64;
     let title = match basket.phase {
@@ -25,16 +29,29 @@ pub fn view<'a>(app: &App, basket: &'a Basket, look: &Look) -> Element<'a, Messa
         Phase::Done if moved == 0 => t("nothing_moved").to_string(),
         Phase::Done => wording::count("moved_title", moved),
     };
-    let list = Column::with_children(basket.items.iter().map(|item| line(app, look, item)))
-        .spacing(look.px(10.0));
-    column![
-        bold(look, title, 22.0, look.heading),
-        words(look, summary(basket), 13.0, look.muted),
-        scroll(look, list).id(SIDE).height(Length::Fill),
-        buttons(basket, look),
-    ]
-    .spacing(look.px(12.0))
-    .into()
+    let items = basket.items.iter().enumerate();
+    let list = Column::with_children(items.map(|(index, item)| {
+        let is_open = basket.phase == Phase::Ready;
+        line(app, look, item, index, is_open)
+    }))
+    .spacing(look.px(8.0))
+    .padding(Padding::ZERO.right(look.px(4.0)));
+    let is_low = size.height / look.typo.scale < TALL;
+    let letters = if is_low { 17.0 } else { 22.0 };
+    let title = bold(look, title, letters, look.heading).width(size.width);
+    let summary = words(look, summary(basket), 13.0, look.muted);
+    let back = space_back(basket, look);
+    let page = if is_low {
+        // The list has to be seen: the rest scrolls with it.
+        let page = column![summary, list].push(back).spacing(look.px(12.0));
+        column![title, scroll(look, page).id(SIDE).height(Length::Fill)]
+    } else {
+        let list = scroll(look, list).id(SIDE).height(Length::Fill);
+        column![title, summary, list].push(back)
+    };
+    page.push(buttons(basket, look))
+        .spacing(look.px(12.0))
+        .into()
 }
 
 fn summary(basket: &Basket) -> String {
@@ -67,11 +84,52 @@ fn summary(basket: &Basket) -> String {
     }
 }
 
+/// What may not come back, and what the last time was like. The place of the
+/// first line is kept while it is counted, so that no button moves.
+fn space_back<'a>(basket: &Basket, look: &Look) -> Option<Element<'a, Message>> {
+    /// Less is not worth a sentence.
+    const WORTH_TELLING: u64 = 1 << 20;
+    if basket.phase != Phase::Ready || basket.accepted().next().is_none() {
+        return None;
+    }
+    let shared = match basket.shared {
+        Shared::Counting => Some(t("counting_shared").to_string()),
+        Shared::Known(part) if part >= WORTH_TELLING => {
+            let part = wording::size(part.min(basket.gain));
+            Some(t_with("shared_may_stay", &[("size", &part)]))
+        }
+        Shared::Known(_) => Some(t("nothing_shared").to_string()),
+        Shared::Unknown => None,
+    };
+    let last = basket.last.map(|last| {
+        t_with(
+            "last_time",
+            &[
+                ("announced", &wording::size(last.announced)),
+                ("returned", &wording::size(last.returned)),
+            ],
+        )
+    });
+    let lines: Vec<_> = [shared, last]
+        .into_iter()
+        .flatten()
+        .map(|text| words(look, text, 12.0, look.muted).into())
+        .collect();
+    (!lines.is_empty()).then(|| Column::with_children(lines).spacing(look.px(3.0)).into())
+}
+
 /// The whole path: this is what the user agrees to.
-fn line<'a>(app: &App, look: &Look, item: &'a Item) -> Element<'a, Message> {
+fn line<'a>(
+    app: &App,
+    look: &Look,
+    item: &'a Item,
+    index: usize,
+    is_open: bool,
+) -> Element<'a, Message> {
     let (sign, color, detail) = match &item.state {
         State::Waiting => ("\u{f017}", look.faint, None),
-        State::Accepted => ("\u{f105}", look.accent, None),
+        State::Accepted(_) if item.needs_its_name() => ("\u{f071}", look.text_in(look.grown), None),
+        State::Accepted(_) => ("\u{f105}", look.accent, None),
         State::Moved(_) => ("\u{f00c}", look.accent, Some(t("in_the_bin").to_string())),
         State::Refused(reason) => ("\u{f05e}", look.text_in(look.grown), Some(reason.message())),
     };
@@ -87,40 +145,130 @@ fn line<'a>(app: &App, look: &Look, item: &'a Item) -> Element<'a, Message> {
         ],
     );
     let path = short_path(app, &item.candidate.path);
+    // The words of the link have a margin above them.
+    let top = look.px(4.0);
     let path_color = if refused { look.muted } else { look.heading };
-    let texts = column![
+    let mut texts = column![
         words(look, path, 13.0, path_color).wrapping(iced::widget::text::Wrapping::WordOrGlyph),
         words(look, size, 11.0, look.muted),
     ]
-    .push(detail.map(|detail| words(look, detail, 12.0, look.text_in(color))))
+    .push(detail.map(|detail| {
+        words(
+            look,
+            with_short_paths(app, &detail),
+            12.0,
+            look.text_in(color),
+        )
+    }))
     .spacing(look.px(2.0))
+    .padding(Padding::ZERO.top(top))
     .width(Length::Fill);
-    row![
-        words(look, sign, 13.0, color)
-            .font(colony_ui::fonts::glyph_font())
-            .width(look.px(24.0)),
-        texts,
+    if let State::Accepted(review) = &item.state {
+        texts = texts.push(ignored(app, look, item, &review.ignored));
+        if let Some(caution) = &review.caution {
+            texts = texts
+                .push(words(
+                    look,
+                    with_short_paths(app, &caution.message()),
+                    12.0,
+                    look.text_in(look.grown),
+                ))
+                .push(name_field(look, item, index));
+        }
+    }
+    let leave_out = is_open.then(|| link(look, t("leave_out"), Some(Message::LeaveOut(index))));
+    let sign = words(look, sign, 13.0, color)
+        .font(colony_ui::fonts::glyph_font())
+        .width(look.px(24.0));
+    row![container(sign).padding(Padding::ZERO.top(top)), texts,]
+        .push(leave_out)
+        .into()
+}
+
+/// Where the name is written, with the name to write above it.
+fn name_field<'a>(look: &Look, item: &'a Item, index: usize) -> Element<'a, Message> {
+    let name = item.name();
+    let ask = t_with("write_its_name", &[("name", &name)]);
+    let field = field(look, &name, &item.typed, move |typed| {
+        Message::TypeName(index, typed)
+    })
+    .id(format!("{NAME_FIELD}{index}"))
+    .on_submit(Message::Move);
+    let is_right = item
+        .is_named()
+        .then(|| words(look, "\u{f00c}", 14.0, look.accent).font(colony_ui::fonts::glyph_font()));
+    column![
+        words(look, ask, 12.0, look.heading),
+        row![
+            container(field)
+                .width(Length::Fill)
+                .max_width(look.px(280.0))
+        ]
+        .push(is_right)
+        .spacing(look.px(10.0))
+        .align_y(Vertical::Center),
     ]
+    .spacing(look.px(5.0))
+    .padding(Padding::from([look.px(4.0), 0.0]))
     .into()
+}
+
+/// The files that git ignores: they are nowhere else, and nobody thinks of them.
+fn ignored<'a>(
+    app: &App,
+    look: &Look,
+    item: &Item,
+    ignored: &Ignored,
+) -> Option<Element<'a, Message>> {
+    if ignored.count == 0 {
+        return None;
+    }
+    let names: Vec<_> = ignored
+        .first
+        .iter()
+        .map(|path| match path.strip_prefix(&item.candidate.path) {
+            Ok(inside) => wording::visible(inside),
+            Err(_) => short_path(app, path),
+        })
+        .collect();
+    let mut names = names.join(", ");
+    let more = ignored.count - ignored.first.len();
+    if more > 0 {
+        names = format!("{names} {}", wording::count("and_more", more as u64));
+    }
+    let text = t_with("ignored_by_git", &[("names", &names)]);
+    let text = words(look, text, 12.0, look.text_in(look.grown))
+        .wrapping(iced::widget::text::Wrapping::WordOrGlyph);
+    Some(text.into())
 }
 
 fn buttons<'a>(basket: &Basket, look: &Look) -> Element<'a, Message> {
     let accepted = basket.accepted().count() as u64;
-    let close = |key| outline(look, t(key), Some(Message::CloseSide)).id(CANCEL);
+    let close = |key| {
+        outline(look, t(key), Some(Message::CloseSide))
+            .id(CANCEL)
+            .deaf_until(basket.asked_at + DEAF)
+    };
     let buttons: Vec<Element<'a, Message>> = match basket.phase {
         Phase::Checking => vec![
             close("cancel").into(),
-            pill(look, t("move_to_bin"), None).into(),
-        ],
-        Phase::Ready if accepted > 0 => vec![
-            close("cancel").into(),
             pill(
                 look,
-                &wording::count("move_items", accepted),
-                Some(Message::Move),
+                &wording::count("move_items", basket.items.len() as u64),
+                None,
             )
             .into(),
         ],
+        Phase::Ready if accepted > 0 => {
+            let message = basket.is_complete().then_some(Message::Move);
+            let ready = basket.ready_at.unwrap_or(basket.asked_at);
+            vec![
+                close("cancel").into(),
+                pill(look, &wording::count("move_items", accepted), message)
+                    .deaf_until(ready + DEAF)
+                    .into(),
+            ]
+        }
         Phase::Ready => {
             let again = pill(look, t("analyse_again"), Some(Message::AnalyseAgain));
             let again = basket.is_outdated().then(|| again.into());
@@ -131,11 +279,13 @@ fn buttons<'a>(basket: &Basket, look: &Look) -> Element<'a, Message> {
         Phase::Moving => vec![close("stop").into()],
         Phase::Done => {
             let entries = basket.entries();
-            let can_put_back = crate::engine::bin::CAN_PUT_BACK && !entries.is_empty();
             let mut buttons: Vec<Element<'a, Message>> = vec![close("close").into()];
-            if can_put_back {
-                let message = Message::PutBack(entries);
-                buttons.push(outline(look, t("put_all_back"), Some(message)).into());
+            if !entries.is_empty() {
+                if CAN_PUT_BACK {
+                    let message = Message::PutBack(entries, Naming::Same);
+                    buttons.push(outline(look, t("put_all_back"), Some(message)).into());
+                }
+                buttons.push(link(look, t("see_the_bin"), Some(Message::ShowContents)).into());
             }
             buttons
         }

@@ -2,6 +2,7 @@
 //! other drawings, and the controls the standard widgets do not cover. Nothing
 //! here knows about folders.
 
+pub mod carry;
 pub mod chart;
 pub mod circle;
 pub mod controls;

@@ -2,7 +2,7 @@
 //! since the one before.
 
 use super::background;
-use super::bin::Guard;
+use super::bin::{Guard, Kept};
 use super::caches::{self, Cache};
 use super::history::History;
 use super::places;
@@ -31,6 +31,7 @@ pub struct Report {
     pub date: i64,
     pub scan: Scan,
     pub caches: Vec<Cache>,
+    pub kept: Kept,
     pub history: History,
     /// The sentence to show when the history could not be read or saved.
     pub history_problem: Option<String>,
@@ -65,6 +66,7 @@ fn analyse(
     let request = real(request)?;
     let scan = scan::scan(&request, cancelled, report)?;
     let caches = caches::find(&scan, &guard.places, &guard.protection);
+    let kept = Kept::new(&scan, &guard.places);
     let date = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs().cast_signed());
@@ -99,6 +101,7 @@ fn analyse(
         date,
         scan,
         caches,
+        kept,
         history: past,
     })
 }

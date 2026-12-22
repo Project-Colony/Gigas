@@ -6,7 +6,7 @@
 
 use super::fit::{fit, measure};
 use super::look::{Look, mix};
-use super::press::paint;
+use super::press::{DRAG_FROM, paint};
 use super::ring::{self, Move, Slice};
 use colony_ui::effects_enabled;
 use iced::advanced::layout::{self, Layout};
@@ -41,6 +41,10 @@ pub struct Arc<What> {
     pub shade: usize,
     /// Out of the subject for now.
     pub dimmed: bool,
+    /// It stays where it is, whatever the user does.
+    pub locked: bool,
+    /// It waits next to the bin, or goes with something that does.
+    pub waits: bool,
     /// What a click on it does.
     pub hint: &'static str,
 }
@@ -70,6 +74,15 @@ pub struct Leader {
 
 type OnPress<'a, What, Message> = Box<dyn Fn(Target<What>) -> Option<Message> + 'a>;
 
+/// What the pointer does with a part, besides a click.
+pub struct Hand<'a, What, Message> {
+    /// It carries the part away.
+    pub on_drag: Box<dyn Fn(What) -> Message + 'a>,
+    /// It let go, and nothing else took the part.
+    pub on_let_go: Message,
+    pub on_menu: Box<dyn Fn(What, Point) -> Message + 'a>,
+}
+
 pub struct Circle<'a, What, Message> {
     pub look: Look,
     pub at: Point,
@@ -88,6 +101,10 @@ pub struct Circle<'a, What, Message> {
     pub motion: Option<(u64, Move)>,
     pub searching: bool,
     pub on_press: OnPress<'a, What, Message>,
+    /// `None` when the parts have to stay where they are.
+    pub hand: Option<Hand<'a, What, Message>>,
+    /// The part whose menu is open: it stays lit under it.
+    pub held: Option<What>,
 }
 
 #[derive(Debug)]
@@ -97,6 +114,8 @@ struct State<What> {
     now: Instant,
     hover: Option<Target<What>>,
     pressed: Option<Target<What>>,
+    pressed_at: Option<Point>,
+    dragged: bool,
     chosen: Option<What>,
     chosen_at: Option<Instant>,
     motion: Option<u64>,
@@ -117,6 +136,8 @@ impl<What> Default for State<What> {
             now,
             hover: None,
             pressed: None,
+            pressed_at: None,
+            dragged: false,
             chosen: None,
             chosen_at: None,
             motion: None,
@@ -236,11 +257,13 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
         };
         if arc.dimmed {
             fill = mix(fill, look.ground, 0.72);
+        } else if arc.waits {
+            fill = mix(fill, look.ground, 0.8);
         }
         let target = Some(Target::Part(slice.what));
         if state.pressed == target && state.hover == target {
             fill = mix(fill, look.heading, 0.28);
-        } else if state.hover == target {
+        } else if state.hover == target || self.held == Some(slice.what) {
             fill = mix(fill, look.heading, 0.14);
         }
         fill
@@ -275,6 +298,15 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
                 continue;
             };
             fill(frame, &path, self.fill_of(state, index));
+            // As empty as its place will be.
+            if self.arcs[index].waits && !self.arcs[index].dimmed {
+                frame.stroke(
+                    &path,
+                    Stroke::default()
+                        .with_color(self.look.accent)
+                        .with_width(1.5 * self.look.zoom.min(1.5)),
+                );
+            }
         }
 
         if let Some((start, sweep)) = ring::rest(self.slices()) {
@@ -296,10 +328,14 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
     }
 
     /// The name and the size of a part of the first ring, or the name alone, if
-    /// they fit in it.
+    /// they fit in it. A lock tells what stays.
     fn draw_name(&self, state: &State<What>, frame: &mut Frame, at: Point, index: usize) {
         let arc = &self.arcs[index];
-        if arc.slice.ring != 0 || arc.dimmed {
+        if arc.dimmed {
+            return;
+        }
+        if arc.slice.ring != 0 {
+            self.draw_lock_alone(state, frame, at, index);
             return;
         }
         let scale = self.text_scale();
@@ -308,7 +344,8 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
         let size = format!("{}\u{a0}{}", arc.size.0, arc.size.1);
         let width = |text: &str, font: Font, size: f32| measure(text, font, size, f32::MAX).width;
         let whole = width(&arc.name, bold, big);
-        let size_room = Size::new(width(&size, regular, small), small * 1.15);
+        let lock = if arc.locked { LOCK * scale } else { 0.0 };
+        let size_room = Size::new(width(&size, regular, small) + 1.6 * lock, small * 1.15);
 
         // A short name is written whole or not at all. Seven letters of a long
         // one say something, fewer do not.
@@ -326,6 +363,7 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
                 place.map(|(x, y)| (room.width, x, y, both.is_some()))
             });
         let Some((room, x, y, with_size)) = found else {
+            self.draw_lock_alone(state, frame, at, index);
             return;
         };
 
@@ -336,8 +374,32 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
         write(frame, name, down(-7.5), (big, bold, ink));
         if with_size {
             let quiet = self.look.readable_on(mix(ink, fill, 0.2), fill);
-            write(frame, size, down(10.0), (small, regular, quiet));
+            let mut place = down(10.0);
+            if arc.locked {
+                let left = place.x - size_room.width / 2.0 + lock / 2.0;
+                draw_lock(frame, Point::new(left, place.y), lock, quiet, fill);
+                place.x += 0.8 * lock;
+            }
+            write(frame, size, place, (small, regular, quiet));
         }
+    }
+
+    /// In the middle of a part that has no text, when it has room.
+    fn draw_lock_alone(&self, state: &State<What>, frame: &mut Frame, at: Point, index: usize) {
+        let arc = &self.arcs[index];
+        let slice = &arc.slice;
+        let is_out = self.popped == Some(index);
+        let (inner, outer) = ring::band(slice, is_out, self.popped != self.chosen);
+        let middle = f32::midpoint(inner, outer);
+        let size = LOCK * self.text_scale();
+        if !arc.locked || slice.sweep * middle * self.unit < size * 2.4 {
+            return;
+        }
+        let fill = self.fill_of(state, index);
+        let ink = self.look.on(fill);
+        let place = on_circle(at, self.unit, middle, slice.middle());
+        let quiet = self.look.readable_on(mix(ink, fill, 0.25), fill);
+        draw_lock(frame, place, size, quiet, fill);
     }
 
     /// Where a text of the size `above` and one of the size `below` under it
@@ -561,6 +623,33 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
     }
 }
 
+/// The width of a lock, in pixels of the design.
+const LOCK: f32 = 8.0;
+
+/// A small closed lock in the middle of `at`. `hole` is what is behind it.
+pub fn draw_lock(frame: &mut Frame, at: Point, width: f32, color: Color, hole: Color) {
+    let body = Size::new(width, width * 0.75);
+    let top = Point::new(at.x - width / 2.0, at.y - width * 0.15);
+    let radius = width * 0.29;
+    let shackle = Path::new(|path| {
+        path.move_to(Point::new(at.x - radius, top.y));
+        path.line_to(Point::new(at.x - radius, top.y - width * 0.16));
+        path.arc(canvas::path::Arc {
+            center: Point::new(at.x, top.y - width * 0.16),
+            radius,
+            start_angle: iced::Radians(std::f32::consts::PI),
+            end_angle: iced::Radians(TAU),
+        });
+        path.line_to(Point::new(at.x + radius, top.y));
+    });
+    let line = Stroke::default().with_color(color).with_width(width * 0.17);
+    frame.stroke(&shackle, line);
+    let corners = iced::border::radius(width * 0.14);
+    frame.fill(&Path::rounded_rectangle(top, body, corners), color);
+    let middle = Point::new(at.x, top.y + body.height / 2.0);
+    frame.fill(&Path::circle(middle, width * 0.11), hole);
+}
+
 /// Fills a shape of [`sector`]. What is inside both circles of a whole ring is
 /// left out.
 fn fill(frame: &mut Frame, path: &Path, color: Color) {
@@ -654,6 +743,7 @@ fn on_circle(at: Point, unit: f32, distance: f32, angle: f32) -> Point {
 impl<What, Message> Widget<Message, Theme, Renderer> for Circle<'_, What, Message>
 where
     What: Copy + PartialEq + 'static,
+    Message: Clone,
 {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<State<What>>()
@@ -699,6 +789,7 @@ where
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
             | Event::Touch(touch::Event::FingerPressed { .. }) => {
                 state.pressed = under(state);
+                state.pressed_at = cursor.position();
                 if state.pressed.is_some() {
                     shell.request_redraw();
                     shell.capture_event();
@@ -706,6 +797,12 @@ where
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
             | Event::Touch(touch::Event::FingerLifted { .. }) => {
+                if std::mem::take(&mut state.dragged) {
+                    if let Some(hand) = &self.hand {
+                        shell.publish(hand.on_let_go.clone());
+                    }
+                    return;
+                }
                 let Some(pressed) = state.pressed.take() else {
                     return;
                 };
@@ -718,7 +815,26 @@ where
                 shell.capture_event();
             }
             Event::Touch(touch::Event::FingerLost { .. }) => state.pressed = None,
-            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                if let (Some(hand), Some(Target::Part(part)), Some(at)) =
+                    (&self.hand, under(state), cursor.position())
+                {
+                    shell.publish((hand.on_menu)(part, at));
+                    shell.capture_event();
+                }
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
+            | Event::Touch(touch::Event::FingerMoved { .. }) => {
+                // The centre is never carried away.
+                let far = state.pressed_at.zip(cursor.land().position());
+                if let (Some(hand), Some(Target::Part(part))) = (&self.hand, state.pressed)
+                    && far.is_some_and(|(from, to)| from.distance(to) >= DRAG_FROM)
+                {
+                    state.pressed = None;
+                    state.dragged = true;
+                    shell.publish((hand.on_drag)(part));
+                    shell.request_redraw();
+                }
                 let hover = under(state);
                 if state.hover != hover {
                     state.hover = hover;
@@ -788,7 +904,7 @@ where
 impl<'a, What, Message> From<Circle<'a, What, Message>> for Element<'a, Message>
 where
     What: Copy + PartialEq + 'static,
-    Message: 'a,
+    Message: Clone + 'a,
 {
     fn from(circle: Circle<'a, What, Message>) -> Self {
         Self::new(circle)

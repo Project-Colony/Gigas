@@ -2,9 +2,11 @@
 
 use crate::app::explorer::{About, Explorer, Filter, Stage};
 use crate::app::{App, Message};
+use crate::engine::bin::Refusal;
 use crate::engine::history::Change;
 use crate::engine::tree::Kind;
 use crate::i18n::{t, t_with};
+use crate::screens::with_short_paths;
 use crate::ui::controls::{
     beside_links, bold, lines_of_links, link, links, one_line, pill, scroll, words,
 };
@@ -98,14 +100,27 @@ fn chosen<'a>(
         (taken / (size * 1.3)).round()
     };
     let paragraph = lines(&format!("{fact} {follows}"), 15.0);
+    // The folder stays, and what it holds is free: the rest is as usual.
+    let is_shell = about
+        .locked
+        .as_ref()
+        .is_some_and(Refusal::spares_the_content);
+    let note_room = width - look.px(18.0);
+    let note = is_shell.then(|| t("only_its_content"));
+    let note_height = note.map_or(0.0, |note| {
+        let size = look.px(12.0).round();
+        let taken = measure(note, look.typo.regular, size, note_room).height;
+        taken / look.typo.scale + 9.0
+    });
     let (title, title_height) = title(explorer, about, look, width);
     let rest = 19.0
         + title_height / look.typo.scale
         + 21.0 * lines(&sentence, 16.0)
         + chart::DATES
         + 24.0
-        + 24.0 * paragraph;
-    let actions = actions(explorer, about);
+        + 24.0 * paragraph
+        + note_height;
+    let actions = actions(app, explorer, about);
     let labels: Vec<_> = actions.iter().map(|(label, _)| *label).collect();
     let is_elsewhere = matches!(node.kind, Kind::Mount | Kind::Subvolume);
     let has_pill = !about.caches.is_empty() || is_elsewhere;
@@ -151,6 +166,14 @@ fn chosen<'a>(
         .line_height(text::LineHeight::Relative(1.6))
         .width(Length::Fill),
     );
+    if let Some(note) = note {
+        let sign = words(look, "\u{f023}", 11.0, look.faint)
+            .font(colony_ui::fonts::glyph_font())
+            .width(look.px(18.0));
+        let note = words(look, note, 12.0, look.faint).width(Length::Fill);
+        content = content.push(space().height(look.px(9.0)));
+        content = content.push(row![sign, note].align_y(Vertical::Top));
+    }
 
     if !about.caches.is_empty() {
         content = content.push(space().height(look.px(17.0)));
@@ -171,24 +194,15 @@ fn chosen<'a>(
     column![beside_links(look, content), links(look, actions)].into()
 }
 
-/// What can be done with the chosen part, besides the main button.
-fn actions(explorer: &Explorer, about: &About) -> Vec<(&'static str, Message)> {
-    let tree = explorer.tree();
-    let node = tree.node(about.node);
-    let open = Message::OpenFolder(tree.path(about.node));
-    let mut actions = if node.is_folder() {
-        vec![
-            (t("enter"), Message::Enter(about.node)),
-            (t("open_folder"), open),
-        ]
-    } else {
-        vec![(t("open_its_folder"), open)]
-    };
-    let can_go = about.protected.is_none() && !matches!(node.kind, Kind::Mount | Kind::Subvolume);
-    if can_go && explorer.ticked().is_empty() {
-        actions.push((t("move_to_bin_ask"), Message::AskToMove));
+/// What can be done with the chosen part, besides the main button. Where lines are
+/// ticked, the button under them is the way to the bin.
+fn actions(app: &App, explorer: &Explorer, about: &About) -> Vec<(&'static str, Message)> {
+    let path = explorer.tree().path(about.node);
+    let mut choices = app.choices(explorer, about.node, &path);
+    if !explorer.ticked().is_empty() {
+        choices.retain(|(_, message)| !matches!(message, Message::SetAside(_)));
     }
-    actions
+    choices
 }
 
 /// The name, and the folder it is in when that is not the one on screen, with
@@ -272,9 +286,15 @@ fn explanation(app: &App, explorer: &Explorer, about: &About) -> (String, String
         Kind::SharedFile => return (t("shared_file").into(), t("frees_nothing").into()),
         Kind::Folder | Kind::File => {}
     }
-    if let Some(reason) = &about.protected {
-        let reason = crate::engine::bin::Refusal::Protected(reason.clone()).message();
-        return (t("is_protected").into(), reason);
+    match &about.locked {
+        Some(Refusal::Building) => {
+            return (t("is_building").into(), Refusal::Building.message());
+        }
+        Some(refusal) if !refusal.spares_the_content() => {
+            let reason = with_short_paths(app, &refusal.message());
+            return (t("is_protected").into(), reason);
+        }
+        _ => {}
     }
     if let Some((rule, size)) = about.caches.first() {
         return (

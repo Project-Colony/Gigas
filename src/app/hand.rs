@@ -1,0 +1,119 @@
+//! What the pointer does with a part: carrying it to the bin, and the menu that
+//! opens on it. Both keep the part they started with, whatever is under the
+//! pointer later.
+
+use super::explorer::Explorer;
+use super::{App, Message, Screen};
+use crate::engine::tree::NodeId;
+use crate::i18n::t;
+use crate::wording;
+use iced::{Point, Task};
+use std::path::PathBuf;
+
+/// Parts on their way to the bin.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Carried {
+    pub nodes: Vec<NodeId>,
+    /// Its name, or how many there are.
+    pub name: String,
+    pub size: u64,
+    /// Why the bin does not take it.
+    pub refusal: Option<String>,
+}
+
+/// The menu of one part.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Menu {
+    pub node: NodeId,
+    pub path: PathBuf,
+    pub at: Point,
+    /// The line that the arrows are on.
+    pub line: Option<usize>,
+}
+
+impl App {
+    pub(super) fn carry(&mut self, nodes: Vec<NodeId>) {
+        if self.is_asking() {
+            return;
+        }
+        let Screen::Ready(explorer) = &self.screen else {
+            return;
+        };
+        let tree = explorer.tree();
+        let name = match nodes.as_slice() {
+            [] => return,
+            [only] => wording::visible(tree.name(*only)),
+            several => wording::count("items", several.len() as u64),
+        };
+        let refusal = nodes.iter().find_map(|node| explorer.locked(*node));
+        self.menu = None;
+        self.carried = Some(Carried {
+            size: explorer.gain(nodes.iter().copied()),
+            refusal: refusal.map(|refusal| refusal.message()),
+            name,
+            nodes,
+        });
+    }
+
+    pub(super) fn drop_carried(&mut self, on_the_bin: bool) -> Task<Message> {
+        match self.carried.take() {
+            Some(carried) if on_the_bin => self.set_aside(&carried.nodes),
+            _ => Task::none(),
+        }
+    }
+
+    pub(super) fn open_menu(&mut self, node: NodeId, at: Point) {
+        if self.is_asking() {
+            return;
+        }
+        if let Screen::Ready(explorer) = &self.screen {
+            self.carried = None;
+            self.menu = Some(Menu {
+                node,
+                path: explorer.tree().path(node),
+                at,
+                line: None,
+            });
+        }
+    }
+
+    /// What the menu offers, in order.
+    pub fn menu_choices(&self) -> Vec<(&'static str, Message)> {
+        let (Some(menu), Screen::Ready(explorer)) = (&self.menu, &self.screen) else {
+            return Vec::new();
+        };
+        self.choices(explorer, menu.node, &menu.path)
+    }
+
+    /// Everything that can be done with a part, the same in the menu and under
+    /// its explanation.
+    pub fn choices(
+        &self,
+        explorer: &Explorer,
+        node: NodeId,
+        path: &std::path::Path,
+    ) -> Vec<(&'static str, Message)> {
+        use crate::engine::bin::Refusal;
+        use crate::engine::protection::Reason;
+        let open = Message::OpenFolder(path.to_path_buf());
+        let mut choices = if explorer.tree().node(node).is_folder() {
+            vec![(t("enter"), Message::Enter(node)), (t("open_folder"), open)]
+        } else {
+            vec![(t("open_its_folder"), open)]
+        };
+        match (explorer.locked(node), self.waiting.holding(path)) {
+            (Some(Refusal::Protected(Reason::Own(_))), _) => {
+                choices.push((t("own_list_show"), Message::ShowProtection));
+            }
+            (Some(_), _) => {}
+            (None, Some(waiting)) => {
+                choices.push((t("take_out"), Message::TakeOut(waiting.to_path_buf())));
+            }
+            (None, None) => {
+                choices.push((t("set_aside"), Message::SetAside(vec![node])));
+                choices.push((t("protect"), Message::Protect(node)));
+            }
+        }
+        choices
+    }
+}

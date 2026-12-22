@@ -1,5 +1,6 @@
 //! Whether a Git repository holds work that exists nowhere else.
 
+use super::storage::path_of;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -138,21 +139,10 @@ fn uncommitted(
     let hidden = git(repository, tracked, cancelled).is_none_or(|files| {
         files.split(|byte| *byte == 0).any(|line| {
             matches!(line, [b'S' | b'a'..=b'z', b' ', name @ ..]
-                if std::fs::symlink_metadata(repository.join(path(name))).is_ok())
+                if std::fs::symlink_metadata(repository.join(path_of(name))).is_ok())
         })
     });
     hidden.then_some(Work::Unknown)
-}
-
-#[cfg(unix)]
-fn path(name: &[u8]) -> PathBuf {
-    use std::os::unix::ffi::OsStrExt;
-    OsStr::from_bytes(name).into()
-}
-
-#[cfg(not(unix))]
-fn path(name: &[u8]) -> PathBuf {
-    String::from_utf8_lossy(name).into_owned().into()
 }
 
 /// Whether the repository was made by `git clone --mirror`: its branches are the
@@ -226,19 +216,89 @@ pub fn work_in_bare(folder: &Path, cancelled: &AtomicBool) -> Option<Work> {
     unpushed(folder, cancelled)
 }
 
+/// The repository that `item` is inside of.
+pub fn repository_around(item: &Path) -> Option<&Path> {
+    item.ancestors()
+        .skip(1)
+        .find(|folder| std::fs::symlink_metadata(folder.join(".git")).is_ok())
+}
+
 /// The work that `item` holds for the repository it is inside of. A folder
 /// that git ignores, such as `target`, holds none.
 pub fn work_around(item: &Path, home: &Path, cancelled: &AtomicBool) -> Option<(PathBuf, Work)> {
-    let repository = item
-        .ancestors()
-        .skip(1)
-        .find(|folder| std::fs::symlink_metadata(folder.join(".git")).is_ok())?;
+    let repository = repository_around(item)?;
     let inside = item.strip_prefix(repository).ok()?;
     // Some keep their settings in a repository that is the home folder itself,
     // and tell git not to mind the rest. Elsewhere, a new file is work.
     let untracked = (!home.starts_with(repository)).then_some("normal");
     uncommitted(repository, untracked, Some(inside), cancelled)
         .map(|work| (repository.to_path_buf(), work))
+}
+
+/// What git ignores in `item`, which is `repository` or inside of it: no commit
+/// has it, so no server does. A whole folder that is ignored is one path. `None`
+/// when git cannot answer.
+pub fn ignored(repository: &Path, item: &Path, cancelled: &AtomicBool) -> Option<Vec<PathBuf>> {
+    // A folder that git does not ignore is never given for what it holds.
+    let mut arguments: Vec<&OsStr> = [
+        "--work-tree=.",
+        "status",
+        "--porcelain",
+        "-z",
+        "--ignored=matching",
+        "--untracked-files=all",
+        "--ignore-submodules=dirty",
+    ]
+    .map(OsStr::new)
+    .into();
+    let inside = item.strip_prefix(repository).ok()?;
+    if !inside.as_os_str().is_empty() {
+        arguments.extend([OsStr::new("--"), inside.as_os_str()]);
+    }
+    let names = git(repository, arguments, cancelled)?;
+    Some(
+        names
+            .split(|byte| *byte == 0)
+            .filter_map(|line| line.strip_prefix(b"!! "))
+            .map(|name| name.strip_suffix(b"/").unwrap_or(name))
+            .map(|name| repository.join(path_of(name)))
+            // The item itself is ignored, and the user sees it.
+            .filter(|path| !item.starts_with(path))
+            .collect(),
+    )
+}
+
+/// A worktree outside of `item` that works with the repository `folder`, which
+/// is in `item`: without it, git no longer knows its commits. An error when git
+/// cannot answer.
+pub fn worktree_outside(
+    folder: &Path,
+    item: &Path,
+    cancelled: &AtomicBool,
+) -> Result<Option<PathBuf>, Work> {
+    // Without a list of its own, the folder is a worktree or has none.
+    let own = [folder.join(".git/worktrees"), folder.join("worktrees")];
+    if !own.iter().any(|list| list.is_dir()) {
+        return Ok(None);
+    }
+    let arguments = ["worktree", "list", "--porcelain", "-z"];
+    let list = git(folder, arguments, cancelled).ok_or(Work::Unknown)?;
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let item = real(item);
+    let lines: Vec<_> = list.split(|byte| *byte == 0).collect();
+    // An empty line ends each one. The first is the repository.
+    let worktrees = lines.split(|line| line.is_empty()).skip(1);
+    Ok(worktrees
+        .filter_map(|lines| {
+            let name = lines
+                .iter()
+                .find_map(|line| line.strip_prefix(b"worktree "))?;
+            let path = path_of(name);
+            // A locked one may be on a disk that is not plugged in.
+            let is_locked = lines.iter().any(|line| line.starts_with(b"locked"));
+            (is_locked || path.is_dir()).then_some(path)
+        })
+        .find(|path| !real(path).starts_with(&item)))
 }
 
 /// Whether `folder` has the files of a repository without a work folder.
@@ -373,6 +433,52 @@ pub mod tests {
         assert_eq!(work_in(&clone, &clone), Some(Work::Unpushed));
         fs::write(side.join("c.txt"), "c").unwrap();
         assert_eq!(work_in(&side, &side), Some(Work::Uncommitted));
+    }
+
+    #[test]
+    fn a_repository_that_a_worktree_elsewhere_needs_is_told() {
+        let folder = Folder::new("git-dependants");
+        let top = folder.0.canonicalize().unwrap();
+        let clone = pushed_repository(&top);
+        let outside = |item: &Path| worktree_outside(&clone, item, &GO);
+        assert_eq!(outside(&clone), Ok(None));
+
+        run(&clone, &["worktree", "add", "--quiet", "-d", "inner"]);
+        assert_eq!(outside(&clone), Ok(None), "it goes with the repository");
+        run(&clone, &["worktree", "add", "--quiet", "-d", "../side"]);
+        let side = top.join("side");
+        assert_eq!(outside(&clone), Ok(Some(side.clone())));
+        assert_eq!(outside(&top), Ok(None), "both go");
+        assert_eq!(worktree_outside(&side, &side, &GO), Ok(None));
+
+        fs::remove_dir_all(&side).unwrap();
+        assert_eq!(outside(&clone), Ok(None), "nobody works there any more");
+        run(&clone, &["worktree", "lock", "../side"]);
+        assert_eq!(outside(&clone), Ok(Some(side)), "a disk that is away");
+    }
+
+    #[test]
+    fn what_git_ignores_is_named_once_for_a_whole_folder() {
+        let folder = Folder::new("git-ignored");
+        let clone = pushed_repository(&folder.0);
+        fs::write(clone.join(".git/info/exclude"), ".env\nbuild/\nnotes*\n").unwrap();
+        for path in ["build/deep", "src"] {
+            fs::create_dir_all(clone.join(path)).unwrap();
+        }
+        for path in [".env", "build/deep/a", "build/b", "src/notes é.txt"] {
+            fs::write(clone.join(path), "x").unwrap();
+        }
+        let ignored = |item: &str| {
+            let mut paths = ignored(&clone, &clone.join(item), &GO).unwrap();
+            paths.sort();
+            paths
+        };
+        let paths = [".env", "build", "src/notes é.txt"].map(|path| clone.join(path));
+        assert_eq!(super::ignored(&clone, &clone, &GO).unwrap().len(), 3);
+        assert_eq!(ignored(""), paths);
+        assert_eq!(ignored("src"), paths[2..]);
+        assert!(ignored("build").is_empty(), "the item itself");
+        assert!(ignored("build/deep").is_empty());
     }
 
     #[test]

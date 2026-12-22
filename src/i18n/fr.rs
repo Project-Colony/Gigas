@@ -80,8 +80,19 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("enter", "Entrer"),
     ("open_folder", "Explorateur"),
     ("open_its_folder", "Ouvrir son dossier"),
-    ("move_to_bin", "Mettre à la corbeille"),
-    ("move_to_bin_ask", "Mettre à la corbeille…"),
+    ("set_aside", "Vers la corbeille"),
+    ("take_out", "Retirer de la corbeille"),
+    ("protect", "Protéger"),
+    ("own_list_show", "Voir votre liste"),
+    (
+        "only_its_content",
+        "Ce dossier reste en place. Ce qu’il contient peut partir.",
+    ),
+    ("is_building", "En cours d’utilisation."),
+    (
+        "choose_before",
+        "Choisissez d’abord une partie, puis appuyez sur Suppr.",
+    ),
     // The lists
     ("go_up", "Remonter"),
     ("new", "nouveau"),
@@ -106,6 +117,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("ticked_one", "{n} coché"),
     ("ticked_many", "{n} cochés"),
     ("ticked_at_most", "{count}, {size} au plus"),
+    ("items_one", "{n} élément"),
+    ("items_many", "{n} éléments"),
     ("nothing_ticked", "Rien n’est coché."),
     // What can go
     ("what_can_go", "Ce qui peut partir"),
@@ -119,6 +132,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "Votre liste de dossiers protégés est vide.",
     ),
     ("own_list_fill", "La remplir"),
+    (
+        "cache_busy",
+        "En cours d’utilisation\u{a0}: une compilation y écrivait.",
+    ),
     ("no_cache_here", "Aucun cache connu ici."),
     ("no_cache", "Aucun cache connu dans {folder}."),
     ("see_all_caches", "Voir dans toute l’analyse"),
@@ -131,6 +148,38 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "not_read_desc",
         "Ce qui est dans ces dossiers ne compte pas dans le total.",
     ),
+    // What waits next to the bin
+    ("waiting_one", "{n} élément en attente"),
+    ("waiting_many", "{n} éléments en attente"),
+    ("up_to", "jusqu’à {size}, rien n’a bougé"),
+    ("waiting_title", "En attente"),
+    (
+        "waiting_desc",
+        "Rien n’a encore bougé. Cette liste est oubliée à la fermeture de la fenêtre.",
+    ),
+    ("waiting_gain", "{count}, jusqu’à {size}."),
+    ("ask_to_move_one", "Mettre {n} élément à la corbeille…"),
+    ("ask_to_move_many", "Mettre {n} éléments à la corbeille…"),
+    ("take_all_out", "Vider cette liste"),
+    ("see_bin", "Voir la corbeille ({size})"),
+    (
+        "waits_already",
+        "Il attend déjà, seul ou avec le dossier qui le contient.",
+    ),
+    (
+        "no_longer_waiting_one",
+        "{n} élément n’attend plus\u{a0}: il a disparu ou il est maintenant protégé.",
+    ),
+    (
+        "no_longer_waiting_many",
+        "{n} éléments n’attendent plus\u{a0}: ils ont disparu ou sont maintenant protégés.",
+    ),
+    (
+        "refusal_on_screen",
+        "C’est le dossier affiché. Choisissez plutôt quelque chose dedans.",
+    ),
+    ("drop_here", "Déposez ici. Rien ne bouge encore."),
+    ("let_go", "Relâchez pour le mettre en attente."),
     // The confirmation
     ("ask_title_one", "Mettre {n} élément à la corbeille\u{a0}?"),
     (
@@ -147,10 +196,61 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("reasons_below", "Les raisons sont ci-dessous."),
     ("stay_one", "{n} reste en place."),
     ("stay_many", "{n} restent en place."),
+    ("leave_out", "Retirer"),
+    (
+        "write_its_name",
+        "Pour confirmer, écrivez son nom\u{a0}: {name}",
+    ),
+    (
+        "caution_whole_folder",
+        "C’est un dossier entier à vous, ou tout ce qu’un programme garde.",
+    ),
+    (
+        "caution_assistant",
+        "Ceci appartient à un assistant de programmation, avec vos conversations.",
+    ),
+    (
+        "caution_wine",
+        "Des programmes Windows vivent dans {path}, souvent avec les sauvegardes de vos jeux.",
+    ),
+    (
+        "caution_virtual_disk",
+        "{path} est le disque entier d’une machine virtuelle.",
+    ),
+    (
+        "caution_browser",
+        "Il y a un profil de navigateur dans {path}, avec des favoris et des mots de passe.",
+    ),
+    (
+        "caution_large",
+        "C’est plus de 50\u{a0}Gio ou de 100\u{a0}000 fichiers, et Gigas ne sait pas ce que c’est.",
+    ),
+    (
+        "ignored_by_git",
+        "Git ignore ceci, aucun serveur ne l’a donc\u{a0}: {names}",
+    ),
+    ("and_more_one", "et {n} autre"),
+    ("and_more_many", "et {n} autres"),
+    (
+        "counting_shared",
+        "Recherche de ce qui est partagé avec d’autres fichiers…",
+    ),
+    (
+        "shared_may_stay",
+        "{size} servent aussi à d’autres fichiers et peuvent rester occupés.",
+    ),
+    (
+        "nothing_shared",
+        "Aucun autre fichier ne partage cette place.",
+    ),
+    (
+        "last_time",
+        "La dernière fois, {announced} annoncés ont rendu environ {returned}.",
+    ),
     ("size_and_files", "{size}, {files}"),
     ("cancel", "Annuler"),
-    ("move_items_one", "Déplacer {n} élément"),
-    ("move_items_many", "Déplacer {n} éléments"),
+    ("move_items_one", "Mettre {n} élément à la corbeille"),
+    ("move_items_many", "Mettre {n} éléments à la corbeille"),
     ("moving_title", "Vers la corbeille…"),
     ("moving", "{done} sur {total}"),
     ("stop", "Arrêter"),
@@ -162,6 +262,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("in_the_bin", "Dans la corbeille."),
     ("put_all_back", "Remettre en place"),
+    ("see_the_bin", "Voir la corbeille"),
     ("close", "Fermer"),
     (
         "basket_stopped",
@@ -169,21 +270,53 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     // The bin
     ("bin", "Corbeille"),
-    ("bin_empty", "Gigas n’y a rien mis"),
-    ("bin_holds", "{size} mis par Gigas, récupérables"),
+    ("bin_empty", "vide"),
+    ("bin_empty_own", "Gigas n’y a rien mis"),
+    ("bin_measuring", "calcul des tailles…"),
+    ("bin_holds", "{size}, tout est récupérable"),
     ("bin_short", "Corbeille\u{a0}: {size}"),
     (
         "bin_desc",
+        "Les corbeilles de tous vos disques. Gigas ne supprime rien\u{a0}: elles se vident dans votre explorateur.",
+    ),
+    (
+        "bin_desc_own",
         "Ce que Gigas y a mis. Gigas ne supprime rien\u{a0}: la corbeille se vide dans votre explorateur de fichiers.",
     ),
-    ("bin_nothing", "Rien pour l’instant."),
+    ("bin_total", "{size} en tout."),
+    ("bin_at_least", "{size} pour l’instant, le calcul continue…"),
+    ("bin_nothing", "La corbeille est vide."),
     ("bin_entry", "{size}, {ago}, de {folder}"),
+    (
+        "bin_entry_no_place",
+        "{size}, {ago}. Son ancienne place n’est pas connue.",
+    ),
+    (
+        "place_is_taken",
+        "Sa place est prise. Il peut revenir sous un second nom.",
+    ),
     (
         "bin_unreadable",
         "Gigas ne peut pas lire la liste de ce qu’il a déplacé. {error} La corbeille du système a toujours tout. Pour commencer une nouvelle liste, renommez {path}.",
     ),
     ("open_bin", "Ouvrir la corbeille du système"),
+    (
+        "empty_there",
+        "Videz la corbeille dans la fenêtre ouverte. Gigas regarde ce qui revient.",
+    ),
+    ("coming_back", "Environ {size} sont revenus jusqu’ici…"),
+    ("came_back", "Environ {size} sont revenus."),
+    (
+        "no_bin_program",
+        "Aucun explorateur de fichiers ne montre la corbeille ici. Dans un terminal, cette commande la vide entièrement, même de ce que Gigas n’y a pas mis\u{a0}:",
+    ),
+    ("copy_command", "Copier"),
+    ("command_copied", "La commande est copiée."),
     ("put_back", "Remettre"),
+    ("put_back_beside", "Remettre à côté"),
+    ("put_own_back_one", "Remettre ce que Gigas a mis ({n})"),
+    ("put_own_back_many", "Remettre ce que Gigas a mis ({n})"),
+    ("was_put_back_as", "Il est revenu sous le nom {name}."),
     (
         "was_put_back_one",
         "{n} élément est revenu à sa place. Choisissez «\u{a0}Analyser à nouveau\u{a0}» pour le revoir ici.",
@@ -241,6 +374,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "L’explorateur de fichiers ne s’est pas ouvert. {error}",
     ),
     ("dismiss", "OK"),
+    ("undo", "Annuler"),
+    ("nothing_to_undo", "Il n’y a rien à annuler."),
     // Sizes and dates
     ("size_units", "o Kio Mio Gio Tio"),
     (
@@ -401,6 +536,19 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "C’est votre dossier personnel, ou un dossier qui le contient.",
     ),
     (
+        "refusal_base",
+        "Des programmes comptent sur ce dossier, ou sur un de ceux qu’il contient. Choisissez plutôt quelque chose dedans.",
+    ),
+    (
+        "refusal_personal",
+        "C’est un de vos dossiers personnels, comme Documents, ou il en contient un. Choisissez plutôt quelque chose dedans.",
+    ),
+    (
+        "refusal_assistant",
+        "Il contient les notes, les réglages ou les clés de votre assistant de programmation.",
+    ),
+    ("refusal_saves", "Il contient vos sauvegardes Steam."),
+    (
         "refusal_colony",
         "Il contient les fichiers des programmes Colony.",
     ),
@@ -442,6 +590,22 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "C’est l’intérieur d’un dépôt Git. Choisissez le projet entier.",
     ),
     (
+        "refusal_worktree",
+        "{worktree} travaille avec le dépôt Git {path} et ne retrouverait plus ses commits.",
+    ),
+    (
+        "refusal_browser",
+        "Votre navigateur garde un profil dans {path}, avec vos favoris et vos mots de passe.",
+    ),
+    (
+        "refusal_bound_from",
+        "Ce dossier est seulement affiché ici. Déplacez-le depuis sa vraie place\u{a0}: {path}",
+    ),
+    (
+        "refusal_bound",
+        "Un dossier venu d’ailleurs est affiché dans {path}. Sa corbeille serait créée parmi vos fichiers.",
+    ),
+    (
         "refusal_other_disk",
         "Un autre disque ou volume commence à {path}.",
     ),
@@ -455,12 +619,20 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "Il a changé depuis l’analyse. Choisissez «\u{a0}Analyser à nouveau\u{a0}».",
     ),
     (
+        "refusal_swapped",
+        "Autre chose a pris sa place pendant le déplacement. C’est dans la corbeille, d’où vous pouvez le remettre.",
+    ),
+    (
         "refusal_not_a_cache",
         "Il ne ressemble plus à un cache. Choisissez «\u{a0}Analyser à nouveau\u{a0}».",
     ),
     (
         "refusal_in_use",
         "{program} s’en sert. Fermez d’abord ce programme.",
+    ),
+    (
+        "refusal_building",
+        "Une compilation y écrivait pendant l’analyse. Attendez la fin, puis choisissez «\u{a0}Analyser à nouveau\u{a0}».",
     ),
     (
         "refusal_not_allowed",
@@ -488,6 +660,14 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "put_back_place_moved",
         "Son ancien dossier est maintenant un lien vers un autre endroit. Sortez-le plutôt depuis la corbeille du système.",
+    ),
+    (
+        "put_back_other_disk",
+        "Son ancienne place est sur un autre disque. Sortez-le dans votre explorateur de fichiers.",
+    ),
+    (
+        "put_back_no_place",
+        "La corbeille ne dit pas où il était, ou nomme une place qui n’est pas sur son disque. Sortez-le dans votre explorateur de fichiers.",
     ),
     (
         "put_back_use_system_bin",
@@ -518,7 +698,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "protection_always",
-        "Toujours protégés\u{a0}: le dossier personnel lui-même, les dossiers Colony, les clés et les trousseaux, les coffres Lilypad, les sauvegardes restic, et les dépôts Git dont le travail n’existe que sur cet ordinateur.",
+        "Toujours protégés\u{a0}: le dossier personnel et ceux que des programmes y attendent, vos dossiers comme Documents (leur contenu peut partir), les dossiers Colony, les clés et les trousseaux, les profils de navigateur, les sauvegardes Steam, les notes et réglages des assistants de programmation, les coffres Lilypad, les sauvegardes restic, et les dépôts Git dont le travail n’existe que sur cet ordinateur.",
     ),
     (
         "protection_example",
@@ -528,6 +708,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("protection_pick", "Choisir un dossier…"),
     ("protection_remove", "Retirer"),
     ("protection_none", "Votre liste est vide."),
+    ("now_protected", "{entry} est maintenant protégé."),
     (
         "protection_entry_ignored",
         "Cette ligne de votre liste ne protège rien\u{a0}: {entry}",
@@ -562,7 +743,24 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("keys_space", "Espace"),
     ("shortcut_space", "Cocher une ligne"),
     ("keys_delete", "Suppr"),
-    ("shortcut_delete", "Demander la mise à la corbeille"),
+    (
+        "shortcut_delete",
+        "Mettre la partie choisie en attente de la corbeille",
+    ),
+    ("keys_drag", "Glisser"),
+    (
+        "shortcut_drag",
+        "Porter une partie ou une ligne vers la corbeille",
+    ),
+    ("keys_drag_escape", "Échap en glissant"),
+    ("shortcut_drag_escape", "La laisser en place"),
+    ("keys_menu", "Menu, Maj+F10"),
+    (
+        "shortcut_menu",
+        "Ce qu’on peut faire de la partie choisie, comme un clic droit",
+    ),
+    ("keys_undo", "Ctrl+Z"),
+    ("shortcut_undo", "Remettre ce qui a bougé en dernier"),
     ("keys_letters_list", "L"),
     ("shortcut_list", "Cercle ou liste"),
     ("keys_letters_large", "F"),

@@ -18,5 +18,6 @@ pub mod places;
 pub mod problem;
 pub mod protection;
 pub mod scan;
+pub mod shared;
 pub mod storage;
 pub mod tree;

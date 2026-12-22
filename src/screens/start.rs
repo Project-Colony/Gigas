@@ -34,6 +34,8 @@ pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
         motion: None,
         searching: false,
         on_press: Box::new(|_: Target<usize>| None),
+        hand: None,
+        held: None,
     };
     match &app.screen {
         Screen::Reading(reading) => {
@@ -103,6 +105,8 @@ fn arcs(disks: &[Disk]) -> Vec<Arc<usize>> {
                 grown: disk.space.is_some_and(is_nearly_full),
                 shade: slice.rank,
                 dimmed: false,
+                locked: false,
+                waits: false,
                 slice,
             }
         })

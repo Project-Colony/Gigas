@@ -1,6 +1,33 @@
 //! Whether a running program works inside a folder.
 
+use super::storage::open_normal;
+use std::fs::TryLockError;
 use std::path::Path;
+
+/// The files that cargo locks in a profile of its build folder.
+pub const CARGO_LOCKS: [&str; 3] = [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"];
+
+/// Whether cargo builds in `target` now: it holds a lock in a profile, which is
+/// a folder of `target` or of the folder of a platform.
+pub fn cargo_builds_in(target: &Path) -> bool {
+    let folders = |folder: &Path| {
+        let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        entries
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path())
+            .collect::<Vec<_>>()
+    };
+    let is_held = |profile: &Path| {
+        let files = CARGO_LOCKS.iter().map(|name| profile.join(name));
+        files
+            .filter_map(|file| open_normal(&file).ok())
+            .any(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
+    };
+    is_held(target)
+        || folders(target)
+            .iter()
+            .any(|folder| is_held(folder) || folders(folder).iter().any(|profile| is_held(profile)))
+}
 
 /// The name of a program that has its working folder, its own file or an open
 /// file in `path`. Only this user's programs can be seen, which are the ones

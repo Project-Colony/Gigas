@@ -138,6 +138,11 @@ impl Look {
         readable(color, fill, self.on(fill), floor)
     }
 
+    /// The same on a card, such as a menu.
+    pub fn on_card(&self, color: Color) -> Color {
+        self.readable_on(color, self.surface)
+    }
+
     /// Text in a signal colour on the ground, moved towards the colour of the
     /// names until it can be read.
     pub fn text_in(&self, color: Color) -> Color {
