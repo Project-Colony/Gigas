@@ -1,0 +1,399 @@
+//! The closed list of folders that programs make again by themselves.
+//!
+//! A folder of a project proves what it is by the files around it. The others
+//! are known by their place in the home folder.
+
+use super::places::Places;
+use super::protection::{Protection, Reason};
+use super::scan::{Mark, Scan};
+use super::tree::{NodeId, Tree};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rule {
+    CargoTarget,
+    CargoRegistry,
+    NodeModules,
+    Npm,
+    Uv,
+    GoBuild,
+    Ccache,
+    Sccache,
+    Paru,
+    Yay,
+    Thumbnails,
+    Mesa,
+    Nvidia,
+    SteamShaders,
+}
+
+impl Rule {
+    /// The key of its name in the string tables.
+    pub fn name_key(self) -> &'static str {
+        match self {
+            Self::CargoTarget => "cache_cargo_target",
+            Self::CargoRegistry => "cache_cargo_registry",
+            Self::NodeModules => "cache_node_modules",
+            Self::Npm => "cache_npm",
+            Self::Uv => "cache_uv",
+            Self::GoBuild => "cache_go_build",
+            Self::Ccache => "cache_ccache",
+            Self::Sccache => "cache_sccache",
+            Self::Paru => "cache_paru",
+            Self::Yay => "cache_yay",
+            Self::Thumbnails => "cache_thumbnails",
+            Self::Mesa => "cache_mesa",
+            Self::Nvidia => "cache_nvidia",
+            Self::SteamShaders => "cache_steam_shaders",
+        }
+    }
+
+    /// The key of the sentence that says what happens once it is gone.
+    pub fn consequence_key(self) -> &'static str {
+        match self {
+            Self::CargoTarget | Self::GoBuild | Self::Ccache | Self::Sccache => "cache_after_build",
+            Self::CargoRegistry | Self::Npm | Self::Uv => "cache_after_download",
+            Self::NodeModules => "cache_after_node_modules",
+            Self::Paru | Self::Yay => "cache_after_package",
+            Self::Thumbnails => "cache_after_thumbnails",
+            Self::Mesa | Self::Nvidia | Self::SteamShaders => "cache_after_shaders",
+        }
+    }
+
+    /// Whether the folder at `path` still is what the rule says.
+    pub fn is_proven(self, path: &Path, places: &Places) -> bool {
+        match self {
+            Self::CargoTarget => is_cargo_target(path),
+            Self::NodeModules => is_node_modules(path, &places.home),
+            Self::SteamShaders => is_steam_shaders(path),
+            Self::Paru | Self::Yay => {
+                path.parent()
+                    .is_some_and(|clones| package_clones(places).contains(&(self, clones.into())))
+                    && path.join("PKGBUILD").is_file()
+            }
+            _ => known_places(places).contains(&(self, path.to_path_buf())),
+        }
+    }
+}
+
+/// A folder of the list that the analysis found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cache {
+    pub rule: Rule,
+    pub node: NodeId,
+    pub path: PathBuf,
+    /// Set when it cannot go because of its path.
+    pub protected: Option<Reason>,
+}
+
+/// The caches in an analysis, largest first. One inside another is left out.
+pub fn find(scan: &Scan, places: &Places, protection: &Protection) -> Vec<Cache> {
+    let tree = &scan.tree;
+    let marked = scan.marks.iter().filter_map(|(mark, node)| {
+        let rule = match mark {
+            Mark::CargoTarget => Rule::CargoTarget,
+            Mark::NodeModules => Rule::NodeModules,
+            Mark::SteamShaders => Rule::SteamShaders,
+            _ => return None,
+        };
+        Some((rule, *node))
+    });
+    let placed = known_places(places)
+        .into_iter()
+        .filter_map(|(rule, path)| Some((rule, tree.find(&path)?)));
+    let packages = package_clones(places)
+        .into_iter()
+        .filter_map(|(rule, path)| Some((rule, tree.find(&path)?)))
+        .flat_map(|(rule, clones)| tree.children(clones).iter().map(move |node| (rule, *node)));
+
+    let mut caches: Vec<_> = marked
+        .chain(placed)
+        .chain(packages)
+        .filter(|(_, node)| tree.node(*node).is_folder())
+        .map(|(rule, node)| (rule, node, tree.path(node)))
+        .filter(|(rule, _, path)| rule.is_proven(path, places))
+        .map(|(rule, node, path)| Cache {
+            rule,
+            node,
+            protected: protection.reason(&path),
+            path,
+        })
+        .collect();
+    let nodes: HashSet<_> = caches.iter().map(|cache| cache.node).collect();
+    caches.retain(|cache| {
+        !tree
+            .ancestors(cache.node)
+            .any(|above| nodes.contains(&above))
+    });
+    caches.sort_by_key(|cache| std::cmp::Reverse(tree.node(cache.node).size));
+    caches
+}
+
+/// How much of `folder` is in the caches below it, for each rule, largest
+/// first. Protected ones are left out.
+pub fn totals_below(caches: &[Cache], tree: &Tree, folder: NodeId) -> Vec<(Rule, u64)> {
+    let mut totals: Vec<(Rule, u64)> = Vec::new();
+    for cache in caches.iter().filter(|cache| {
+        cache.protected.is_none()
+            && (cache.node == folder || tree.ancestors(cache.node).any(|above| above == folder))
+    }) {
+        let size = tree.node(cache.node).size;
+        match totals.iter_mut().find(|(rule, _)| *rule == cache.rule) {
+            Some((_, total)) => *total += size,
+            None => totals.push((cache.rule, size)),
+        }
+    }
+    totals.sort_by_key(|(_, total)| std::cmp::Reverse(*total));
+    totals
+}
+
+/// The caches with one place each.
+fn known_places(places: &Places) -> Vec<(Rule, PathBuf)> {
+    let Places { home, cache, .. } = places;
+    let mut known = vec![
+        (Rule::CargoRegistry, places.cargo.join("registry")),
+        (Rule::GoBuild, cache.join("go-build")),
+    ];
+    if cfg!(windows) {
+        known.extend([
+            (Rule::Npm, cache.join("npm-cache").join("_cacache")),
+            (Rule::Uv, cache.join("uv").join("cache")),
+            (
+                Rule::Sccache,
+                cache.join("Mozilla").join("sccache").join("cache"),
+            ),
+            (Rule::Nvidia, cache.join("NVIDIA").join("DXCache")),
+            (Rule::Nvidia, cache.join("NVIDIA").join("GLCache")),
+        ]);
+    } else {
+        known.extend([
+            (Rule::Npm, home.join(".npm/_cacache")),
+            (Rule::Uv, home.join(".cache/uv")),
+            (Rule::Ccache, cache.join("ccache")),
+            (Rule::Sccache, cache.join("sccache")),
+            (Rule::Sccache, cache.join("Mozilla.sccache")),
+            (Rule::Thumbnails, cache.join("thumbnails")),
+            (Rule::Mesa, cache.join("mesa_shader_cache")),
+            (Rule::Mesa, cache.join("mesa_shader_cache_db")),
+            (Rule::Nvidia, cache.join("nvidia/GLCache")),
+            (Rule::Nvidia, home.join(".nv/GLCache")),
+            (Rule::Nvidia, home.join(".nv/ComputeCache")),
+        ]);
+    }
+    known
+}
+
+/// Where the package helpers of Arch Linux keep one folder per package.
+fn package_clones(places: &Places) -> [(Rule, PathBuf); 2] {
+    [
+        (Rule::Paru, places.cache.join("paru").join("clone")),
+        (Rule::Yay, places.cache.join("yay")),
+    ]
+}
+
+/// `CACHEDIR.TAG` alone proves nothing: uv puts one on installed programs.
+/// Cargo signs its own and keeps `.rustc_info.json` next to it.
+fn is_cargo_target(path: &Path) -> bool {
+    path.join(".rustc_info.json").is_file()
+        && fs::read(path.join("CACHEDIR.TAG")).is_ok_and(|tag| {
+            tag.starts_with(b"Signature: 8a477f597d28d172789f06886806bc55")
+                && String::from_utf8_lossy(&tag).contains("created by cargo")
+        })
+}
+
+/// Made again from the project's lock file, which must be there. A program
+/// installed with its `node_modules`, such as an editor extension, has none.
+fn is_node_modules(path: &Path, home: &Path) -> bool {
+    const LOCK_FILES: [&str; 6] = [
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "bun.lock",
+        "bun.lockb",
+    ];
+    let has_one =
+        |folder: &Path, names: &[&str]| names.iter().any(|name| folder.join(name).is_file());
+    let Some(project) = path.parent() else {
+        return false;
+    };
+    path.file_name().is_some_and(|name| name == "node_modules")
+        && has_one(project, &["package.json", "pnpm-workspace.yaml"])
+        // The packages of a workspace share the lock file of its top folder.
+        && project
+            .ancestors()
+            .take_while(|folder| *folder != home && folder.parent().is_some())
+            .any(|folder| has_one(folder, &LOCK_FILES))
+}
+
+/// Every Steam library keeps its shaders next to its games.
+fn is_steam_shaders(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == "shadercache")
+        && path.parent().is_some_and(|library| {
+            library.file_name().is_some_and(|name| name == "steamapps")
+                && library.join("common").is_dir()
+        })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::engine::scan::tests::{read, write};
+    use crate::preferences::tests::Folder;
+
+    pub const CARGO_TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n\
+        # This file is a cache directory tag created by cargo.\n";
+    const UV_TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n";
+
+    fn text(path: &Path, content: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    fn found(home: &Path, own: &[&str]) -> Vec<(Rule, String, bool)> {
+        let places = Places::below(home);
+        let own: Vec<_> = own.iter().map(ToString::to_string).collect();
+        let mut caches: Vec<_> = find(&read(home), &places, &Protection::new(&places, &own))
+            .into_iter()
+            .map(|cache| {
+                let path = cache.path.strip_prefix(home).unwrap();
+                (
+                    cache.rule,
+                    path.display().to_string(),
+                    cache.protected.is_some(),
+                )
+            })
+            .collect();
+        caches.sort_by(|a, b| a.1.cmp(&b.1));
+        caches
+    }
+
+    #[test]
+    fn a_cargo_folder_is_known_by_its_files_and_not_by_its_name() {
+        let folder = Folder::new("caches-cargo");
+        let home = &folder.0;
+        for target in [
+            "app/target",
+            ".cache/sbo-x/Xion-target",
+            "app/target/nested",
+        ] {
+            text(&home.join(target).join("CACHEDIR.TAG"), CARGO_TAG);
+            text(&home.join(target).join(".rustc_info.json"), "{}");
+        }
+        // Signed by uv, and installed programs live there.
+        text(&home.join("tools/CACHEDIR.TAG"), UV_TAG);
+        text(&home.join("tools/.rustc_info.json"), "{}");
+        // Only the name.
+        text(&home.join("photos/target/a.jpg"), "x");
+        // Cargo's tag without its other file.
+        text(&home.join("half/CACHEDIR.TAG"), CARGO_TAG);
+
+        assert_eq!(
+            found(home, &["~/.cache/sbo-*"]),
+            [
+                (Rule::CargoTarget, ".cache/sbo-x/Xion-target".into(), true),
+                (Rule::CargoTarget, "app/target".into(), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn node_modules_needs_a_project_with_a_lock_file() {
+        let folder = Folder::new("caches-node");
+        let home = &folder.0;
+        // The home folder itself has a stray lock file.
+        text(&home.join("package-lock.json"), "{}");
+        text(&home.join("site/package.json"), "{}");
+        text(&home.join("site/package-lock.json"), "{}");
+        text(&home.join("site/node_modules/x/node_modules/y/i.js"), "x");
+        text(&home.join("site/node_modules/x/package.json"), "{}");
+        text(&home.join("mono/pnpm-lock.yaml"), "x");
+        text(&home.join("mono/packages/a/package.json"), "{}");
+        text(&home.join("mono/packages/a/node_modules/x/i.js"), "x");
+        // An installed editor extension, and a folder without a project.
+        text(&home.join(".vscode/extensions/e/package.json"), "{}");
+        text(&home.join(".vscode/extensions/e/node_modules/x/i.js"), "x");
+        text(&home.join("lib/node_modules/x/i.js"), "x");
+
+        assert_eq!(
+            found(home, &[]),
+            [
+                (
+                    Rule::NodeModules,
+                    "mono/packages/a/node_modules".into(),
+                    false
+                ),
+                (Rule::NodeModules, "site/node_modules".into(), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn caches_with_a_fixed_place_are_found_there_only() {
+        let folder = Folder::new("caches-places");
+        let home = &folder.0;
+        write(&home.join(".cache/thumbnails/large/a.png"), 200_000);
+        write(&home.join(".cache/uv/wheels/a"), 300_000);
+        write(&home.join(".cargo/registry/cache/a.crate"), 100_000);
+        write(&home.join("backup/.cache/thumbnails/a.png"), 200_000);
+        text(&home.join(".cache/paru/clone/pkg/PKGBUILD"), "x");
+        text(&home.join(".cache/paru/clone/not-a-package/file"), "x");
+        text(&home.join("Games/steamapps/common/game/file"), "x");
+        text(&home.join("Games/steamapps/shadercache/570/file"), "x");
+        text(&home.join("Work/shadercache/file"), "x");
+
+        assert_eq!(
+            found(home, &[]),
+            [
+                (Rule::Paru, ".cache/paru/clone/pkg".into(), false),
+                (Rule::Thumbnails, ".cache/thumbnails".into(), false),
+                (Rule::Uv, ".cache/uv".into(), false),
+                (Rule::CargoRegistry, ".cargo/registry".into(), false),
+                (
+                    Rule::SteamShaders,
+                    "Games/steamapps/shadercache".into(),
+                    false
+                ),
+            ]
+        );
+
+        let scan = read(home);
+        let places = Places::below(home);
+        let caches = find(&scan, &places, &Protection::new(&places, &[]));
+        assert_eq!(caches[0].rule, Rule::Uv, "largest first");
+        let cache = scan.tree.find(&home.join(".cache")).unwrap();
+        let totals = totals_below(&caches, &scan.tree, cache);
+        assert_eq!(totals.len(), 3);
+        assert_eq!(totals[0].0, Rule::Uv);
+        assert!(totals[0].1 >= 300_000);
+    }
+
+    #[test]
+    fn every_rule_has_its_texts() {
+        use Rule::*;
+        for rule in [
+            CargoTarget,
+            CargoRegistry,
+            NodeModules,
+            Npm,
+            Uv,
+            GoBuild,
+            Ccache,
+            Sccache,
+            Paru,
+            Yay,
+            Thumbnails,
+            Mesa,
+            Nvidia,
+            SteamShaders,
+        ] {
+            for key in [rule.name_key(), rule.consequence_key()] {
+                assert_ne!(crate::i18n::t(key), key, "no text for {key}");
+            }
+        }
+    }
+}

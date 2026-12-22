@@ -1072,6 +1072,7 @@ name = "gigas"
 version = "0.1.0"
 dependencies = [
  "colony-ui",
+ "dirs",
  "dua-core",
  "iced",
  "rustix 1.1.6",

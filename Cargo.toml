@@ -12,6 +12,9 @@ iced = "0.14.0"
 # The Colony theme, fonts, shared labels, paths and Preferences kit. It is
 # built on iced 0.14, so the two move together.
 colony-ui = "0.1.6"
+# The home, cache and data folders, where the known caches and the protected
+# folders are. The same crate and version as colony-ui.
+dirs = "6.0.0"
 # Reads folders on several cores without ever following a symbolic link. Called
 # from src/engine/scan.rs only.
 dua-core = "7.1.0"

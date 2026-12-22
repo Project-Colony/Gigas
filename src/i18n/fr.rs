@@ -26,6 +26,54 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "home_empty_desc",
         "Cette version de {name} est une base vide\u{a0}: seules les préférences fonctionnent.",
     ),
+    // Known caches
+    ("cache_cargo_target", "Compilations Rust"),
+    ("cache_cargo_registry", "Paquets Rust"),
+    ("cache_node_modules", "Paquets JavaScript d’un projet"),
+    ("cache_npm", "Téléchargements de npm"),
+    ("cache_uv", "Paquets Python (uv)"),
+    ("cache_go_build", "Compilations Go"),
+    ("cache_ccache", "Compilations C et C++ (ccache)"),
+    ("cache_sccache", "Compilations gardées par sccache"),
+    ("cache_paru", "Paquets AUR (paru)"),
+    ("cache_yay", "Paquets AUR (yay)"),
+    ("cache_thumbnails", "Miniatures"),
+    ("cache_mesa", "Shaders graphiques (Mesa)"),
+    ("cache_nvidia", "Shaders graphiques (NVIDIA)"),
+    ("cache_steam_shaders", "Shaders de Steam"),
+    (
+        "cache_after_build",
+        "La prochaine compilation repart de zéro et prend plus de temps.",
+    ),
+    (
+        "cache_after_download",
+        "Les paquets sont téléchargés à nouveau quand un projet en a besoin.",
+    ),
+    (
+        "cache_after_node_modules",
+        "Réinstallez les paquets du projet avant de vous en servir.",
+    ),
+    (
+        "cache_after_package",
+        "La prochaine mise à jour de ce paquet télécharge et compile tout à nouveau.",
+    ),
+    (
+        "cache_after_thumbnails",
+        "Le gestionnaire de fichiers les refait quand vous ouvrez un dossier.",
+    ),
+    (
+        "cache_after_shaders",
+        "Ils sont refaits ou téléchargés à nouveau. Les jeux peuvent démarrer lentement ou saccader la première fois.",
+    ),
+    // The user's list of protected folders
+    (
+        "protection_not_absolute",
+        "Écrivez le chemin entier, à partir de / ou de ~.",
+    ),
+    (
+        "protection_not_a_folder",
+        "Cette ligne doit nommer un dossier ou un fichier. Un disque entier ou un chemin avec .. n’est pas accepté.",
+    ),
     // Preferences, beyond the shared Colony labels
     ("preferences_section_language", "Langue"),
     (
