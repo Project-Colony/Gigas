@@ -28,7 +28,9 @@ system's bin, and Gigas can put it back.
   ask. A file with several names (hard links) counts once.
 - Keeps the size of every folder of 100 MiB or more after each analysis. This
   gives the growth and the small chart. A folder is orange when it gained at
-  least 100 MiB and 2% of its size.
+  least 100 MiB and 2% of its size. An analysis made within an hour of the one
+  before is compared with an older one, so analysing again does not hide the
+  growth.
 - Shows the same folder as a sorted list, and the large files by size and age.
 - Knows 14 kinds of caches: cargo builds and registry, `node_modules`, npm, uv,
   Go, ccache, sccache, paru, yay, thumbnails, and the shaders of Mesa, NVIDIA and
@@ -37,12 +39,15 @@ system's bin, and Gigas can put it back.
 - Asks before every move, with the whole list. Each item is read again first. It
   stays in place when it changed, when a program uses it, or when it holds a
   Lilypad vault, a restic backup or Git work that is only on this computer.
+  Commits that only a tag holds count as such work: Git does not note whether a
+  tag came from a server.
 - Never deletes anything for good. "Open the system's bin" shows the bin in your
   file manager, where you empty it.
 
 Your home folder itself, the Colony folders, `~/.ssh`, `~/.gnupg` and the
 keyrings are always protected. Add your own folders in Preferences, Protection.
-A line can end with `*`, as in `~/.cache/keep-*`.
+A line can end with `*`, as in `~/.cache/keep-*`. If the preferences file gets
+damaged, nothing goes to the bin until you confirm that list.
 
 ### Limits
 
@@ -50,21 +55,25 @@ A line can end with `*`, as in `~/.cache/keep-*`.
   make it smaller.
 - On Windows, put items back from the Recycle Bin. Gigas can do it on Linux and
   macOS.
-- Only Linux can tell which program uses a folder. Elsewhere Gigas checks the
-  locks of cargo.
+- Only Linux can tell which program uses a folder, and only for your own
+  programs: those of root or of another user, such as Docker, are not seen.
+  Elsewhere Gigas checks the locks of cargo.
+- What is below a path of more than 4,096 characters on Linux cannot be read. It
+  is listed as left out and does not count.
 
 ### Keyboard
 
 | Key | What it does |
 |---|---|
-| Arrows | move in the circle or the list |
+| Arrows, `Page up`, `Page down`, `Home`, `End` | move in the circle or the list |
+| `Tab` | go from button to button |
 | `Enter`, `Backspace` | open the chosen folder, go up |
 | `1` to `9` | choose by size, the largest first |
 | `Space` | tick a line |
 | `Delete` | ask to move to the bin |
 | `L`, `F`, `C`, `B` | list or circle, large files, what can go, the bin |
-| `F5` | read again |
-| `Ctrl+O` | open in the file manager |
+| `F5` | analyse again |
+| `Ctrl+O` | open the chosen folder in the file manager |
 | `Ctrl+,` | Preferences |
 | `Esc` | close or cancel |
 
@@ -150,7 +159,8 @@ How releases are built, signed and published:
 ## Privacy
 
 Gigas sends no telemetry, no analytics and no crash reports. It has no
-network code and connects to no server.
+network code and connects to no server. It asks the `git` of your computer about
+the repositories you want to move, with every download turned off.
 
 | Data | Stored or sent | Where, and why |
 |---|---|---|
@@ -167,6 +177,7 @@ network code and connects to no server.
 
 The About category of Preferences shows the paths. Delete the preferences file
 to go back to the defaults. This also empties your list of protected folders.
+Empty `.lock` files next to these keep two windows from writing at once.
 
 This program will not transfer any information to other networked systems
 unless specifically requested by the user or the person installing or operating
