@@ -154,14 +154,15 @@ impl Tree {
     }
 
     /// Adds one of the names of a file that may have several. The file is
-    /// counted by [`Tree::finish`], once. Returns whether it was unknown.
+    /// counted by [`Tree::finish`], once. Returns its node, if it has one, and
+    /// whether the file was unknown.
     pub fn add_link(
         &mut self,
         folder: NodeId,
         mut found: Found,
         identity: (u64, u64),
         names: Option<u32>,
-    ) -> bool {
+    ) -> (Option<NodeId>, bool) {
         let size = std::mem::take(&mut found.size);
         let node = if size < SMALL_FILE {
             self.add_small(folder, &found, 0);
@@ -170,7 +171,8 @@ impl Tree {
             found.kind = Kind::CountedElsewhere;
             Some(self.push(folder, found))
         };
-        self.links.add(identity, size, names, Name { folder, node })
+        let is_new = self.links.add(identity, size, names, Name { folder, node });
+        (node, is_new)
     }
 
     /// Counts the shared files, adds every folder up into its parent and sorts

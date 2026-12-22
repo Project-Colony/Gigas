@@ -692,7 +692,7 @@ mod by_hand {
         let items = app.waiting.items().iter();
         items
             .map(|item| item.candidate.path.strip_prefix(HOME).unwrap())
-            .map(|path| path.display().to_string())
+            .map(|path| path.display().to_string().replace('\\', "/"))
             .collect()
     }
 
@@ -1009,14 +1009,19 @@ fn protecting_a_part_takes_it_off_the_bin_and_can_be_undone() {
     assert_eq!(app.waiting.items().len(), 2);
 
     send(&mut app, Message::Protect(uv));
-    assert_eq!(app.prefs.protected, ["~/.cache/uv"]);
+    let entry = Path::new("~")
+        .join(".cache")
+        .join("uv")
+        .display()
+        .to_string();
+    assert_eq!(app.prefs.protected, std::slice::from_ref(&entry));
     assert_eq!(app.waiting.items().len(), 1, "it no longer waits");
     assert!(app.notice.as_ref().unwrap().can_undo);
     let locked = view(&app).locked(uv);
     assert_eq!(
         locked,
         Some(Refusal::Protected(crate::engine::protection::Reason::Own(
-            "~/.cache/uv".into()
+            entry
         )))
     );
 
@@ -1067,6 +1072,7 @@ fn what_waits_follows_to_the_next_analysis() {
 }
 
 #[test]
+#[cfg(unix)] // Elsewhere, the system's bin puts back.
 fn a_place_that_is_taken_offers_a_second_name() {
     use crate::engine::bin::PutBackError;
     let mut app = demo();

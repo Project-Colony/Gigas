@@ -322,10 +322,11 @@ impl Reader {
             let found = found(entry, Kind::File, metadata);
             let size = found.size;
             if let Some((identity, names)) = shared_identity(metadata) {
-                if self.tree.add_link(folder, found, identity, names) {
+                let (node, is_new) = self.tree.add_link(folder, found, identity, names);
+                if is_new {
                     self.progress.size += size;
                 }
-                None
+                node
             } else {
                 self.progress.size += size;
                 self.tree.add(folder, found)

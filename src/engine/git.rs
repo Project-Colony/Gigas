@@ -440,21 +440,24 @@ pub mod tests {
         let folder = Folder::new("git-dependants");
         let top = folder.0.canonicalize().unwrap();
         let clone = pushed_repository(&top);
-        let outside = |item: &Path| worktree_outside(&clone, item, &GO);
+        let outside = |item: &Path| {
+            let found = worktree_outside(&clone, item, &GO);
+            found.map(|path| path.map(|path| path.file_name().unwrap().to_owned()))
+        };
         assert_eq!(outside(&clone), Ok(None));
 
         run(&clone, &["worktree", "add", "--quiet", "-d", "inner"]);
         assert_eq!(outside(&clone), Ok(None), "it goes with the repository");
         run(&clone, &["worktree", "add", "--quiet", "-d", "../side"]);
         let side = top.join("side");
-        assert_eq!(outside(&clone), Ok(Some(side.clone())));
+        assert_eq!(outside(&clone), Ok(Some("side".into())));
         assert_eq!(outside(&top), Ok(None), "both go");
         assert_eq!(worktree_outside(&side, &side, &GO), Ok(None));
 
         fs::remove_dir_all(&side).unwrap();
         assert_eq!(outside(&clone), Ok(None), "nobody works there any more");
         run(&clone, &["worktree", "lock", "../side"]);
-        assert_eq!(outside(&clone), Ok(Some(side)), "a disk that is away");
+        assert_eq!(outside(&clone), Ok(Some("side".into())), "it is away");
     }
 
     #[test]

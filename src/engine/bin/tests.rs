@@ -433,8 +433,13 @@ fn a_repository_that_another_folder_works_with_stays() {
     git::tests::run(&clone, &["worktree", "add", "--quiet", "-d", "../../side"]);
     let side = home.path("Code/side");
 
-    let refusal = Some(Refusal::Worktree(clone, side.clone()));
-    assert_eq!(home.refusal("Code/x/clone"), refusal);
+    let Some(Refusal::Worktree(repository, worktree)) = home.refusal("Code/x/clone") else {
+        panic!("it goes");
+    };
+    // Git writes paths its own way on Windows.
+    let real = |path: &Path| path.canonicalize().unwrap();
+    assert_eq!(real(&repository), real(&clone));
+    assert_eq!(real(&worktree), real(&side));
     assert_eq!(home.refusal("Code/side"), None, "a worktree can go");
     fs::remove_dir_all(side).unwrap();
     assert_eq!(home.refusal("Code/x/clone"), None);
@@ -480,8 +485,12 @@ fn whole_folders_prefixes_and_virtual_disks_ask_for_their_name() {
     );
     assert_eq!(
         caution("Projects/vm/disk.QCOW2"),
-        Some(Caution::VirtualDisk(disk))
+        Some(Caution::VirtualDisk(disk.clone()))
     );
+    fs::hard_link(&disk, home.path("Projects/vm-link.qcow2")).unwrap();
+    let linked = home.check(&home.pick("Projects/vm-link.qcow2", None));
+    assert!(linked.unwrap().caution.is_some());
+    assert!(caution("Projects/vm").is_some(), "a file with two names");
     let prefix = Some(Caution::WinePrefix(home.path("Projects/wine")));
     assert_eq!(caution("Projects/wine"), prefix);
     assert_eq!(caution("Projects/wine/drive_c/game"), prefix);
@@ -500,8 +509,8 @@ fn whole_folders_prefixes_and_virtual_disks_ask_for_their_name() {
 #[test]
 fn a_known_cache_needs_no_name_whatever_its_size() {
     let home = Home::new("bin-large-cache", &[]);
-    write(&home.path(".cache/uv/wheels/file"), 100_000);
-    let mut cache = home.pick(".cache/uv", Some(Rule::Uv));
+    write(&home.path(".cache/go-build/00/file"), 100_000);
+    let mut cache = home.pick(".cache/go-build", Some(Rule::GoBuild));
     cache.size = 80 << 30;
     assert_eq!(home.check(&cache).unwrap().caution, None);
     cache.rule = None;
