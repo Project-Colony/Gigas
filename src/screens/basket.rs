@@ -10,7 +10,7 @@ use crate::ui::Look;
 use crate::ui::controls::{bold, field, link, outline, pill, scroll, words};
 use crate::wording;
 use iced::alignment::Vertical;
-use iced::widget::{Column, Row, column, container, row};
+use iced::widget::{Column, Row, column, container, row, space};
 use iced::{Element, Length, Padding, Size};
 
 /// The least height, in pixels of the design, for a list between fixed lines.
@@ -40,7 +40,9 @@ pub fn view<'a>(app: &App, basket: &'a Basket, look: &Look, size: Size) -> Eleme
     let letters = if is_low { 17.0 } else { 22.0 };
     let title = bold(look, title, letters, look.heading).width(size.width);
     let summary = words(look, summary(basket), 13.0, look.muted);
-    let back = space_back(basket, look);
+    // Always there, even empty: the buttons under it keep the keyboard only as long
+    // as they keep their rank.
+    let back = space_back(basket, look).unwrap_or_else(|| space().into());
     let page = if is_low {
         // The list has to be seen: the rest scrolls with it.
         let page = column![summary, list].push(back).spacing(look.px(12.0));

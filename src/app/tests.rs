@@ -842,6 +842,8 @@ mod by_hand {
                     Message::SetAside(_) | Message::Protect(_)
                 ))
             );
+            letter(&mut live.app, "b", Code::KeyB);
+            assert!(matches!(live.app.side, Side::About), "a letter waits");
             live.key(Named::Escape, Modifiers::empty());
             assert_eq!(live.app.menu, None);
         });
@@ -925,6 +927,28 @@ mod by_hand {
             make_old(&mut live);
             send(&mut live.app, Message::Move);
             assert_eq!(basket(&live.app).phase, Phase::Moving);
+        });
+    }
+
+    /// The checks end while the question is on screen, and what is shared is
+    /// counted after them.
+    #[test]
+    fn cancel_keeps_the_keyboard_while_the_answers_come() {
+        with_globals(|| {
+            let mut live = Live::new(asked());
+            focus(&mut live, CANCEL);
+            let number = basket(&live.app).number;
+            for message in [
+                Message::Reviewed(number, 0, accepted()),
+                Message::Reviewed(number, 1, accepted()),
+                Message::SharedCounted(number, None),
+            ] {
+                send(&mut live.app, message);
+                live.point_at(Point::new(5.0, 5.0));
+            }
+            make_old(&mut live);
+            live.key(Named::Enter, Modifiers::empty());
+            assert!(matches!(live.app.side, Side::Waiting(0)));
         });
     }
 

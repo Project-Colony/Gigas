@@ -43,6 +43,10 @@ impl App {
             }
             _ => {}
         }
+        // The menu is for one part, and a letter is for another.
+        if self.menu.is_some() {
+            return Task::none();
+        }
         if self.preferences_open {
             return match key {
                 Key::Named(key) => self.scroll(PAGE, key),

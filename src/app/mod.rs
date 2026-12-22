@@ -348,6 +348,8 @@ impl App {
         match message {
             Message::TogglePreferences => {
                 self.preferences_open = !self.preferences_open;
+                self.menu = None;
+                self.carried = None;
                 self.category = 0;
                 self.expanded.clear();
                 self.entry.clear();
