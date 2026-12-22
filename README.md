@@ -9,26 +9,71 @@
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-linux%20%7C%20windows%20%7C%20macOS-lightgrey)](#installation)
 
-Gigas will scan a folder or a disk and list what takes the space: large
-files, old files, duplicates, and the caches that development tools and
-games leave behind. What you choose to remove will go to the system's trash,
-where you can still restore it.
+Gigas reads a folder or a whole disk and draws it as a circle. The centre is the
+current folder, the first ring its folders, the second ring what they hold. A
+folder that has grown since the last analysis is orange, and the text next to
+the circle says by how much and what can go. What you choose goes to the
+system's bin, and Gigas can put it back.
 
-> **Status:** an empty base. Nothing described above works yet, and there is no
-> release. The program opens a window that says so; the only working part is
-> Preferences.
+> **Status:** 0.1.0 is not released yet. It is written for Linux first. It builds
+> and its tests pass on Windows and macOS.
+
+![The circle of a home folder, with the .cache folder in orange](assets/screenshot.png)
 
 ## What it does
 
-For now, only this:
+- Reads your home folder, a disk or a folder of your choice on several cores,
+  with live counts and a Cancel button. Symbolic links are never followed. Other
+  disks and btrfs subvolumes inside the folder are listed and read only when you
+  ask. A file with several names (hard links) counts once.
+- Keeps the size of every folder of 100 MiB or more after each analysis. This
+  gives the growth and the small chart. A folder is orange when it gained at
+  least 100 MiB and 2% of its size.
+- Shows the same folder as a sorted list, and the large files by size and age.
+- Knows 14 kinds of caches: cargo builds and registry, `node_modules`, npm, uv,
+  Go, ccache, sccache, paru, yay, thumbnails, and the shaders of Mesa, NVIDIA and
+  Steam. Each one comes with what happens when it goes. Nothing is ticked in
+  advance.
+- Asks before every move, with the whole list. Each item is read again first. It
+  stays in place when it changed, when a program uses it, or when it holds a
+  Lilypad vault, a restic backup or Git work that is only on this computer.
+- Never deletes anything for good. "Open the system's bin" shows the bin in your
+  file manager, where you empty it.
 
-- A window with the program's name in the top-left corner. Click the name to
-  open or close Preferences; `Esc` closes it too.
-- Preferences: the Colony themes and accent colours, text size, high contrast,
-  a dyslexia-friendly font, reduced motion, and the interface language
-  (English, French or the system's). A change applies and is saved at once.
-- `gigas --version` and `gigas --help`, which print and exit without
-  opening a window. Any other argument is an error and exits with code 2.
+Your home folder itself, the Colony folders, `~/.ssh`, `~/.gnupg` and the
+keyrings are always protected. Add your own folders in Preferences, Protection.
+A line can end with `*`, as in `~/.cache/keep-*`.
+
+### Limits
+
+- The space freed is given as "at most": btrfs compression and shared blocks can
+  make it smaller.
+- On Windows, put items back from the Recycle Bin. Gigas can do it on Linux and
+  macOS.
+- Only Linux can tell which program uses a folder. Elsewhere Gigas checks the
+  locks of cargo.
+
+### Keyboard
+
+| Key | What it does |
+|---|---|
+| Arrows | move in the circle or the list |
+| `Enter`, `Backspace` | open the chosen folder, go up |
+| `1` to `9` | choose by size, the largest first |
+| `Space` | tick a line |
+| `Delete` | ask to move to the bin |
+| `L`, `F`, `C`, `B` | list or circle, large files, what can go, the bin |
+| `F5` | read again |
+| `Ctrl+O` | open in the file manager |
+| `Ctrl+,` | Preferences |
+| `Esc` | close or cancel |
+
+Preferences also holds the Colony themes and accent colours, text size, high
+contrast, a dyslexia-friendly font, reduced motion and the language (English,
+French or the system's). Click the program's name to open it.
+
+`gigas --version` and `gigas --help` print and exit without opening a window. Any
+other argument is an error and exits with code 2.
 
 ## Installation
 
@@ -55,6 +100,12 @@ Before you open a pull request, run what CI runs:
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
+```
+
+The tests draw the window without a display. To look at the pictures:
+
+```bash
+mkdir -p /tmp/gigas && GIGAS_SHOTS=/tmp/gigas cargo test shots
 ```
 
 The rest is in the
@@ -104,6 +155,8 @@ network code and connects to no server.
 | Data | Stored or sent | Where, and why |
 |---|---|---|
 | Your preferences | stored on this computer | `preferences/preferences.json` in the config folder, written when you change one and read at launch |
+| Sizes of large folders | stored on this computer | `history/` in the data folder: the path and size of each folder of 100 MiB or more at each analysis, 90 analyses at most for one place |
+| What Gigas moved to the bin | stored on this computer | `bin.json` in the data folder: old path, place in the bin, size and date, to put it back |
 | Log | stored on this computer | `gigas.log` in the data folder: the version, then warnings and errors from the program and its graphics libraries. Each launch starts the file over |
 
 | Platform | Config folder | Data folder |
@@ -112,8 +165,8 @@ network code and connects to no server.
 | Windows | `%LOCALAPPDATA%\Colony\Gigas\` | the same |
 | macOS | `~/Library/Application Support/Colony/Gigas/` | the same |
 
-The About category of Preferences shows both paths. Delete the preferences file
-to go back to the defaults.
+The About category of Preferences shows the paths. Delete the preferences file
+to go back to the defaults. This also empties your list of protected folders.
 
 This program will not transfer any information to other networked systems
 unless specifically requested by the user or the person installing or operating
