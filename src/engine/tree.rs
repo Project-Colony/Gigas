@@ -6,6 +6,7 @@
 
 use super::links::{Links, Name};
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -401,8 +402,9 @@ impl Tree {
             self.children[block][position..].rotate_left(1);
             self.nodes[parent.index()].children -= 1;
         }
-        let above: Vec<_> = self.ancestors(id).collect();
-        for folder in &above {
+        // Sorted once at the end: thousands of files can share a folder.
+        let mut changed: HashSet<_> = self.ancestors(id).collect();
+        for folder in &changed {
             let folder = &mut self.nodes[folder.index()];
             folder.size -= removed.size;
             folder.files = folder.files.saturating_sub(removed.files);
@@ -416,13 +418,60 @@ impl Tree {
                 let holders: Vec<_> = self.ancestors(holder).collect();
                 for folder in holders {
                     self.nodes[folder.index()].size += size;
-                    self.sort_children(folder);
+                    changed.insert(folder);
                 }
             }
             self.mark_shared_file(file);
         }
-        for folder in above {
+        for folder in changed {
             self.sort_children(folder);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two backups that share their files, as `rsync --link-dest` makes them.
+    /// The window waits while one is taken out.
+    #[test]
+    fn removing_thousands_of_shared_files_is_quick() {
+        fn found(name: &str, kind: Kind, size: u64) -> Found<'_> {
+            Found {
+                name: name.as_ref(),
+                kind,
+                size,
+                modified: 0,
+                seal: 0,
+            }
+        }
+        let mut tree = Tree::new(Path::new("/backups"), found("", Kind::Folder, 0));
+        let days = ["monday", "tuesday"]
+            .map(|day| tree.add(tree.root(), found(day, Kind::Folder, 0)).unwrap());
+        for file in 0..30_000 {
+            for day in days {
+                let name = format!("photo-{file}");
+                let found = found(&name, Kind::File, 100_000 + file * 512);
+                tree.add_link(day, found, (1, file), Some(2));
+            }
+        }
+        tree.finish();
+        let whole = tree.node(tree.root()).size;
+        let start = std::time::Instant::now();
+        tree.remove(days[0]);
+
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+        assert_eq!(tree.node(days[1]).size, whole);
+        let sizes: Vec<_> = tree
+            .children(days[1])
+            .iter()
+            .map(|id| tree.node(*id).size)
+            .collect();
+        assert!(sizes.is_sorted_by(|a, b| a >= b));
     }
 }
