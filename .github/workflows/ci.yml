@@ -52,6 +52,10 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      # Left out of a plain `cargo test`, which people run on their own machine.
+      - name: Test with the system's bin
+        run: cargo test --locked -- --ignored the_real_bin
+
       # The release workflow runs --version on the finished binary. These
       # flags must answer without a display and before any file is written, so
       # they run with an empty home folder that has to stay empty.
@@ -93,6 +97,10 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      # Left out of a plain `cargo test`, which people run on their own machine.
+      - name: Test with the system's bin
+        run: cargo test --locked -- --ignored the_real_bin
+
   # Not a required check, and not run on pull requests: macOS runners are
   # scarce and a pull request would wait hours for one. To test a branch by
   # hand: gh workflow run ci.yml --ref <branch>
@@ -117,6 +125,10 @@ jobs:
 
       - name: Test
         run: cargo test --locked
+
+      # Left out of a plain `cargo test`, which people run on their own machine.
+      - name: Test with the system's bin
+        run: cargo test --locked -- --ignored the_real_bin
 
   # rust-version in Cargo.toml is a promise about who can build Gigas.
   # RUSTUP_TOOLCHAIN pins every cargo call to it, and the rustc check fails if

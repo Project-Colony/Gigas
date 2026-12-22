@@ -1,0 +1,194 @@
+//! The questions asked before anything moves. The folder is read again: what
+//! the analysis saw may be minutes old.
+
+use super::refusal::Refusal;
+use crate::engine::caches::Rule;
+use crate::engine::git;
+use crate::engine::in_use;
+use crate::engine::places::Places;
+use crate::engine::protection::Protection;
+use crate::engine::scan::{self, Mark, Request, Scan, ScanError};
+use crate::engine::tree::{Kind, NodeId, Tree};
+use std::ffi::OsStr;
+use std::fs::{self, File, TryLockError};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+/// Something the user picked in an analysis.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candidate {
+    pub path: PathBuf,
+    /// The rule it was offered under, if it is a known cache.
+    pub rule: Option<Rule>,
+    pub files: u32,
+    pub size: u64,
+    seal: u64,
+}
+
+impl Candidate {
+    pub fn new(tree: &Tree, node: NodeId, rule: Option<Rule>) -> Self {
+        let data = tree.node(node);
+        Self {
+            path: tree.path(node),
+            rule,
+            files: data.files,
+            size: data.size,
+            seal: data.seal,
+        }
+    }
+}
+
+/// The rules of this user.
+#[derive(Debug, Clone)]
+pub struct Guard {
+    pub places: Places,
+    pub protection: Protection,
+}
+
+/// The locks taken on a checked folder. Cargo waits for them, so no build
+/// starts between the check and the move.
+#[derive(Debug, Default)]
+pub struct Locks(#[expect(dead_code, reason = "released when dropped")] Vec<File>);
+
+/// Whether `candidate` can go to the bin now.
+pub fn check(
+    candidate: &Candidate,
+    guard: &Guard,
+    cancelled: &AtomicBool,
+) -> Result<Locks, Refusal> {
+    let path = &candidate.path;
+    if let Some(reason) = guard.protection.reason(path) {
+        return Err(Refusal::Protected(reason));
+    }
+    if path.components().any(|part| part.as_os_str() == ".git") {
+        return Err(Refusal::GitStore);
+    }
+    if let Some(repository) = path.ancestors().skip(1).find(|folder| is_restic(folder)) {
+        return Err(Refusal::Backup(repository.to_path_buf()));
+    }
+    can_leave_its_folder(path)?;
+
+    let scan =
+        scan::scan(&Request::folder(path), cancelled, |_| ()).map_err(|error| match error {
+            ScanError::Cancelled => Refusal::Cancelled,
+            // It was there a moment ago.
+            ScanError::Root(_) | ScanError::NotAFolder => Refusal::Missing,
+            ScanError::Stopped(_) => Refusal::Unreadable(path.clone()),
+        })?;
+    if let Some(folder) = scan.unreadable.keys().next() {
+        return Err(Refusal::Unreadable(folder.clone()));
+    }
+    let tree = &scan.tree;
+    if let Some(node) = tree
+        .below(tree.root())
+        .find(|node| matches!(tree.node(*node).kind, Kind::Mount | Kind::Subvolume))
+    {
+        return Err(Refusal::OtherDisk(tree.path(node)));
+    }
+    if tree.node(tree.root()).seal != candidate.seal {
+        return Err(Refusal::Changed);
+    }
+    if let Some(rule) = candidate.rule
+        && !rule.is_proven(path, &guard.places)
+    {
+        return Err(Refusal::NotACache);
+    }
+
+    holds_nothing_unique(&scan, candidate)?;
+    if let Some((repository, work)) = git::work_around(path) {
+        return Err(Refusal::Git(repository, work));
+    }
+
+    let locks = lock(&scan, candidate, &guard.places)?;
+    match in_use::program_using(path) {
+        Some(program) => Err(Refusal::InUse(program)),
+        None => Ok(locks),
+    }
+}
+
+/// The folder around an entry decides whether it can be renamed away.
+#[cfg(unix)]
+fn can_leave_its_folder(path: &Path) -> Result<(), Refusal> {
+    use rustix::fs::{Access, access};
+    use std::os::unix::fs::MetadataExt;
+
+    let entry = fs::symlink_metadata(path).map_err(|_| Refusal::Missing)?;
+    let parent = path.parent().ok_or(Refusal::NotAllowed)?;
+    let folder = fs::symlink_metadata(parent).map_err(|_| Refusal::Missing)?;
+    let is_mount_point = crate::engine::disks::mount_points().contains(path);
+    if is_mount_point || (entry.is_dir() && entry.dev() != folder.dev()) {
+        return Err(Refusal::OtherDisk(path.to_path_buf()));
+    }
+    access(parent, Access::WRITE_OK | Access::EXEC_OK).map_err(|_| Refusal::NotAllowed)
+}
+
+#[cfg(not(unix))]
+fn can_leave_its_folder(path: &Path) -> Result<(), Refusal> {
+    fs::symlink_metadata(path)
+        .map(|_| ())
+        .map_err(|_| Refusal::Missing)
+}
+
+/// Refuses vaults, backups, and repositories with work that is only there.
+fn holds_nothing_unique(scan: &Scan, candidate: &Candidate) -> Result<(), Refusal> {
+    let top = &candidate.path;
+    for (mark, node) in &scan.marks {
+        let folder = scan.tree.path(*node);
+        let work = match (mark, candidate.rule) {
+            (Mark::LilypadVault, _) => return Err(Refusal::Vault(folder)),
+            (Mark::Snapshots, _) if is_restic(&folder) => return Err(Refusal::Backup(folder)),
+            // uv makes the repositories in its cache, and nobody works there.
+            (Mark::Git | Mark::Head, Some(Rule::Uv)) => None,
+            // The sources in a package's folder come from its PKGBUILD.
+            (Mark::Git, Some(Rule::Paru | Rule::Yay)) => (folder == *top)
+                .then(|| git::work_in_package(&folder))
+                .flatten(),
+            (Mark::Head, Some(Rule::Paru | Rule::Yay)) => None,
+            (Mark::Git, _) => git::work_in(&folder, top),
+            (Mark::Head, _) if git::is_bare(&folder) => git::work_in_bare(&folder),
+            _ => None,
+        };
+        if let Some(work) = work {
+            return Err(Refusal::Git(folder, work));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `folder` is laid out as a restic repository.
+fn is_restic(folder: &Path) -> bool {
+    folder.join("config").is_file()
+        && ["data", "index", "keys", "snapshots"]
+            .iter()
+            .all(|name| folder.join(name).is_dir())
+}
+
+/// Takes the locks that cargo holds while it builds or downloads.
+fn lock(scan: &Scan, candidate: &Candidate, places: &Places) -> Result<Locks, Refusal> {
+    const NAMES: [&str; 3] = [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"];
+    let mut files: Vec<PathBuf> = scan
+        .marks
+        .iter()
+        .filter(|(mark, _)| *mark == Mark::CargoLock)
+        .flat_map(|(_, node)| {
+            let folder = scan.tree.path(*node);
+            NAMES.map(|name| folder.join(name))
+        })
+        .collect();
+    files.sort();
+    files.dedup();
+    if candidate.rule == Some(Rule::CargoRegistry) {
+        files.push(places.cargo.join(OsStr::new(".package-cache")));
+    }
+
+    let mut locks = Vec::new();
+    for file in files.iter().filter_map(|path| File::open(path).ok()) {
+        match file.try_lock() {
+            Ok(()) => locks.push(file),
+            Err(TryLockError::WouldBlock) => return Err(Refusal::InUse("cargo".into())),
+            // A file system without locks: cargo has none there either.
+            Err(TryLockError::Error(_)) => {}
+        }
+    }
+    Ok(Locks(locks))
+}

@@ -63,6 +63,82 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "cache_after_shaders",
         "They are made or downloaded again. Games can start slowly or stutter the first time.",
     ),
+    // Why something does not go to the bin
+    (
+        "refusal_home",
+        "This is your home folder, or a folder that holds it.",
+    ),
+    (
+        "refusal_colony",
+        "It holds the files of the Colony programs.",
+    ),
+    ("refusal_secrets", "It holds your keys or passwords."),
+    ("refusal_bin", "It is the bin, or it holds it."),
+    ("refusal_own", "Your list of protected folders has {entry}."),
+    ("refusal_vault", "There is a Lilypad vault in {path}."),
+    ("refusal_backup", "{path} is a backup made with restic."),
+    (
+        "refusal_git_uncommitted",
+        "The Git repository {path} has changes that are not committed.",
+    ),
+    (
+        "refusal_git_unpushed",
+        "The Git repository {path} has commits that no server has.",
+    ),
+    (
+        "refusal_git_unknown",
+        "Git cannot say whether {path} holds unsaved work. Git may be missing, or the repository may be damaged.",
+    ),
+    (
+        "refusal_git_store",
+        "It is the inside of a Git repository. Choose the whole project.",
+    ),
+    (
+        "refusal_other_disk",
+        "Another disk or volume starts at {path}.",
+    ),
+    (
+        "refusal_unreadable",
+        "{path} cannot be read, so Gigas cannot check what it holds.",
+    ),
+    ("refusal_missing", "It is no longer there."),
+    (
+        "refusal_changed",
+        "It has changed since the analysis. Start the analysis again.",
+    ),
+    (
+        "refusal_not_a_cache",
+        "It no longer looks like a cache. Start the analysis again.",
+    ),
+    ("refusal_in_use", "{program} is using it. Close it first."),
+    (
+        "refusal_not_allowed",
+        "You do not have the right to move it.",
+    ),
+    (
+        "refusal_no_bin",
+        "The bin of this disk does not accept it, and it stayed in place: {error}",
+    ),
+    (
+        "refusal_no_journal",
+        "Gigas cannot write its list of moved items, so it left everything in place: {error}",
+    ),
+    ("refusal_cancelled", "Cancelled before it moved."),
+    // Putting back
+    ("put_back_gone", "It is no longer in the bin."),
+    (
+        "put_back_place_taken",
+        "Something has the same name at its old place. Rename or move that first.",
+    ),
+    (
+        "put_back_place_moved",
+        "Its old folder is now a link to another place. Take it out of the system's bin instead.",
+    ),
+    (
+        "put_back_use_system_bin",
+        "On this system, open the bin to put it back.",
+    ),
+    ("put_back_failed", "It cannot be put back: {error}"),
     // The user's list of protected folders
     (
         "protection_not_absolute",

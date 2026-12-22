@@ -1,0 +1,91 @@
+//! Whether a running program works inside a folder.
+
+use std::path::Path;
+
+/// The name of a program that has its working folder, its own file or an open
+/// file in `path`. Only this user's programs can be seen, which are the ones
+/// that use this user's files.
+#[cfg(target_os = "linux")]
+pub fn program_using(path: &Path) -> Option<String> {
+    use std::ffi::OsStr;
+    use std::fs;
+    use std::os::unix::ffi::OsStrExt;
+
+    let own = std::process::id().to_string();
+    let inside = |file: &Path| file.starts_with(path);
+    let link_inside = |link: &Path| fs::read_link(link).is_ok_and(|file| inside(&file));
+
+    fs::read_dir("/proc")
+        .ok()?
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            name.as_bytes()[0].is_ascii_digit() && name != OsStr::new(&own)
+        })
+        .find_map(|entry| {
+            let process = entry.path();
+            let uses = link_inside(&process.join("cwd"))
+                || link_inside(&process.join("exe"))
+                || fs::read_dir(process.join("fd"))
+                    .is_ok_and(|mut files| files.any(|file| file.is_ok_and(|f| link_inside(&f.path()))))
+                // A loaded library, once its file is closed. The path is the
+                // sixth column.
+                || fs::read(process.join("maps")).is_ok_and(|maps| {
+                    maps.split(|byte| *byte == b'\n').any(|line| {
+                        line.iter()
+                            .position(|byte| *byte == b'/')
+                            .is_some_and(|start| inside(Path::new(OsStr::from_bytes(&line[start..]))))
+                    })
+                });
+            uses.then(|| {
+                fs::read_to_string(process.join("comm"))
+                    .map(|name| name.trim().to_string())
+                    .unwrap_or_default()
+            })
+        })
+}
+
+/// The other systems have no such list. Windows refuses to move an open file,
+/// and the locks of cargo are checked everywhere.
+#[cfg(not(target_os = "linux"))]
+pub fn program_using(_: &Path) -> Option<String> {
+    None
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::preferences::tests::Folder;
+    use std::process::{Command, Stdio};
+
+    #[test]
+    fn a_program_is_found_by_its_folder_and_by_its_open_files() {
+        let folder = Folder::new("in-use");
+        let path = folder.0.canonicalize().unwrap();
+        std::fs::create_dir(path.join("work")).unwrap();
+        assert_eq!(program_using(&path), None);
+
+        let mut inside = Command::new("sleep")
+            .arg("60")
+            .current_dir(path.join("work"))
+            .spawn()
+            .unwrap();
+        let found = program_using(&path);
+        inside.kill().unwrap();
+        inside.wait().unwrap();
+        assert_eq!(found, Some("sleep".to_string()));
+
+        let file = std::fs::File::create(path.join("work/out")).unwrap();
+        let mut writer = Command::new("sleep")
+            .arg("60")
+            .stdout(Stdio::from(file))
+            .spawn()
+            .unwrap();
+        let found = program_using(&path.join("work"));
+        let elsewhere = program_using(&path.join("wor"));
+        writer.kill().unwrap();
+        writer.wait().unwrap();
+        assert_eq!(found, Some("sleep".to_string()));
+        assert_eq!(elsewhere, None);
+    }
+}

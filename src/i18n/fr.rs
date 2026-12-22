@@ -65,6 +65,100 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "cache_after_shaders",
         "Ils sont refaits ou téléchargés à nouveau. Les jeux peuvent démarrer lentement ou saccader la première fois.",
     ),
+    // Why something does not go to the bin
+    (
+        "refusal_home",
+        "C’est votre dossier personnel, ou un dossier qui le contient.",
+    ),
+    (
+        "refusal_colony",
+        "Il contient les fichiers des programmes Colony.",
+    ),
+    (
+        "refusal_secrets",
+        "Il contient vos clés ou vos mots de passe.",
+    ),
+    (
+        "refusal_bin",
+        "C’est la corbeille, ou un dossier qui la contient.",
+    ),
+    (
+        "refusal_own",
+        "Votre liste de dossiers protégés contient {entry}.",
+    ),
+    ("refusal_vault", "Il y a un coffre Lilypad dans {path}."),
+    (
+        "refusal_backup",
+        "{path} est une sauvegarde faite avec restic.",
+    ),
+    (
+        "refusal_git_uncommitted",
+        "Le dépôt Git {path} a des changements qui ne sont dans aucun commit.",
+    ),
+    (
+        "refusal_git_unpushed",
+        "Le dépôt Git {path} a des commits qu’aucun serveur n’a.",
+    ),
+    (
+        "refusal_git_unknown",
+        "Git ne peut pas dire si {path} contient du travail non enregistré. Git est peut-être absent, ou le dépôt abîmé.",
+    ),
+    (
+        "refusal_git_store",
+        "C’est l’intérieur d’un dépôt Git. Choisissez le projet entier.",
+    ),
+    (
+        "refusal_other_disk",
+        "Un autre disque ou volume commence à {path}.",
+    ),
+    (
+        "refusal_unreadable",
+        "{path} est illisible, Gigas ne peut donc pas vérifier son contenu.",
+    ),
+    ("refusal_missing", "Il n’est plus là."),
+    (
+        "refusal_changed",
+        "Il a changé depuis l’analyse. Relancez l’analyse.",
+    ),
+    (
+        "refusal_not_a_cache",
+        "Il ne ressemble plus à un cache. Relancez l’analyse.",
+    ),
+    (
+        "refusal_in_use",
+        "{program} s’en sert. Fermez d’abord ce programme.",
+    ),
+    (
+        "refusal_not_allowed",
+        "Vous n’avez pas le droit de le déplacer.",
+    ),
+    (
+        "refusal_no_bin",
+        "La corbeille de ce disque ne l’accepte pas, il est resté en place\u{a0}: {error}",
+    ),
+    (
+        "refusal_no_journal",
+        "Gigas ne peut pas écrire sa liste des éléments déplacés, il a donc tout laissé en place\u{a0}: {error}",
+    ),
+    ("refusal_cancelled", "Annulé avant le déplacement."),
+    // Putting back
+    ("put_back_gone", "Il n’est plus dans la corbeille."),
+    (
+        "put_back_place_taken",
+        "Un autre élément porte le même nom à son ancienne place. Renommez-le ou déplacez-le d’abord.",
+    ),
+    (
+        "put_back_place_moved",
+        "Son ancien dossier est maintenant un lien vers un autre endroit. Sortez-le plutôt depuis la corbeille du système.",
+    ),
+    (
+        "put_back_use_system_bin",
+        "Sur ce système, ouvrez la corbeille pour le remettre en place.",
+    ),
+    (
+        "put_back_failed",
+        "Impossible de le remettre en place\u{a0}: {error}",
+    ),
     // The user's list of protected folders
     (
         "protection_not_absolute",
