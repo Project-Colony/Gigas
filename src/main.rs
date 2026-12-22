@@ -1,6 +1,11 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod app;
+#[expect(
+    dead_code,
+    unused_imports,
+    reason = "no screen uses the engine yet: remove this with the first one"
+)]
 mod engine;
 mod i18n;
 mod logging;
