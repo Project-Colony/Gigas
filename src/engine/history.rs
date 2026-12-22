@@ -3,7 +3,7 @@
 //! Each analysed place has one file, with one column per analysis.
 
 use super::scan::Request;
-use super::storage::{self, stored_path};
+use super::storage::{Held, stored_path};
 use super::tree::Tree;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -18,6 +18,10 @@ pub const RECORDED_SIZE: u64 = 100 * 1024 * 1024;
 const MOST_COLUMNS: usize = 90;
 
 const DAY: i64 = 24 * 60 * 60;
+
+/// Two analyses closer than this are about the same state: the growth is told
+/// from before both, so that analysing again does not erase it.
+const SAME_SITTING: i64 = 60 * 60;
 
 /// One place, analysed the same way each time.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,7 +59,8 @@ pub struct Point {
     pub size: u64,
 }
 
-/// What happened to a folder since the analysis before the last one.
+/// What happened to a folder since the analysis that the last one is compared
+/// with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
     /// It takes this much more.
@@ -104,8 +109,9 @@ impl History {
         Ok(saved)
     }
 
-    pub fn save(&self, folder: &Path) -> io::Result<()> {
-        storage::replace(&self.file(folder), &serde_json::to_vec(self)?)
+    /// `held` is [`History::file`].
+    pub fn save(&self, held: &Held) -> io::Result<()> {
+        held.replace(&serde_json::to_vec(self)?)
     }
 
     /// The file that keeps it in `folder`.
@@ -160,12 +166,23 @@ impl History {
         self.thin();
     }
 
-    /// Keeps the last two analyses, and one per day before them.
+    /// The analysis that the last one is compared with.
+    fn compared(&self) -> Option<usize> {
+        let (last, before) = self.dates.split_last()?;
+        let earlier = before.iter().rposition(|date| last - date >= SAME_SITTING);
+        // They all are of the same sitting: the first one says the most.
+        earlier.or((!before.is_empty()).then_some(0))
+    }
+
+    /// Keeps the last two analyses, the one they are compared with, and one per
+    /// day before them.
     fn thin(&mut self) {
         let count = self.dates.len();
+        let compared = self.compared();
         let mut keep: Vec<bool> = (0..count)
             .map(|column| {
                 column + 2 >= count
+                    || Some(column) == compared
                     || self.dates[column].div_euclid(DAY) != self.dates[column + 1].div_euclid(DAY)
             })
             .collect();
@@ -198,16 +215,17 @@ impl History {
         self.index();
     }
 
-    /// When the analysis before the last one ended, in seconds since 1970.
+    /// When the analysis that the last one is compared with ended, in seconds
+    /// since 1970.
     pub fn previous_date(&self) -> Option<i64> {
-        self.dates.iter().rev().nth(1).copied()
+        Some(self.dates[self.compared()?])
     }
 
     /// The change of a folder that takes `size` now. `path` is whole. `None`
     /// before the second analysis, and for a folder that is too small to have
     /// been kept on either date.
     pub fn change(&self, path: &Path, size: u64) -> Option<Change> {
-        let before = self.dates.len().checked_sub(2)?;
+        let before = self.compared()?;
         let known = self.series_of(path).and_then(|series| series.sizes[before]);
         match known {
             Some(known) if size > known => Some(Change::Grown(size - known)),
@@ -218,21 +236,28 @@ impl History {
         }
     }
 
-    /// The known sizes of a folder, oldest first. `path` is whole.
+    /// The known sizes of a folder, oldest first. `path` is whole. A clock that
+    /// was wrong gives dates out of order, and dates after the last analysis:
+    /// those have no place on a line of time.
     pub fn points(&self, path: &Path) -> Vec<Point> {
         let Some(series) = self.series_of(path) else {
             return Vec::new();
         };
-        self.dates
+        let last = self.dates.last().copied().unwrap_or(i64::MAX);
+        let mut points: Vec<_> = self
+            .dates
             .iter()
             .zip(&series.sizes)
+            .filter(|(date, _)| **date <= last)
             .filter_map(|(date, size)| {
                 Some(Point {
                     date: *date,
                     size: (*size)?,
                 })
             })
-            .collect()
+            .collect();
+        points.sort_by_key(|point| point.date);
+        points
     }
 
     fn series_of(&self, path: &Path) -> Option<&Series> {
@@ -269,6 +294,11 @@ mod tests {
         tree
     }
 
+    fn save(history: &History, folder: &Path) {
+        let file = history.file(folder);
+        history.save(&Held::new(&file).unwrap()).unwrap();
+    }
+
     fn change(history: &History, tree: &Tree, name: &str) -> Option<Change> {
         let path = Path::new("/home/lin").join(name);
         let size = tree.find(&path).map_or(0, |id| tree.node(id).size);
@@ -300,7 +330,7 @@ mod tests {
             ("tiny", 2 * MIB),
             ("small", 150 * MIB),
         ]);
-        history.record(&second, 2_000);
+        history.record(&second, 9_000);
         let change = |name| change(&history, &second, name);
         assert_eq!(change("grown"), Some(Change::Grown(62 * MIB)));
         assert_eq!(change("same"), Some(Change::Same));
@@ -317,7 +347,7 @@ mod tests {
                     size: 200 * MIB
                 },
                 Point {
-                    date: 2_000,
+                    date: 9_000,
                     size: 262 * MIB
                 }
             ]
@@ -329,13 +359,49 @@ mod tests {
         );
     }
 
+    /// Gigas asks for a new analysis after a folder was put back.
+    #[test]
+    fn analysing_again_at_once_keeps_the_growth() {
+        let mut history = History::new(&Request::folder("/home/lin"));
+        let (before, after) = (tree(&[("a", 200 * MIB)]), tree(&[("a", 350 * MIB)]));
+        history.record(&before, 0);
+        for minutes in [600, 605, 610, 640, 670, 675] {
+            history.record(&after, minutes * 60);
+            let known = change(&history, &after, "a");
+            let expected = if minutes < 660 {
+                Change::Grown(150 * MIB)
+            } else {
+                Change::Same
+            };
+            assert_eq!(known, Some(expected), "after {minutes} minutes");
+        }
+    }
+
+    #[test]
+    fn a_clock_that_was_wrong_leaves_the_line_of_time_in_order() {
+        let mut history = History::new(&Request::folder("/home/lin"));
+        let tree = tree(&[("a", 200 * MIB)]);
+        let dates = |history: &History| -> Vec<_> {
+            let points = history.points(Path::new("/home/lin/a"));
+            points.iter().map(|point| point.date / DAY).collect()
+        };
+        for day in [50, 90, 40] {
+            history.record(&tree, day * DAY);
+        }
+        assert_eq!(dates(&history), [40], "the others are still to come");
+        history.record(&tree, 60 * DAY);
+        assert_eq!(dates(&history), [40, 50, 60]);
+        history.record(&tree, 100 * DAY);
+        assert_eq!(dates(&history), [40, 50, 60, 90, 100], "none was lost");
+    }
+
     #[test]
     fn a_history_is_read_back_and_a_damaged_one_is_kept() {
         let folder = Temporary::new("history");
         let request = Request::folder("/home/lin");
         let mut history = History::load(&folder.0, &request).unwrap();
         history.record(&tree(&[("a", 200 * MIB)]), 1_000);
-        history.save(&folder.0).unwrap();
+        save(&history, &folder.0);
         assert_eq!(History::load(&folder.0, &request).unwrap(), history);
 
         // The same root with one more disk in it is another place.
@@ -360,7 +426,7 @@ mod tests {
         let root = Path::new(std::ffi::OsStr::from_bytes(b"/home/caf\xe9"));
         let request = Request::folder(root);
         let history = History::new(&request);
-        history.save(&folder.0).unwrap();
+        save(&history, &folder.0);
         assert_eq!(History::load(&folder.0, &request).unwrap(), history);
     }
 

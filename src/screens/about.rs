@@ -1,11 +1,13 @@
 //! The call-out: what the chosen part is, how it changed, and what can go.
 
-use crate::app::explorer::{About, Explorer};
+use crate::app::explorer::{About, Explorer, Filter, Stage};
 use crate::app::{App, Message};
 use crate::engine::history::Change;
 use crate::engine::tree::Kind;
 use crate::i18n::{t, t_with};
-use crate::ui::controls::{bold, link, links, one_line, pill, scroll, words};
+use crate::ui::controls::{
+    beside_links, bold, lines_of_links, link, links, one_line, pill, scroll, words,
+};
 use crate::ui::fit::{fit, measure};
 use crate::ui::{Look, chart};
 use crate::wording;
@@ -26,24 +28,48 @@ pub fn view<'a>(
     scroll(look, content).height(Length::Fill).into()
 }
 
-/// A folder without anything to choose in it.
+/// Nothing to choose: an empty folder, or no file for the filters.
 fn empty<'a>(explorer: &Explorer, look: &Look) -> Element<'a, Message> {
     let folder = explorer.tree().node(explorer.folder());
-    let sentence = if folder.small_files > 0 {
-        let files = wording::count("small_files", u64::from(folder.small_files));
-        let size = wording::size(folder.small_size);
-        t_with("only_small_files", &[("files", &files), ("size", &size)])
+    let (sentence, way_out) = if explorer.stage == Stage::LargeFiles {
+        let reset = link(
+            look,
+            t("reset_filters"),
+            Some(Message::Filter(Filter::default())),
+        );
+        let is_filtered = explorer.filter() != Filter::default();
+        (
+            no_file_matches(explorer.filter()),
+            is_filtered.then_some(reset),
+        )
     } else {
-        t("folder_is_empty").to_string()
+        let sentence = if folder.small_files > 0 {
+            let files = wording::count("small_files", u64::from(folder.small_files));
+            let size = wording::size(folder.small_size);
+            t_with("only_small_files", &[("files", &files), ("size", &size)])
+        } else {
+            t("folder_is_empty").to_string()
+        };
+        (sentence, Some(link(look, t("go_up"), Some(Message::Up))))
     };
-    column![
+    let texts = column![
         bold(look, t("nothing_here"), 26.0, look.heading),
         words(look, sentence, 15.0, look.muted),
         space().height(look.px(6.0)),
-        links(look, [link(look, t("go_up"), Some(Message::Up)).into()]),
     ]
-    .spacing(look.px(10.0))
-    .into()
+    .spacing(look.px(10.0));
+    column![beside_links(look, texts)].push(way_out).into()
+}
+
+/// Why the list of large files is empty.
+pub fn no_file_matches(filter: Filter) -> String {
+    let size = wording::size(filter.minimum);
+    let key = if filter.days.is_some() {
+        "no_old_file"
+    } else {
+        "no_large_file"
+    };
+    t_with(key, &[("size", &size)])
 }
 
 fn chosen<'a>(
@@ -79,8 +105,13 @@ fn chosen<'a>(
         + chart::DATES
         + 24.0
         + 24.0 * paragraph;
-    let actions = if about.caches.is_empty() { 40.0 } else { 98.0 };
-    let room = height / look.typo.scale - rest - actions;
+    let actions = actions(explorer, about);
+    let labels: Vec<_> = actions.iter().map(|(label, _)| *label).collect();
+    let is_elsewhere = matches!(node.kind, Kind::Mount | Kind::Subvolume);
+    let has_pill = !about.caches.is_empty() || is_elsewhere;
+    let actions_height =
+        if has_pill { 72.0 } else { 14.0 } + 27.0 * f32::from(lines_of_links(look, &labels, width));
+    let room = height / look.typo.scale - rest - actions_height;
     let has_chart = about.points.len() > 1 && room >= *chart::HEIGHT.start();
 
     let mut content = column![title, space().height(look.px(6.0))];
@@ -128,23 +159,36 @@ fn chosen<'a>(
     } else {
         content = content.push(space().height(look.px(14.0)));
     }
-    if matches!(node.kind, Kind::Mount | Kind::Subvolume) {
+    if is_elsewhere {
         let read_too = Message::ReadToo(about.node);
         content = content.push(pill(look, t("read_too"), Some(read_too)));
         content = content.push(space().height(look.px(8.0)));
     }
 
-    let mut actions: Vec<Element<'a, Message>> = Vec::new();
-    if node.is_folder() {
-        actions.push(link(look, t("enter"), Some(Message::Enter(about.node))).into());
-    }
+    let actions = actions
+        .into_iter()
+        .map(|(label, message)| link(look, label, Some(message)).into());
+    column![beside_links(look, content), links(look, actions)].into()
+}
+
+/// What can be done with the chosen part, besides the main button.
+fn actions(explorer: &Explorer, about: &About) -> Vec<(&'static str, Message)> {
+    let tree = explorer.tree();
+    let node = tree.node(about.node);
     let open = Message::OpenFolder(tree.path(about.node));
-    actions.push(link(look, t("open_folder"), Some(open)).into());
+    let mut actions = if node.is_folder() {
+        vec![
+            (t("enter"), Message::Enter(about.node)),
+            (t("open_folder"), open),
+        ]
+    } else {
+        vec![(t("open_its_folder"), open)]
+    };
     let can_go = about.protected.is_none() && !matches!(node.kind, Kind::Mount | Kind::Subvolume);
     if can_go && explorer.ticked().is_empty() {
-        actions.push(link(look, t("move_to_bin"), Some(Message::AskToMove)).into());
+        actions.push((t("move_to_bin_ask"), Message::AskToMove));
     }
-    content.push(links(look, actions)).into()
+    actions
 }
 
 /// The name, and the folder it is in when that is not the one on screen, with
@@ -157,15 +201,13 @@ fn title<'a>(
 ) -> (Element<'a, Message>, f32) {
     const SMALL: f32 = 12.0;
     let tree = explorer.tree();
-    let name = tree.name(about.node).to_string_lossy();
+    let name = wording::visible(tree.name(about.node));
     let parent = tree
         .parent(about.node)
         .filter(|parent| *parent != explorer.folder())
         .map(|parent| {
-            t_with(
-                "inside",
-                &[("folder", &tree.name(parent).to_string_lossy())],
-            )
+            let folder = wording::visible(tree.name(parent));
+            t_with("inside", &[("folder", &folder)])
         });
     let wide =
         |text: &str, font, size: f32| measure(text, font, look.px(size).round(), f32::MAX).width;
@@ -178,7 +220,7 @@ fn title<'a>(
     if wide(&name, look.typo.bold, 26.0) + beside <= width {
         let parent = parent
             .map(|parent| container(parent).padding(iced::Padding::ZERO.bottom(look.px(6.0))));
-        let line = row![bold(look, name.into_owned(), 26.0, look.heading)]
+        let line = row![bold(look, name, 26.0, look.heading)]
             .push(parent)
             .spacing(gap)
             .align_y(Vertical::Bottom);
@@ -219,10 +261,8 @@ fn change_sentence(explorer: &Explorer, about: &About) -> String {
 /// A fact about the chosen part, and what follows from it.
 fn explanation(app: &App, explorer: &Explorer, about: &About) -> (String, String) {
     let node = explorer.tree().node(about.node);
-    let changed = t_with(
-        "changed",
-        &[("ago", &wording::ago(explorer.modified(about.node), app.now))],
-    );
+    let modified = explorer.modified(about.node);
+    let ago = wording::ago(modified, app.now);
     match node.kind {
         Kind::Mount => return (t("other_disk").into(), t("other_disk_after").into()),
         Kind::Subvolume => return (t("subvolume").into(), t("other_disk_after").into()),
@@ -242,10 +282,13 @@ fn explanation(app: &App, explorer: &Explorer, about: &About) -> (String, String
             t(rule.remade_key()).to_string(),
         );
     }
-    let fact = if node.is_folder() {
-        wording::count("files", u64::from(node.files)) + "."
-    } else {
-        t("is_a_file").to_string()
-    };
-    (fact, changed)
+    if node.is_folder() {
+        let files = wording::count("files", u64::from(node.files)) + ".";
+        return (files, t_with("changed", &[("ago", &ago)]));
+    }
+    let day = wording::whole_day(modified);
+    (
+        t_with("modified_on", &[("day", &day)]),
+        t_with("that_is", &[("ago", &ago)]),
+    )
 }

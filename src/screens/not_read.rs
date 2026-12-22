@@ -8,7 +8,7 @@ use crate::engine::tree::Kind;
 use crate::i18n::t;
 use crate::ui::Look;
 use crate::ui::controls::{detail, link, one_line, words};
-use crate::ui::rows::Rows;
+use crate::ui::rows::{Heights, Rows};
 use iced::alignment::Vertical;
 use iced::widget::{column, row, space};
 use iced::{Element, Length};
@@ -29,8 +29,7 @@ pub fn view<'a>(
     let height = side_line_height(look);
     let rows = Rows {
         id: SIDE,
-        count: others.len() + closed.len(),
-        height,
+        heights: Heights::Same(others.len() + closed.len(), height),
         offset: app.side_offset,
         view: app.window.height,
     };
@@ -63,7 +62,7 @@ pub fn view<'a>(
                 ]
             } else {
                 let (path, why) = closed[index - others.len()];
-                row![margin, text(path, why, width - look.px(30.0))]
+                row![margin, text(path, &why.message(), width - look.px(30.0))]
             };
             let content = content.align_y(Vertical::Center);
             list_line(

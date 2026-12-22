@@ -2,13 +2,16 @@
 //! circle, for the keyboard and for small windows.
 
 use crate::app::explorer::{Explorer, Filter, Stage};
-use crate::app::{App, Message, TABLE};
+use crate::app::{App, Message, Side, TABLE};
 use crate::engine::history::Change;
 use crate::engine::tree::{Kind, NodeId};
 use crate::i18n::{t, t_with};
-use crate::screens::{list_line, short_path, side_line_height};
-use crate::ui::controls::{self, Tick, choice, detail, link, one_line, pill, tick, words};
-use crate::ui::rows::Rows;
+use crate::screens::about::no_file_matches;
+use crate::screens::{folder_name, list_line, short_path, side_line_height};
+use crate::ui::controls::{
+    self, Tick, beside_links, choice, detail, link, one_line, pill, tick, words,
+};
+use crate::ui::rows::{Heights, Rows};
 use crate::ui::{Look, Press};
 use crate::wording;
 use iced::alignment::{Horizontal, Vertical};
@@ -32,9 +35,9 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let large = explorer.stage == Stage::LargeFiles;
     let head = if large {
-        filters(explorer.filter(), look)
+        beside_links(look, filters(explorer.filter(), look))
     } else {
-        way_up(explorer, look)
+        way_up(app, explorer, look, width)
     };
     let nodes = explorer.lines();
     let folder = explorer.tree().node(explorer.folder());
@@ -43,19 +46,18 @@ pub fn view<'a>(
 
     let lines: Element<'a, Message> = if nodes.is_empty() && !has_small {
         let nothing = if large {
-            "no_large_file"
+            no_file_matches(explorer.filter())
         } else {
-            "folder_is_empty"
+            t("folder_is_empty").to_string()
         };
-        container(words(look, t(nothing), 15.0, look.muted))
+        container(words(look, nothing, 15.0, look.muted))
             .padding(look.px(12.0))
             .height(Length::Fill)
             .into()
     } else {
         let rows = Rows {
             id: TABLE,
-            count: nodes.len() + usize::from(has_small),
-            height,
+            heights: Heights::Same(nodes.len() + usize::from(has_small), height),
             offset: app.table_offset,
             view: app.window.height,
         };
@@ -70,19 +72,26 @@ pub fn view<'a>(
             Message::TableScrolled,
         )
     };
-    column![head, lines]
-        .push(chosen_foot(explorer, look))
+    let is_asked = matches!(app.side, Side::Basket(_));
+    let foot = (!is_asked).then(|| chosen_foot(explorer, look)).flatten();
+    let aligned = |content| beside_links(look, content);
+    column![head, container(aligned(lines)).height(Length::Fill)]
+        .push(foot.map(aligned))
         .spacing(look.px(6.0))
         .into()
 }
 
-/// The folder above, which is the first thing to reach with Tab.
-fn way_up<'a>(explorer: &Explorer, look: &Look) -> Element<'a, Message> {
+/// The folder above, which is the first thing to reach with Tab, then the name
+/// and the size of the one that is listed.
+fn way_up<'a>(app: &App, explorer: &Explorer, look: &Look, width: f32) -> Element<'a, Message> {
     let tree = explorer.tree();
     let folder = tree.node(explorer.folder());
+    let name = folder_name(app, &tree.path(explorer.folder()));
+    let room = (width - look.px(200.0)).max(look.px(60.0));
     row![
         link(look, t("go_up"), Some(Message::Up)),
-        space().width(Length::Fill),
+        space().width(look.px(14.0)),
+        one_line(look, &name, 13.0, look.heading, room, true).width(Length::Fill),
         words(look, wording::size(folder.size), 13.0, look.heading).font(look.typo.bold),
         space().width(look.px(20.0)),
     ]
@@ -167,7 +176,7 @@ fn entry<'a>(explorer: &Explorer, look: &Look, id: NodeId, width: f32) -> Elemen
     let gaps = look.px(32.0 + 24.0 + 26.0 + 14.0);
     let room = (width - gaps - columns.bar - columns.change - columns.size).max(look.px(60.0));
 
-    let name = tree.name(id).to_string_lossy();
+    let name = wording::visible(tree.name(id));
     let name =
         one_line(look, &name, 14.0, look.heading, room, node.is_folder()).width(Length::Fill);
     let (change, color) = match change {
@@ -276,7 +285,7 @@ fn large_file<'a>(
     let node = tree.node(id);
     let side = look.px(110.0);
     let room = (width - look.px(32.0 + 24.0 + 30.0) - side).max(look.px(60.0));
-    let name = tree.name(id).to_string_lossy();
+    let name = wording::visible(tree.name(id));
     let folder = tree.parent(id).map(|folder| tree.path(folder));
     let folder = folder.map_or(String::new(), |folder| short_path(app, &folder));
     let line = row![

@@ -41,6 +41,8 @@ pub struct Arc<What> {
     pub shade: usize,
     /// Out of the subject for now.
     pub dimmed: bool,
+    /// What a click on it does.
+    pub hint: &'static str,
 }
 
 /// The texts in the centre.
@@ -199,7 +201,11 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
         let arc = &self.arcs[index];
         let slice = &arc.slice;
         let is_chosen = self.chosen == Some(index);
-        let shade = |arc: &Arc<What>| FIRST_RING[arc.shade.min(FIRST_RING.len() - 1)];
+        // After the last one, two shades take turns: neighbours stay apart.
+        let shade = |arc: &Arc<What>| match arc.shade {
+            known @ 0..5 => FIRST_RING[known],
+            more => FIRST_RING[if more % 2 == 0 { 4 } else { 2 }],
+        };
         let strength = if is_chosen {
             1.0
         } else if arc.grown {
@@ -268,7 +274,7 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
             let Some(path) = sector(at, self.unit, (inner, outer), start, sweep) else {
                 continue;
             };
-            frame.fill(&path, self.fill_of(state, index));
+            fill(frame, &path, self.fill_of(state, index));
         }
 
         if let Some((start, sweep)) = ring::rest(self.slices()) {
@@ -279,7 +285,7 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
             let (start, sweep) = place(start, sweep);
             let band = ring::sliding_band(slid);
             if let Some(path) = sector(at, self.unit, band, start, sweep) {
-                frame.fill(&path, self.look.part(false, strength));
+                fill(frame, &path, self.look.part(false, strength));
             }
         }
         if done > 0.6 {
@@ -289,61 +295,92 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
         }
     }
 
-    /// The name and the size of a part of the first ring, if they fit in it.
+    /// The name and the size of a part of the first ring, or the name alone, if
+    /// they fit in it.
     fn draw_name(&self, state: &State<What>, frame: &mut Frame, at: Point, index: usize) {
         let arc = &self.arcs[index];
         if arc.slice.ring != 0 || arc.dimmed {
             return;
         }
-        let (inner, outer) = ring::sliding_band(0.0);
-        let distance = f32::midpoint(inner, outer);
-        let (x, y) = ring::direction(arc.slice.middle());
-        let (x, y) = (x * distance * self.unit, y * distance * self.unit);
         let scale = self.text_scale();
         let (big, small) = (14.0 * scale, 12.0 * scale);
-        let bold = self.look.typo.bold;
-        let regular = self.look.typo.regular;
+        let (bold, regular) = (self.look.typo.bold, self.look.typo.regular);
         let size = format!("{}\u{a0}{}", arc.size.0, arc.size.1);
-        let (above, below) = (big * 1.15, small * 1.15);
+        let width = |text: &str, font: Font, size: f32| measure(text, font, size, f32::MAX).width;
+        let whole = width(&arc.name, bold, big);
+        let size_room = Size::new(width(&size, regular, small), small * 1.15);
 
-        let inside = |width: f32, top: f32, bottom: f32| {
+        // A short name is written whole or not at all. Seven letters of a long
+        // one say something, fewer do not.
+        let shortest = if arc.name.chars().count() <= 8 {
+            whole
+        } else {
+            (big * 0.6 * 7.0).min(whole)
+        };
+        let found = std::iter::successors(Some(whole), |width| Some(width * 0.85))
+            .take_while(|width| *width >= shortest)
+            .find_map(|width| {
+                let room = Size::new(width, big * 1.15);
+                let both = self.place(&arc.slice, room, size_room);
+                let place = both.or_else(|| self.place(&arc.slice, room, Size::ZERO));
+                place.map(|(x, y)| (room.width, x, y, both.is_some()))
+            });
+        let Some((room, x, y, with_size)) = found else {
+            return;
+        };
+
+        let fill = self.fill_of(state, index);
+        let ink = self.look.on(fill);
+        let name = fit(&arc.name, bold, big, room + 1.0, 1);
+        let down = |down: f32| Point::new(at.x + x, at.y + y + down * scale);
+        write(frame, name, down(-7.5), (big, bold, ink));
+        if with_size {
+            let quiet = self.look.readable_on(mix(ink, fill, 0.2), fill);
+            write(frame, size, down(10.0), (small, regular, quiet));
+        }
+    }
+
+    /// Where a text of the size `above` and one of the size `below` under it
+    /// stay inside a slice, from the centre of the circle: in the middle of its
+    /// arc, or further along.
+    fn place(&self, slice: &Slice<What>, above: Size, below: Size) -> Option<(f32, f32)> {
+        /// Free space around the texts, in pixels of the design.
+        const MARGIN: f32 = 3.0;
+        let (inner, outer) = ring::sliding_band(0.0);
+        let fits = |x: f32, y: f32| {
+            let half = above.width / 2.0;
+            let half_below = below.width / 2.0;
             [
-                (-width, -top),
-                (width, -top),
-                (-width, bottom),
-                (width, bottom),
+                (-half, -above.height),
+                (0.0, -above.height),
+                (half, -above.height),
+                (-half, 0.0),
+                (half, 0.0),
+                (-half_below, below.height),
+                (0.0, below.height),
+                (half_below, below.height),
             ]
             .iter()
             .all(|(dx, dy)| {
                 let (x, y) = (x + dx, y + dy);
                 let far = x.hypot(y) / self.unit;
-                let turn = ring::turn(arc.slice.middle(), ring::angle_of(x, y));
-                (inner - 1.0..=outer + 2.0).contains(&far)
-                    && turn.abs() <= arc.slice.sweep / 2.0 - 0.02
+                let turn = ring::turn(slice.middle(), ring::angle_of(x, y));
+                (inner + MARGIN..=outer - MARGIN).contains(&far)
+                    && turn.abs() <= slice.sweep / 2.0 - MARGIN / inner
             })
         };
-        let width = |text: &str, font: Font, size: f32| measure(text, font, size, f32::MAX).width;
-        let whole = width(&arc.name, bold, big);
-        // Four letters say something, fewer do not.
-        let least = (big * 0.6 * 5.0).min(whole);
-        let Some(room) = [1.0, 0.85, 0.7, 0.55, 0.4]
-            .into_iter()
-            .map(|part| whole * part)
-            .filter(|room| *room >= least)
-            .find(|room| inside(room / 2.0, above, 0.0))
-        else {
-            return;
+        // Alone, a name goes to the middle.
+        let lower = if below.height > 0.0 {
+            0.0
+        } else {
+            above.height / 2.0
         };
-        if !inside(width(&size, regular, small) / 2.0, 0.0, below) {
-            return;
-        }
-        let ink = self.look.on(self.fill_of(state, index));
-        let quiet = mix(ink, self.fill_of(state, index), 0.2);
-        let name = fit(&arc.name, bold, big, room + 1.0, 1);
-        let middle = Point::new(at.x + x, at.y + y);
-        let down = |down: f32| Point::new(middle.x, middle.y + down * scale);
-        write(frame, name, down(-7.5), (big, bold, ink));
-        write(frame, size, down(10.0), (small, regular, quiet));
+        let distance = f32::midpoint(inner, outer) * self.unit;
+        [0.0, 0.12, -0.12, 0.24, -0.24, 0.36, -0.36]
+            .into_iter()
+            .map(|along| ring::direction(slice.middle() + along * slice.sweep))
+            .map(|(x, y)| (x * distance, y * distance + lower))
+            .find(|(x, y)| fits(*x, *y))
     }
 
     /// The texts of the circle follow its size too.
@@ -379,7 +416,7 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
                     .map(|arc| Centre {
                         label: arc.name.clone(),
                         size: arc.size.clone(),
-                        hint: String::new(),
+                        hint: arc.hint.to_string(),
                     })
             }
             Some(Target::Rest) => Some(self.rest.clone()),
@@ -392,22 +429,18 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
         // The width of the circle at a height.
         let room = |y: f32| 2.0 * (radius * radius - y * y).max(0.0).sqrt() - 14.0 * self.unit;
 
-        let label = fit(
-            &shown.label,
-            typo.regular,
-            13.0 * scale,
-            room(52.0 * scale),
-            1,
-        );
+        // A long name is written smaller before it loses letters.
+        let label_room = room(52.0 * scale);
+        let label_size = [13.0, 12.0, 11.0, 10.0, 9.0]
+            .map(|size| size * scale)
+            .into_iter()
+            .find(|size| measure(&shown.label, typo.regular, *size, f32::MAX).width <= label_room)
+            .unwrap_or(11.0 * scale);
+        let label = fit(&shown.label, typo.regular, label_size, label_room, 1);
         let over = |color| look.readable_on(color, fill);
         let down = |down: f32| Point::new(at.x, at.y + down * scale);
         let quiet = over(look.muted);
-        write(
-            frame,
-            label,
-            down(-44.5),
-            (13.0 * scale, typo.regular, quiet),
-        );
+        write(frame, label, down(-44.5), (label_size, typo.regular, quiet));
         // "1 023,4" is the longest: it shrinks rather than touch the ring.
         let big = 46.0 * scale;
         let taken = measure(&shown.size.0, typo.bold, big, f32::MAX).width;
@@ -508,7 +541,7 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
             let (inner, outer) = ring::sliding_band(f32::from(ring));
             let strength = if ring == 0 { 0.09 } else { 0.05 };
             if let Some(path) = sector(at, self.unit, (inner, outer), 0.0, TAU) {
-                frame.fill(&path, look.part(false, strength));
+                fill(frame, &path, look.part(false, strength));
             }
         }
         if !effects_enabled() {
@@ -522,10 +555,20 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
             let start = turn + part * 1.5;
             let band = ring::sliding_band(0.0);
             if let Some(path) = sector(at, self.unit, band, start, 1.5 / f32::from(TAIL) + 0.06) {
-                frame.fill(&path, look.part(false, 0.09 + 0.5 * part * part));
+                fill(frame, &path, look.part(false, 0.09 + 0.5 * part * part));
             }
         }
     }
+}
+
+/// Fills a shape of [`sector`]. What is inside both circles of a whole ring is
+/// left out.
+fn fill(frame: &mut Frame, path: &Path, color: Color) {
+    let fill = canvas::Fill {
+        rule: canvas::fill::Rule::EvenOdd,
+        ..canvas::Fill::from(color)
+    };
+    frame.fill(path, fill);
 }
 
 /// Writes one line centred on `at`.
@@ -558,8 +601,14 @@ fn sector(
     if outer - inner < 0.5 {
         return None;
     }
-    let whole = sweep >= TAU - 0.001;
-    let edge = |distance: f32| if whole { 0.0 } else { GAP / distance.max(1.0) };
+    if sweep >= TAU - 0.001 {
+        // Two circles: a line would show where the ends of an arc touch.
+        return Some(Path::new(|path| {
+            path.circle(at, outer * unit);
+            path.circle(at, inner * unit);
+        }));
+    }
+    let edge = |distance: f32| GAP / distance.max(1.0);
     if sweep <= 2.0 * edge(inner) {
         // Too thin for a gap: a line of the right height.
         let point = |distance: f32, angle: f32| on_circle(at, unit, distance, angle);

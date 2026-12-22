@@ -49,6 +49,12 @@ pub fn with_globals<T>(test: impl FnOnce() -> T) -> T {
 /// A folder or a file of the invented tree. Sizes are in tenths of a GiB.
 pub struct Item(&'static str, u64, Vec<Item>);
 
+impl Item {
+    pub fn of(name: &'static str, size: u64) -> Self {
+        Self(name, size, Vec::new())
+    }
+}
+
 fn file(name: &'static str, size: u64) -> Item {
     Item(name, size, Vec::new())
 }
@@ -233,7 +239,6 @@ pub fn disks() -> Vec<Disk> {
     };
     vec![
         disk("/dev/nvme1n1p2", "btrfs", "/", 930, 654),
-        disk("/dev/nvme1n1p1", "vfat", "/boot", 1, 0),
         disk("/dev/nvme0n1p1", "ext4", "/mnt/Jeux", 1832, 1701),
         disk("/dev/sda1", "exfat", "/run/media/lin/Sauvegardes", 465, 121),
     ]

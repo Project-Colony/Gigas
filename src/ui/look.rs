@@ -32,6 +32,8 @@ pub struct Look {
     pub muted: Color,
     /// The quietest text: dates and key hints.
     pub faint: Color,
+    /// What cannot be pressed now.
+    pub disabled: Color,
     pub accent: Color,
     /// What the circle is tinted with: the accent, unless it looks like the
     /// colour of growth.
@@ -87,8 +89,9 @@ impl Look {
                 palette.border_subtle
             },
             heading,
-            muted: readable(palette.text_muted, ground, heading, floor(4.0, 7.0)),
-            faint: readable(palette.text_dim, ground, heading, floor(3.0, 7.0)),
+            muted: readable(palette.text_muted, ground, heading, floor(4.5, 7.0)),
+            faint: readable(palette.text_dim, ground, heading, floor(4.5, 7.0)),
+            disabled: readable(palette.text_dim, ground, heading, floor(3.0, 4.5)),
             accent,
             tint,
             grown,
@@ -131,14 +134,14 @@ impl Look {
 
     /// A quiet text over another background than the ground.
     pub fn readable_on(&self, color: Color, fill: Color) -> Color {
-        let floor = if self.strong { 7.0 } else { 3.0 };
+        let floor = if self.strong { 7.0 } else { 4.5 };
         readable(color, fill, self.on(fill), floor)
     }
 
     /// Text in a signal colour on the ground, moved towards the colour of the
     /// names until it can be read.
     pub fn text_in(&self, color: Color) -> Color {
-        let floor = if self.strong { 7.0 } else { 4.0 };
+        let floor = if self.strong { 7.0 } else { 4.5 };
         readable(color, self.ground, self.heading, floor)
     }
 
@@ -216,8 +219,8 @@ fn hue(color: Color) -> Option<f32> {
 /// Some palettes have pale secondary colours. They move towards `strong` until
 /// their contrast with the background reaches `floor`.
 fn readable(color: Color, background: Color, strong: Color, floor: f32) -> Color {
-    (0u8..=5)
-        .map(|step| mix(color, strong, f32::from(step) / 5.0))
+    (0u8..=20)
+        .map(|step| mix(color, strong, f32::from(step) / 20.0))
         .find(|color| contrast_ratio(*color, background) >= floor)
         .unwrap_or(strong)
 }
@@ -240,9 +243,10 @@ mod tests {
                 let name = format!("{family} {variant}");
                 let on_ground = |color| contrast_ratio(color, look.ground);
                 assert!(on_ground(look.heading) >= 4.5, "{name}: names");
-                assert!(on_ground(look.muted) >= 3.9, "{name}: sentences");
-                assert!(on_ground(look.faint) >= 3.0, "{name}: hints");
-                assert!(on_ground(look.text_in(look.grown)) >= 3.9, "{name}: growth");
+                assert!(on_ground(look.muted) >= 4.5, "{name}: sentences");
+                assert!(on_ground(look.faint) >= 4.5, "{name}: hints");
+                assert!(on_ground(look.disabled) >= 3.0, "{name}: disabled");
+                assert!(on_ground(look.text_in(look.grown)) >= 4.5, "{name}: growth");
                 for strength in [0.17, 0.41, 0.53, 0.8, 1.0] {
                     for grown in [false, true] {
                         let fill = look.part(grown, strength);

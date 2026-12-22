@@ -10,7 +10,7 @@ pub enum State {
     Waiting,
     Accepted,
     /// It stays where it is, with the reason to show.
-    Refused(String),
+    Refused(Refusal),
     Moved(Entry),
 }
 
@@ -73,7 +73,7 @@ impl Basket {
         if let Some(item) = self.items.get_mut(position) {
             item.state = match answer {
                 Ok(()) => State::Accepted,
-                Err(refusal) => State::Refused(refusal.message()),
+                Err(refusal) => State::Refused(refusal),
             };
         }
         if self.waiting() == 0 {
@@ -106,7 +106,7 @@ impl Basket {
                 Some(item.node)
             }
             Err(refusal) => {
-                item.state = State::Refused(refusal.message());
+                item.state = State::Refused(refusal);
                 None
             }
         };
@@ -118,10 +118,10 @@ impl Basket {
 
     /// The thread behind the answers ended. What it did not answer for did not
     /// move, or the analysis will tell.
-    pub fn ended(&mut self, reason: &str) {
+    pub fn ended(&mut self) {
         for item in &mut self.items {
             if item.state == State::Waiting {
-                item.state = State::Refused(reason.to_string());
+                item.state = State::Refused(Refusal::Stopped);
             }
         }
         self.phase = match self.phase {
@@ -143,6 +143,11 @@ impl Basket {
         self.items
             .iter()
             .filter(|item| item.state == State::Accepted)
+    }
+
+    /// Whether something stays only because the analysis is too old.
+    pub fn is_outdated(&self) -> bool {
+        self.count(|state| matches!(state, State::Refused(refusal) if refusal.is_outdated())) > 0
     }
 
     /// What moved, to put it back.

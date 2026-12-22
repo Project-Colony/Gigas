@@ -91,12 +91,14 @@ pub struct Explorer {
     not_entered: Vec<NodeId>,
     filter: Filter,
     large: Vec<NodeId>,
-    /// The caches grouped by rule, below the chosen part.
+    /// The caches below this folder, grouped by rule.
+    caches_below: NodeId,
     groups: Vec<CacheLine>,
     motion: Option<(u64, Move)>,
 }
 
-/// A line of the list of what can go.
+/// A line of the list of what can go. The folder of a group of one has no line
+/// of its own.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CacheLine {
     Group {
@@ -108,7 +110,9 @@ pub enum CacheLine {
 }
 
 impl Explorer {
-    pub fn new(report: Arc<Report>, protection: Protection) -> Self {
+    pub fn new(mut report: Arc<Report>, protection: Protection) -> Self {
+        // The user's list may have changed during the analysis.
+        mark_protected(&mut report, &protection);
         let tree = &report.scan.tree;
         let folder = tree.root();
         let not_entered = tree
@@ -127,6 +131,7 @@ impl Explorer {
             not_entered,
             filter: Filter::default(),
             large: Vec::new(),
+            caches_below: folder,
             groups: Vec::new(),
             motion: None,
         };
@@ -430,11 +435,11 @@ impl Explorer {
         self.weigh_ticked();
     }
 
-    /// Lists the caches that can go below the chosen part, grouped by rule.
-    /// Nothing is ticked.
-    pub fn list_caches(&mut self) {
+    /// Lists the caches that can go below a folder, grouped by rule. Nothing is
+    /// ticked.
+    pub fn list_caches(&mut self, below: NodeId) {
         self.untick_all();
-        let below = self.chosen.unwrap_or(self.folder);
+        self.caches_below = below;
         let mut groups: HashMap<Rule, Vec<NodeId>> = HashMap::new();
         for cache in self.caches_that_can_go() {
             if self.is_in(cache.node, below) {
@@ -451,7 +456,8 @@ impl Explorer {
         self.groups = groups
             .into_iter()
             .flat_map(|(rule, size, nodes)| {
-                let folders: Vec<_> = nodes.iter().copied().map(CacheLine::Folder).collect();
+                let folders = if nodes.len() > 1 { &nodes[..] } else { &[] };
+                let folders: Vec<_> = folders.iter().copied().map(CacheLine::Folder).collect();
                 std::iter::once(CacheLine::Group { rule, size, nodes }).chain(folders)
             })
             .collect();
@@ -461,6 +467,11 @@ impl Explorer {
         &self.groups
     }
 
+    /// The folder whose caches are listed.
+    pub fn caches_below(&self) -> NodeId {
+        self.caches_below
+    }
+
     fn caches_that_can_go(&self) -> impl Iterator<Item = &Cache> {
         self.report
             .caches
@@ -468,9 +479,9 @@ impl Explorer {
             .filter(|cache| cache.protected.is_none())
     }
 
-    /// The caches below the chosen part that a rule protects, and their size.
+    /// The caches of the listed folder that a rule protects, and their size.
     pub fn protected_caches(&self) -> (usize, u64) {
-        let below = self.chosen.unwrap_or(self.folder);
+        let below = self.caches_below;
         let kept = self
             .report
             .caches
@@ -483,7 +494,7 @@ impl Explorer {
 
     /// The folders of the circle that hold a cache that can go.
     pub fn holds_caches(&self) -> HashSet<NodeId> {
-        let below = self.chosen.unwrap_or(self.folder);
+        let below = self.caches_below;
         self.caches_that_can_go()
             .filter(|cache| self.is_in(cache.node, below))
             .flat_map(|cache| std::iter::once(cache.node).chain(self.tree().ancestors(cache.node)))
@@ -544,11 +555,8 @@ impl Explorer {
 
     /// The user's list of protected folders changed.
     pub fn protect(&mut self, protection: Protection) {
+        mark_protected(&mut self.report, &protection);
         self.protection = protection;
-        let report = Arc::make_mut(&mut self.report);
-        for cache in &mut report.caches {
-            cache.protected = self.protection.reason(&cache.path);
-        }
         self.refresh();
     }
 
@@ -566,5 +574,11 @@ impl Explorer {
 
     pub fn modified(&self, node: NodeId) -> i64 {
         wording::seconds(self.tree().node(node).modified())
+    }
+}
+
+fn mark_protected(report: &mut Arc<Report>, protection: &Protection) {
+    for cache in &mut Arc::make_mut(report).caches {
+        cache.protected = protection.reason(&cache.path);
     }
 }

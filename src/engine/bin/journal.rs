@@ -1,9 +1,9 @@
 //! The list of what Gigas put in the bin, which is what it can put back.
 
 use crate::engine::caches::Rule;
-use crate::engine::storage::{self, stored_path};
+use crate::engine::storage::{Held, stored_path};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -71,6 +71,10 @@ impl Journal {
         Self { file: file.into() }
     }
 
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
     fn read(&self) -> io::Result<Vec<Entry>> {
         match fs::read(&self.file) {
             Ok(json) => Ok(serde_json::from_slice(&json)?),
@@ -82,14 +86,10 @@ impl Journal {
     /// Reads the list, changes it and writes it back. The lock keeps a second
     /// Gigas from writing an old list over the new one.
     fn change<T>(&self, change: impl FnOnce(&mut Vec<Entry>) -> T) -> io::Result<T> {
-        if let Some(folder) = self.file.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let lock = File::create(self.file.with_extension("lock"))?;
-        lock.lock()?;
+        let held = Held::new(&self.file)?;
         let mut entries = self.read()?;
         let result = change(&mut entries);
-        storage::replace(&self.file, &serde_json::to_vec_pretty(&entries)?)?;
+        held.replace(&serde_json::to_vec_pretty(&entries)?)?;
         Ok(result)
     }
 

@@ -1,12 +1,12 @@
 //! The texts, the buttons and the bin of the design.
 
-use super::fit::fit;
+use super::fit::{fit, measure};
 use super::look::{Look, mix};
 use super::press::{Press, Status};
 use colony_ui::contrast_on;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
-use iced::widget::{Row, Text, column, row, scrollable, space, text};
+use iced::widget::{Row, Text, column, container, row, scrollable, space, text};
 use iced::{Border, Color, Element, Length, Padding, Point, Rectangle, Size, Theme, border};
 
 /// A text in the interface font.
@@ -76,12 +76,13 @@ pub fn pill<'a, Message: Clone + 'a>(
     message: Option<Message>,
 ) -> Press<'a, Message> {
     let look = *look;
-    let fill = if message.is_some() {
-        look.accent
+    let (fill, label) = if message.is_some() {
+        let ink = contrast_on(look.accent);
+        (look.accent, bold(&look, label, 15.0, ink))
     } else {
-        mix(look.ground, look.accent, 0.25)
+        let fill = mix(look.ground, look.accent, 0.07);
+        (fill, words(&look, label, 15.0, look.disabled))
     };
-    let label = bold(&look, label, 15.0, contrast_on(fill));
     Press::new(label, move |frame: &mut Frame, status: Status| {
         let resting = fill;
         let strength = if status.pressed {
@@ -112,7 +113,7 @@ pub fn outline<'a, Message: Clone + 'a>(
     let ink = if message.is_some() {
         look.heading
     } else {
-        look.faint
+        look.disabled
     };
     let label = words(&look, label, 15.0, ink);
     Press::new(label, move |frame: &mut Frame, status: Status| {
@@ -137,6 +138,10 @@ pub fn outline<'a, Message: Clone + 'a>(
     .padding(Padding::from([look.px(13.0), look.px(19.0)]))
 }
 
+/// The margin of a link on each side, for the ring of the keyboard. What stands
+/// above a link is moved by as much, so that the words are aligned.
+pub const LINK_SIDE: f32 = 3.0;
+
 /// A quiet action: a few words, underlined under the pointer.
 pub fn link<'a, Message: Clone + 'a>(
     look: &Look,
@@ -156,10 +161,10 @@ pub fn link_in<'a, Message: Clone + 'a>(
     let color = if message.is_some() {
         color
     } else {
-        mix(look.ground, look.faint, 0.75)
+        look.disabled
     };
     let label = words(&look, label, 12.0, color).wrapping(text::Wrapping::None);
-    let side = look.px(3.0);
+    let side = look.px(LINK_SIDE);
     Press::new(label, move |frame: &mut Frame, status: Status| {
         if status.pressed {
             fill_rounded(frame, 0.0, 6.0, mix(look.ground, look.accent, 0.18));
@@ -457,13 +462,42 @@ pub fn scroll<'a, Message: 'a>(
         })
 }
 
+/// What stands above or below links, aligned with their words.
+pub fn beside_links<'a, Message: 'a>(
+    look: &Look,
+    content: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    container(content)
+        .padding(Padding::ZERO.left(look.px(LINK_SIDE)))
+        .into()
+}
+
+/// How many lines [`links`] with these words take in `width`.
+pub fn lines_of_links(look: &Look, labels: &[&str], width: f32) -> u8 {
+    let size = look.px(12.0).round();
+    let (mut lines, mut taken) = (1, 0.0);
+    for label in labels {
+        let label = measure(label, look.typo.regular, size, f32::MAX).width;
+        let label = label + 2.0 * look.px(LINK_SIDE);
+        if taken > 0.0 && taken + label > width {
+            lines += 1;
+            taken = 0.0;
+        }
+        taken += label + look.px(LINK_GAP);
+    }
+    lines
+}
+
+const LINK_GAP: f32 = 10.0;
+
 /// Links side by side, on a second line when they do not fit.
 pub fn links<'a, Message: 'a>(
     look: &Look,
     links: impl IntoIterator<Item = Element<'a, Message>>,
 ) -> Element<'a, Message> {
     Row::with_children(links)
-        .spacing(look.px(10.0))
+        .spacing(look.px(LINK_GAP))
         .wrap()
+        .vertical_spacing(0.0)
         .into()
 }

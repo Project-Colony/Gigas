@@ -29,6 +29,8 @@ pub enum BadEntry {
     NotAbsolute,
     /// It is a whole disk, or it goes up with `..`.
     NotAFolder,
+    /// The name of a picked folder is not text, or ends with a space.
+    Unwritable,
 }
 
 impl BadEntry {
@@ -37,6 +39,7 @@ impl BadEntry {
         t(match self {
             Self::NotAbsolute => "protection_not_absolute",
             Self::NotAFolder => "protection_not_a_folder",
+            Self::Unwritable => "protection_not_writable",
         })
     }
 }
@@ -343,7 +346,11 @@ mod tests {
         assert_eq!(check("~other/Work"), Err(BadEntry::NotAbsolute));
         assert_eq!(check("/"), Err(BadEntry::NotAFolder));
         assert_eq!(check("~/Work/../.."), Err(BadEntry::NotAFolder));
-        for error in [BadEntry::NotAbsolute, BadEntry::NotAFolder] {
+        for error in [
+            BadEntry::NotAbsolute,
+            BadEntry::NotAFolder,
+            BadEntry::Unwritable,
+        ] {
             assert!(error.message().contains(' '));
         }
     }

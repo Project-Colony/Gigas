@@ -24,7 +24,8 @@ impl Focus {
         self.ring
     }
 
-    /// A click takes the focus or gives it up, without the ring.
+    /// A click takes the focus or gives it up, without the ring: Tab goes on
+    /// from there, and the control does not take the keys of the list.
     pub fn clicked(&mut self, over: bool) {
         *self = Self {
             on: over,

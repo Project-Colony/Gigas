@@ -29,10 +29,8 @@ pub fn fit(content: &str, font: Font, size: f32, width: f32, lines: u8) -> Strin
         let taken = measure(text, font, size, width);
         taken.height <= height && taken.width <= width + 0.5
     };
-    // A line break in a file name would hide the rest of it.
-    let content = content.replace(['\n', '\r'], " ");
-    if fits(&content) {
-        return content;
+    if fits(content) {
+        return content.to_string();
     }
 
     let letters: Vec<char> = content.chars().collect();
@@ -69,7 +67,6 @@ mod tests {
         let long = format!("{}.tar.gz", "holiday-".repeat(20));
         let short = fit(&long, 200.0);
         assert!(short.starts_with("holi") && short.contains('…') && short.ends_with(".gz"));
-        assert_eq!(fit("a\nb", 400.0), "a b");
         assert_eq!(fit("anything", 0.0), "…");
     }
 }

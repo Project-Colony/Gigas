@@ -8,6 +8,11 @@ use iced::{Point, Rectangle, Size};
 /// The empty border of the window.
 pub const MARGIN: f32 = 34.0;
 
+/// The same in one column.
+pub const NARROW_MARGIN: f32 = 16.0;
+/// Below this size of the design's pixel, the circle cannot be read.
+const LEAST_UNIT: f32 = 0.62;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Plan {
     pub window: Size,
@@ -15,7 +20,11 @@ pub struct Plan {
     pub narrow: bool,
     /// Whether the circle has enough room to be read.
     pub circle_fits: bool,
+    /// The centre of the circle: in the window, or in the box above the
+    /// explanation when there is one column.
     pub circle: Point,
+    /// The height of that box.
+    pub box_height: f32,
     /// The size of the design's pixel in the circle.
     pub unit: f32,
     /// The explanation of the chosen part, on the right.
@@ -36,7 +45,10 @@ impl Plan {
         let extra = (text / zoom.min(1.5)).max(1.0);
 
         let least_side = 300.0 * text;
-        let narrow = window.width < least_side * 1.35 + 400.0 || window.height < 330.0;
+        let narrow = window.width < least_side * 1.35 + 400.0;
+        if narrow {
+            return Self::one_column(window, look);
+        }
 
         let side_width = if wide_side {
             (506.0 * text).min(window.width * 0.5)
@@ -71,8 +83,9 @@ impl Plan {
         Self {
             window,
             narrow,
-            circle_fits: !narrow && unit >= 0.62,
+            circle_fits: unit >= LEAST_UNIT,
             circle,
+            box_height: 0.0,
             unit,
             side: Rectangle {
                 height: window.height - side.y - margin * 0.7,
@@ -85,6 +98,26 @@ impl Plan {
                 height: (actions.y - 18.0 * text - table_y).max(60.0),
             },
             actions,
+        }
+    }
+
+    /// One column. The circle comes back in a high window, as on a third of a
+    /// wide screen, above an explanation that keeps its place.
+    fn one_column(window: Size, look: &Look) -> Self {
+        let width = window.width - 2.0 * NARROW_MARGIN;
+        let others = 2.0 * NARROW_MARGIN + look.px(135.0 + 250.0);
+        let box_height = width.min(window.height - others).max(0.0);
+        let unit = (box_height - 8.0).max(0.0) / (2.0 * ring::OUTERMOST);
+        Self {
+            window,
+            narrow: true,
+            circle_fits: unit >= LEAST_UNIT,
+            circle: Point::new(width / 2.0, box_height / 2.0),
+            box_height,
+            unit,
+            side: Rectangle::with_size(Size::new(width, window.height)),
+            table: Rectangle::with_size(Size::new(width, window.height)),
+            actions: Point::ORIGIN,
         }
     }
 
@@ -135,6 +168,12 @@ mod tests {
                                 continue;
                             }
                             let name = format!("{width}x{height} {text:?} {wide_side}");
+                            if plan.narrow {
+                                assert!(plan.circle.x - half >= 0.0, "{name}: left");
+                                assert!(2.0 * half <= plan.box_height, "{name}: box");
+                                assert!(plan.box_height < height as f32 * 0.8, "{name}");
+                                continue;
+                            }
                             assert!(plan.circle.x - half >= 0.0, "{name}: left");
                             assert!(plan.circle.x + half < plan.side.x, "{name}: right");
                             assert!(plan.circle.y - half >= 0.0, "{name}: top");

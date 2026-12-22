@@ -1,13 +1,15 @@
 //! Before an analysis: the disks of this computer, and what to read. Then the
 //! counts while it runs, and what went wrong when it stops.
 
-use super::{folder_name, list_line, short_path};
+use super::{folder_name, list_line, short_path, start_name};
 use crate::app::{App, Message, Reading, Screen};
-use crate::engine::disks::Disk;
+use crate::engine::disks::{Disk, Space};
 use crate::engine::scan::Request;
 use crate::i18n::{t, t_with};
 use crate::ui::circle::{Arc, Centre, Circle, Target};
-use crate::ui::controls::{self, bold, link, links, one_line, outline, pill, scroll, words};
+use crate::ui::controls::{
+    self, beside_links, bold, link, links, one_line, outline, pill, scroll, words,
+};
 use crate::ui::ring::{self, Part};
 use crate::ui::{Look, Plan};
 use crate::wording;
@@ -15,6 +17,7 @@ use iced::alignment::Vertical;
 use iced::widget::canvas::{Canvas, Frame, Geometry, Program};
 use iced::widget::{column, row, space};
 use iced::{Element, Length, Point, Rectangle, Renderer, Theme, mouse};
+use std::path::Path;
 
 /// The disks as a circle: how large they are, and how full.
 pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message> {
@@ -65,6 +68,11 @@ pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
     circle.into()
 }
 
+/// Nearly full is the only case that calls for the colour of growth.
+fn is_nearly_full(space: Space) -> bool {
+    space.used as f64 > 0.9 * space.total as f64
+}
+
 /// One arc for each disk, and above it what is used of it.
 fn arcs(disks: &[Disk]) -> Vec<Arc<usize>> {
     let mut known: Vec<_> = disks
@@ -84,10 +92,15 @@ fn arcs(disks: &[Disk]) -> Vec<Arc<usize>> {
         .into_iter()
         .map(|slice| {
             let disk = &disks[slice.what];
+            let size = |space: Space| match slice.ring {
+                0 => space.total,
+                _ => space.used,
+            };
             Arc {
-                name: disk_name(disk),
-                size: wording::amount(disk.space.map_or(0, |space| space.used)),
-                grown: false,
+                name: folder_label(&disk.root),
+                size: wording::amount(disk.space.map_or(0, size)),
+                hint: t("hint_analyse"),
+                grown: disk.space.is_some_and(is_nearly_full),
                 shade: slice.rank,
                 dimmed: false,
                 slice,
@@ -96,67 +109,79 @@ fn arcs(disks: &[Disk]) -> Vec<Arc<usize>> {
         .collect()
 }
 
-fn disk_name(disk: &Disk) -> String {
-    disk.root.file_name().map_or_else(
-        || disk.root.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    )
+fn folder_label(path: &Path) -> String {
+    wording::visible(path.file_name().unwrap_or(path.as_os_str()))
 }
 
-pub fn view<'a>(app: &'a App, look: &Look, width: f32) -> Element<'a, Message> {
+pub fn view<'a>(app: &'a App, look: &Look, width: f32, circle: bool) -> Element<'a, Message> {
     let content = match &app.screen {
         Screen::Reading(reading) => reading_view(app, reading, look, width),
-        Screen::Failed { reason, .. } => failed(reason, look),
-        Screen::Start | Screen::Ready(_) => choose(app, look, width),
+        Screen::Failed { request, reason } => {
+            let path = start_name(app, &request.root);
+            failed(&path, reason, look, width)
+        }
+        Screen::Start | Screen::Ready(_) => choose(app, look, width, circle),
     };
     scroll(look, content).height(Length::Fill).into()
 }
 
-fn choose<'a>(app: &'a App, look: &Look, width: f32) -> Element<'a, Message> {
+fn choose<'a>(app: &'a App, look: &Look, width: f32, circle: bool) -> Element<'a, Message> {
     let Some(places) = &app.places else {
-        return column![
+        let texts = column![
             bold(look, t("no_home_title"), 26.0, look.heading),
             words(look, t("no_home"), 15.0, look.muted),
         ]
-        .spacing(look.px(10.0))
-        .into();
+        .spacing(look.px(10.0));
+        return beside_links(look, texts);
     };
     let last = app.prefs.last_folder.as_ref().map(|folder| {
-        let path = short_path(app, folder);
+        let path = t_with("last_folder", &[("path", &short_path(app, folder))]);
         let path = crate::ui::fit::fit(
             &path,
             look.typo.regular,
             look.px(12.0).round(),
-            width - look.px(12.0),
+            width - look.px(6.0),
             1,
         );
         link(look, path, Some(Message::Analyse(Request::folder(folder)))).into()
     });
     let pick = link(look, t("choose_folder"), Some(Message::PickFolder)).into();
     let home = Message::Analyse(Request::folder(&places.home));
-    let mut content = column![
+    let start = column![
         bold(look, t("start_title"), 26.0, look.heading),
         words(look, t("start_desc"), 14.0, look.muted)
             .line_height(iced::widget::text::LineHeight::Relative(1.5)),
         space().height(look.px(4.0)),
         pill(look, t("analyse_home"), Some(home)),
-        links(look, std::iter::once(pick).chain(last)),
     ]
     .spacing(look.px(10.0));
 
+    let mut content = column![].spacing(look.px(10.0));
+    let says = |key| words(look, t(key), 13.0, look.faint);
     match app.disks.as_deref() {
-        None => content = content.push(words(look, t("listing_disks"), 13.0, look.faint)),
-        Some([]) => content = content.push(words(look, t("no_disk"), 13.0, look.faint)),
+        None => content = content.push(says("listing_disks")),
+        Some([]) => content = content.push(says("no_disk")),
         Some(disks) => {
             // The largest first, as everywhere.
             let mut disks: Vec<_> = disks.iter().collect();
             disks.sort_by_key(|disk| std::cmp::Reverse(disk.space.map_or(0, |space| space.total)));
             let lines = disks.into_iter().map(|disk| disk_line(disk, look, width));
-            content = content.push(words(look, t("or_a_disk"), 13.0, look.faint));
+            let key = if circle {
+                "or_a_disk_of_the_circle"
+            } else {
+                "or_a_disk"
+            };
+            content = content.push(says(key));
             content = content.push(iced::widget::Column::with_children(lines));
         }
     }
-    content.into()
+    column![
+        beside_links(look, start),
+        links(look, std::iter::once(pick).chain(last)),
+        beside_links(look, content),
+    ]
+    .spacing(look.px(10.0))
+    .into()
 }
 
 fn disk_line<'a>(disk: &Disk, look: &Look, width: f32) -> Element<'a, Message> {
@@ -177,15 +202,19 @@ fn disk_line<'a>(disk: &Disk, look: &Look, width: f32) -> Element<'a, Message> {
         .space
         .map_or(0.0, |space| space.used as f32 / space.total.max(1) as f32);
     let room = width - look.px(24.0);
-    let name = disk.root.display().to_string();
+    let name = wording::visible(&disk.root);
     let content = row![
         space().width(look.px(12.0)),
         column![
             one_line(look, &name, 14.0, look.heading, room, true),
             one_line(look, &detail, 11.0, look.muted, room, false),
-            Canvas::new(Usage { look: *look, part })
-                .width(Length::Fill)
-                .height(look.px(4.0)),
+            Canvas::new(Usage {
+                look: *look,
+                part,
+                is_nearly_full: disk.space.is_some_and(is_nearly_full),
+            })
+            .width(Length::Fill)
+            .height(look.px(4.0)),
         ]
         .spacing(look.px(3.0))
         .width(Length::Fill),
@@ -202,6 +231,7 @@ fn disk_line<'a>(disk: &Disk, look: &Look, width: f32) -> Element<'a, Message> {
 struct Usage {
     look: Look,
     part: f32,
+    is_nearly_full: bool,
 }
 
 impl Program<Message> for Usage {
@@ -216,8 +246,7 @@ impl Program<Message> for Usage {
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
-        // Nearly full is the only case that calls for the colour of growth.
-        let color = self.look.part(self.part > 0.9, 0.85);
+        let color = self.look.part(self.is_nearly_full, 0.85);
         let at = Rectangle::new(Point::ORIGIN, bounds.size());
         controls::bar(&mut frame, &self.look, at, self.part, color);
         vec![frame.into_geometry()]
@@ -226,7 +255,7 @@ impl Program<Message> for Usage {
 
 fn reading_view<'a>(app: &App, reading: &Reading, look: &Look, width: f32) -> Element<'a, Message> {
     let progress = &reading.progress;
-    let path = short_path(app, &reading.request.root);
+    let path = start_name(app, &reading.request.root);
     let line = |key, value| words(look, wording::count(key, value), 15.0, look.heading);
     let mut content = column![
         bold(look, t("reading_title"), 26.0, look.heading),
@@ -242,24 +271,26 @@ fn reading_view<'a>(app: &App, reading: &Reading, look: &Look, width: f32) -> El
         let text = wording::count("closed_folders", progress.unreadable);
         content = content.push(words(look, text, 15.0, look.text_in(look.grown)));
     }
-    content
-        .push(space().height(look.px(8.0)))
-        .push(outline(look, t("cancel"), Some(Message::CancelAnalysis)))
-        .into()
+    let content = content.push(space().height(look.px(8.0))).push(outline(
+        look,
+        t("cancel"),
+        Some(Message::CancelAnalysis),
+    ));
+    beside_links(look, content)
 }
 
-fn failed<'a>(reason: &str, look: &Look) -> Element<'a, Message> {
-    column![
+fn failed<'a>(path: &str, reason: &str, look: &Look, width: f32) -> Element<'a, Message> {
+    let texts = column![
         bold(look, t("failed_title"), 26.0, look.heading),
+        one_line(look, path, 14.0, look.muted, width, false),
         words(look, reason, 15.0, look.text_in(look.error))
             .line_height(iced::widget::text::LineHeight::Relative(1.5)),
         space().height(look.px(8.0)),
         pill(look, t("try_again"), Some(Message::AnalyseAgain)),
-        links(
-            look,
-            [link(look, t("choose_other"), Some(Message::Start)).into()]
-        ),
     ]
-    .spacing(look.px(10.0))
-    .into()
+    .spacing(look.px(10.0));
+    let other = link(look, t("choose_other"), Some(Message::Start));
+    column![beside_links(look, texts), other]
+        .spacing(look.px(10.0))
+        .into()
 }

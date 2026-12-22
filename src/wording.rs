@@ -4,6 +4,8 @@ use crate::i18n::{Locale, locale, t, t_with};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use std::ffi::OsStr;
+use std::path::Path;
 use std::time::SystemTime;
 
 /// A size as an amount and its unit, in steps of 1024: `187` and `Gio`.
@@ -35,6 +37,38 @@ pub fn amount(bytes: u64) -> (String, &'static str) {
 pub fn size(bytes: u64) -> String {
     let (amount, unit) = amount(bytes);
     format!("{amount}\u{a0}{unit}")
+}
+
+/// A name of a file as it can be read. What would break the line or turn the
+/// order of the letters around is written as its number, so that a name cannot
+/// pass for another one.
+pub fn visible(name: impl AsRef<OsStr>) -> String {
+    let mut shown = String::new();
+    for letter in name.as_ref().to_string_lossy().chars() {
+        let misleads = letter.is_control()
+            || matches!(letter,
+                '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{2069}' | '\u{feff}');
+        if misleads {
+            shown.push_str(&format!("‹{:04X}›", u32::from(letter)));
+        } else {
+            shown.push(letter);
+        }
+    }
+    shown
+}
+
+/// A path in a sentence. The middle of a very long one is left out.
+pub fn short(path: &Path) -> String {
+    const MOST: usize = 200;
+    let path = visible(path);
+    let letters = path.chars().count();
+    if letters <= MOST {
+        return path;
+    }
+    let start = path.chars().take(MOST / 2);
+    let end = path.chars().skip(letters - MOST / 2);
+    start.chain(['…']).chain(end).collect()
 }
 
 /// `2 104` in French, `2,104` in English.
@@ -107,6 +141,22 @@ pub fn day(at: i64, now: i64) -> String {
         1 => return t("yesterday").to_string(),
         _ => {}
     }
+    if date.year() == today.year() {
+        day_and_month(date)
+    } else {
+        whole_day(at)
+    }
+}
+
+/// `1er décembre 2025`, whatever the year is now.
+pub fn whole_day(at: i64) -> String {
+    date(at).map_or_else(
+        || t("unknown_date").to_string(),
+        |date| format!("{} {}", day_and_month(date), date.year()),
+    )
+}
+
+fn day_and_month(date: Date) -> String {
     let number = match (locale(), date.day()) {
         (Locale::Fr, 1) => "1er".to_string(),
         (_, day) => day.to_string(),
@@ -115,11 +165,7 @@ pub fn day(at: i64, now: i64) -> String {
         .split(' ')
         .nth(usize::from(date.month().unsigned_abs()) - 1)
         .unwrap_or_default();
-    if date.year() == today.year() {
-        format!("{number} {month}")
-    } else {
-        format!("{number} {month} {}", date.year())
-    }
+    format!("{number} {month}")
 }
 
 /// `aujourd’hui`, `hier`, `il y a 3 mois`.
@@ -196,6 +242,16 @@ mod tests {
     }
 
     #[test]
+    fn a_name_cannot_pass_for_another_one() {
+        assert_eq!(visible("été 日本 👩‍🚀"), "été 日本 👩‍🚀");
+        assert_eq!(visible("a\n/home/b"), "a‹000A›/home/b");
+        assert_eq!(visible("photo\u{202e}gpj.exe"), "photo‹202E›gpj.exe");
+        let long = short(Path::new(&"/folder".repeat(500)));
+        assert_eq!(long.chars().count(), 201);
+        assert!(long.starts_with("/folder") && long.ends_with("/folder"));
+    }
+
+    #[test]
     fn dates_and_spans_are_said_the_way_people_say_them() {
         with_globals(|| {
             set_locale(Locale::Fr);
@@ -205,6 +261,7 @@ mod tests {
             assert_eq!(day(now - DAY, now), "hier");
             assert_eq!(day(now - 21 * DAY, now), "1er décembre");
             assert_eq!(day(now - 365 * DAY, now), "22 décembre 2025");
+            assert_eq!(whole_day(now - 21 * DAY), "1er décembre 2026");
             assert_eq!(ago(now - 9 * DAY, now), "il y a 9 jours");
             assert_eq!(ago(now - 90 * DAY, now), "il y a 3 mois");
             assert_eq!(ago(now - 900 * DAY, now), "il y a 2 ans");

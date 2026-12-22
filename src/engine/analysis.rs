@@ -5,7 +5,10 @@ use super::background;
 use super::bin::Guard;
 use super::caches::{self, Cache};
 use super::history::History;
+use super::places;
+use super::problem::Problem;
 use super::scan::{self, Progress, Request, Scan, ScanError};
+use super::storage::Held;
 use crate::i18n::{t, t_with};
 use iced::futures::Stream;
 use std::path::{Path, PathBuf};
@@ -66,6 +69,9 @@ fn analyse(
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs().cast_signed());
 
+    let file = History::new(&request).file(history);
+    // From the reading to the writing, so that a second window adds to it.
+    let held = Held::new(&file);
     let (mut past, mut problem) = match History::load(history, &request) {
         Ok(past) => (past, None),
         Err(error) => (History::new(&request), Some(("history_unreadable", error))),
@@ -73,19 +79,19 @@ fn analyse(
     past.record(&scan.tree, date);
     // A file that cannot be read stays as it is.
     if problem.is_none()
-        && let Err(error) = past.save(history)
+        && let Err(error) = held.and_then(|held| past.save(&held))
     {
         problem = Some(("history_not_saved", error));
     }
 
     Ok(Report {
         history_problem: problem.map(|(key, error)| {
-            tracing::warn!("history in {}: {error}", history.display());
+            tracing::warn!("history in {}: {error}", file.display());
             t_with(
                 key,
                 &[
-                    ("path", &past.file(history).display().to_string()),
-                    ("error", &error.to_string()),
+                    ("path", &file.display().to_string()),
+                    ("error", &Problem::from(&error).message()),
                 ],
             )
         }),
@@ -100,16 +106,8 @@ fn analyse(
 /// The request with its paths as the system knows them. The user may start
 /// from a link; below the start, none is followed.
 fn real(request: Request) -> Result<Request, ScanError> {
-    let real = |path: PathBuf| {
-        // On Windows, this form of a path is one that people do not know.
-        if cfg!(windows) {
-            std::path::absolute(path)
-        } else {
-            path.canonicalize()
-        }
-    };
-    let unreadable = |error: std::io::Error| ScanError::Root(error.to_string());
-    let root = real(request.root).map_err(unreadable)?;
+    let unreadable = |error: std::io::Error| ScanError::Root(error.into());
+    let root = places::real(&request.root).map_err(unreadable)?;
     if !root.metadata().map_err(unreadable)?.is_dir() {
         return Err(ScanError::NotAFolder);
     }
@@ -118,7 +116,7 @@ fn real(request: Request) -> Result<Request, ScanError> {
         enter: request
             .enter
             .into_iter()
-            .filter_map(|path| real(path).ok())
+            .filter_map(|path| places::real(&path).ok())
             .collect(),
     })
 }
@@ -129,8 +127,8 @@ impl ScanError {
         match self {
             Self::Cancelled => t("scan_cancelled").to_string(),
             Self::NotAFolder => t("scan_not_a_folder").to_string(),
-            Self::Root(error) => t_with("scan_root_unreadable", &[("error", error)]),
-            Self::Stopped(error) => t_with("scan_stopped", &[("error", error)]),
+            Self::Root(problem) => t_with("scan_root_unreadable", &[("error", &problem.message())]),
+            Self::Stopped(problem) => t_with("scan_stopped", &[("error", &problem.message())]),
         }
     }
 }
@@ -223,7 +221,7 @@ mod tests {
             file,
             missing,
             ScanError::Cancelled,
-            ScanError::Stopped("x".into()),
+            ScanError::Stopped(Problem::DiskAway),
         ] {
             assert!(error.message().contains(' '));
         }

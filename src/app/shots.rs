@@ -3,12 +3,14 @@
 //!
 //! `GIGAS_SHOTS=/some/folder cargo test shots`
 
-use super::basket::{Basket, State};
 use super::demo::{self, HOME, app, app_with, report, with_globals};
-use super::explorer::Stage;
+use super::explorer::{Explorer, Filter, Stage};
 use super::{App, Message, Notice, Reading, Screen, Side};
-use crate::engine::bin::Candidate;
-use crate::engine::scan::{Progress, Request};
+use crate::engine::bin::Refusal;
+use crate::engine::git::Work;
+use crate::engine::problem::Problem;
+use crate::engine::scan::{Progress, Request, ScanError};
+use crate::engine::tree::NodeId;
 use crate::i18n::{Locale, set_locale};
 use colony_ui::preferences::Change;
 use colony_ui::{FontSize, TextSize};
@@ -17,8 +19,9 @@ use iced::advanced::graphics::text::font_system;
 use iced::advanced::renderer::{Headless, Style};
 use iced::advanced::widget::operation::{Operation, Outcome, focusable};
 use iced::time::{Duration, Instant};
-use iced::{Color, Event, Pixels, Point, Renderer, Size, Theme, mouse, window};
+use iced::{Color, Event, Pixels, Point, Renderer, Size, Task, Theme, mouse, window};
 use iced_test::runtime::user_interface::{Cache, UserInterface};
+use iced_test::runtime::{Action, task};
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Once;
@@ -104,6 +107,16 @@ impl<'a> Window<'a> {
         }
     }
 
+    /// Does what a task asks of the widgets.
+    fn operate(&mut self, task: Task<Message>) {
+        let stream = task::into_stream(task).expect("a task that does something");
+        for action in iced::futures::executor::block_on_stream(stream) {
+            if let Action::Widget(mut operation) = action {
+                self.interface.operate(&self.renderer, operation.as_mut());
+            }
+        }
+    }
+
     /// Draws it, and saves it when the pictures were asked for.
     fn save(mut self, name: &str) -> Vec<u8> {
         self.settle();
@@ -127,6 +140,20 @@ impl<'a> Window<'a> {
             picture.write_image_data(&pixels).unwrap();
         }
         pixels
+    }
+}
+
+fn pressed(key: iced::keyboard::key::Named) -> iced::keyboard::Event {
+    use iced::keyboard::key::{Code, Physical};
+    use iced::keyboard::{Event, Key, Location, Modifiers};
+    Event::KeyPressed {
+        key: Key::Named(key),
+        modified_key: Key::Named(key),
+        physical_key: Physical::Code(Code::F24),
+        location: Location::Standard,
+        modifiers: Modifiers::empty(),
+        text: None,
+        repeat: false,
     }
 }
 
@@ -166,32 +193,45 @@ fn change(app: App, changes: impl IntoIterator<Item = Change>) -> App {
     app
 }
 
-fn basket(app: &App, refused: bool) -> Side {
-    let Screen::Ready(explorer) = &app.screen else {
-        panic!("an analysis is on screen");
-    };
-    let items = [
-        ".cache/colony-builds/Gigas-target",
-        ".cache/uv",
-        "Documents",
-    ]
-    .map(|path| {
-        let path = PathBuf::from(HOME).join(path);
-        let node = explorer.tree().find(&path).unwrap();
-        (Candidate::new(explorer.tree(), node, None), node)
-    });
-    let count = if refused { 3 } else { 2 };
-    let mut basket = Basket::new(1, items.into_iter().take(count).collect());
-    basket.reviewed(0, Ok(()));
-    basket.reviewed(1, Ok(()));
-    if refused {
-        let repository = PathBuf::from(HOME).join("Documents/Repositories/Shift");
-        let work = crate::engine::git::Work::Unpushed;
-        basket.reviewed(2, Err(crate::engine::bin::Refusal::Git(repository, work)));
+fn explorer(app: &App) -> &Explorer {
+    match &app.screen {
+        Screen::Ready(explorer) => explorer,
+        _ => panic!("an analysis is on screen"),
     }
-    basket.gain = 71 * demo::GIB;
-    Side::Basket(basket)
 }
+
+fn node(app: &App, path: &str) -> NodeId {
+    let path = PathBuf::from(HOME).join(path);
+    explorer(app).tree().find(&path).unwrap()
+}
+
+/// Asks to move `paths`, largest first, and gives the answers of the check.
+fn asked(mut app: App, paths: &[&str], answers: Vec<Result<(), Refusal>>) -> App {
+    let ticks: Vec<_> = paths.iter().map(|path| node(&app, path)).collect();
+    app = with(app, [Message::TickAll(ticks), Message::AskToMove]);
+    let Side::Basket(basket) = &app.side else {
+        panic!("the question is asked");
+    };
+    let number = basket.number;
+    let answers = answers.into_iter().enumerate();
+    with(
+        app,
+        answers.map(|(position, answer)| Message::Reviewed(number, position, answer)),
+    )
+}
+
+/// Three folders, one of which has to stay.
+fn asked_for_three() -> App {
+    let repository = PathBuf::from(HOME).join("Documents/Repositories/Shift");
+    let refusal = Refusal::Git(repository, Work::Unpushed);
+    asked(
+        main_screen(),
+        &["Documents", BUILDS, ".cache/uv"],
+        vec![Err(refusal), Ok(()), Ok(())],
+    )
+}
+
+const BUILDS: &str = ".cache/colony-builds/Gigas-target";
 
 #[test]
 fn shots_of_the_design() {
@@ -273,6 +313,11 @@ fn shots_of_the_circle() {
 fn shots_of_the_states() {
     with_globals(|| {
         still(&app(), "start");
+        hovered(&app(), "start-hover", 430.0, 130.0);
+        let mut again = app();
+        again.prefs.last_folder = Some(PathBuf::from(HOME).join("Documents/Repositories"));
+        again.bin = demo::entries();
+        still(&again, "start-again");
         let mut searching = app();
         searching.disks = None;
         still(&searching, "start-before-the-disks");
@@ -297,29 +342,21 @@ fn shots_of_the_states() {
         let mut failed = app();
         failed.screen = Screen::Failed {
             request: Request::folder(HOME),
-            reason: crate::i18n::t_with(
-                "scan_root_unreadable",
-                &[("error", "Permission denied (os error 13)")],
-            ),
+            reason: ScanError::Root(Problem::NotAllowed).message(),
         };
         still(&failed, "failed");
 
         still(&app_with(report(false)), "first-analysis");
-        let mut empty = report(false);
-        empty.scan.tree = demo::tree_of(HOME.as_ref(), &[]);
-        empty.caches.clear();
-        still(&app_with(empty), "empty-folder");
-
         let mut problems = report(true);
         problems.scan.unreadable = [
-            ("lost+found", "Permission denied (os error 13)"),
+            ("lost+found", Problem::NotAllowed),
             (
                 ".cache/un dossier dont le nom est vraiment très long, presque trop pour une ligne",
-                "Permission denied (os error 13)",
+                Problem::DiskAway,
             ),
         ]
         .into_iter()
-        .map(|(path, why)| (PathBuf::from(HOME).join(path), why.to_string()))
+        .map(|(path, why)| (PathBuf::from(HOME).join(path), why))
         .collect();
         let mut problems = app_with(problems);
         problems.notice = Some(Notice {
@@ -331,7 +368,7 @@ fn shots_of_the_states() {
                         "path",
                         "/nowhere/lin/.local/share/Colony/Gigas/history/0f.json",
                     ),
-                    ("error", "expected value at line 1 column 1"),
+                    ("error", &Problem::Damaged.message()),
                 ],
             ),
             is_error: true,
@@ -367,18 +404,25 @@ fn shots_of_the_lists() {
         caches.side = Side::Caches(2);
         still(&caches, "what-can-go-ticked");
 
-        let mut asked = main_screen();
-        asked.side = basket(&asked, false);
-        still(&asked, "confirmation");
-        asked.side = basket(&asked, true);
-        still(&asked, "confirmation-refused");
-        if let Side::Basket(basket) = &mut asked.side {
-            basket.send();
-            basket.items[0].state = State::Moved(demo::entries()[0].clone());
-            basket.items[1].state = State::Moved(demo::entries()[1].clone());
-            basket.phase = super::Phase::Done;
-        }
-        still(&asked, "moved");
+        let two = [BUILDS, ".cache/uv"];
+        let checked = asked(main_screen(), &two, vec![Ok(()), Ok(())]);
+        still(&checked, "confirmation");
+        still(&asked(main_screen(), &two, vec![Ok(())]), "checking");
+        let old = vec![Err(Refusal::Changed), Err(Refusal::Missing)];
+        still(&asked(main_screen(), &two, old), "all-refused");
+
+        let mut three = asked_for_three();
+        still(&three, "confirmation-refused");
+        let Side::Basket(basket) = &mut three.side else {
+            panic!("the question is asked");
+        };
+        basket.send();
+        let number = basket.number;
+        let moved = [0, 1].map(|position| {
+            let entry = demo::entries()[position].clone();
+            Message::Moved(number, position, Ok(entry))
+        });
+        still(&with(three, moved), "moved");
 
         still(&with(main_screen(), [Message::ShowBin]), "bin");
         let mut nothing = main_screen();
@@ -395,6 +439,7 @@ fn shots_of_the_accessibility() {
             Change::FontSize(FontSize::Large),
             Change::TextSize(TextSize::XLarge),
         ];
+        still(&change(asked_for_three(), large), "text-168-confirmation");
         let app = change(main_screen(), large);
         still(&app, "text-168");
         still(&with(app, [Message::ShowCaches]), "text-168-what-can-go");
@@ -438,6 +483,82 @@ fn shots_of_small_windows() {
         let caches = with(sized(main_screen(), 400.0, 640.0), [Message::ShowCaches]);
         still(&caches, "window-400x640-what-can-go");
         still(&sized(app(), 400.0, 640.0), "window-400x640-start");
+        still(&sized(app(), 760.0, 1200.0), "window-760x1200-start");
+        still(&sized(main_screen(), 760.0, 1200.0), "window-760x1200");
+        still(&sized(main_screen(), 360.0, 320.0), "window-360x320");
+        still(&sized(main_screen(), 1160.0, 320.0), "window-1160x320");
+        let mut problem = sized(main_screen(), 400.0, 640.0);
+        problem.fail(crate::i18n::t("protection_lost").to_string());
+        still(&problem, "window-400x640-error");
+        let large = [
+            Change::FontSize(FontSize::Large),
+            Change::TextSize(TextSize::XLarge),
+        ];
+        still(
+            &change(sized(main_screen(), 400.0, 640.0), large),
+            "window-400x640-text-168",
+        );
+    });
+}
+
+/// Folders that the design does not have: none, one, and many of one size.
+#[test]
+fn shots_of_other_folders() {
+    with_globals(|| {
+        let of = |items: Vec<demo::Item>| {
+            let mut report = report(false);
+            report.scan.tree = demo::tree_of(HOME.as_ref(), &items);
+            report.caches.clear();
+            app_with(report)
+        };
+        let nothing = of(Vec::new());
+        still(&nothing, "empty-folder");
+        still(&with(nothing, [Message::ShowCaches]), "no-cache-at-all");
+        let long = "Un seul dossier, dont le nom est vraiment très long pour un cercle";
+        still(&of(vec![demo::Item::of(long, 900)]), "single-folder");
+        let names: Vec<&'static str> = (1..=40)
+            .map(|number| &*format!("Lot {number}").leak())
+            .collect();
+        let many = names.into_iter().zip((0..40).rev());
+        let many = many.map(|(name, more)| demo::Item::of(name, 100 + more));
+        still(&of(many.collect()), "forty-folders");
+
+        let app = main_screen();
+        let documents = Message::Press(node(&app, "Documents"));
+        still(&with(app, [documents, Message::ShowCaches]), "no-cache");
+        let none = Filter {
+            minimum: Filter::SIZES[3],
+            days: Filter::DAYS[3],
+        };
+        let filtered = [Message::Show(Stage::LargeFiles), Message::Filter(none)];
+        still(&with(main_screen(), filtered), "large-files-none");
+        let mut misleading = of(vec![demo::Item::of("photo\u{202e}gpj.exe\nautre", 200)]);
+        misleading = with(misleading, [Message::AskToMove]);
+        still(&misleading, "misleading-name");
+    });
+}
+
+/// Everything that would go can be read with the keyboard, and the last
+/// shortcuts too.
+#[test]
+fn the_keys_scroll_what_has_no_lines() {
+    use iced::keyboard::key::Named;
+    with_globals(|| {
+        let mut question = asked_for_three();
+        question.window.height = 330.0;
+        let mut page = with(main_screen(), [Message::TogglePreferences]);
+        page = with(page, [Message::ToggleSection("shortcuts")]);
+        for (mut app, name) in [(question, "confirmation"), (page, "preferences")] {
+            let keys = [Named::End, Named::PageDown, Named::ArrowDown];
+            let tasks = keys.map(|key| app.key(pressed(key)));
+            let before = still(&app, &format!("{name}-top"));
+            for (task, key) in tasks.into_iter().zip(keys) {
+                let mut window = Window::new(&app);
+                window.operate(task);
+                let name = format!("{name}-{key:?}").to_lowercase();
+                assert!(window.save(&name) != before, "{name}");
+            }
+        }
     });
 }
 
@@ -457,6 +578,7 @@ fn shots_of_preferences_and_english() {
         protection.prefs.protected = vec!["~/.cache/sbo-*".into(), "Documents".into()];
         protection.entry = "Images".into();
         drop(protection.update(Message::AddEntry));
+        protection.prefs.protection_lost = true;
         still(&protection, "preferences-protection");
         still(&sized(open(3), 420.0, 640.0), "preferences-narrow");
 

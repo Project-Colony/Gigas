@@ -14,13 +14,16 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("unknown_argument", "Argument inconnu\u{a0}: {arg}"),
     // Under the name
-    ("analysed_today", "Lu à {time}"),
-    ("analysed", "Lu\u{a0}: {day} à {time}"),
+    ("analysed_today", "Analysé à {time}"),
+    ("analysed", "Analysé\u{a0}: {day} à {time}"),
     ("not_read_one", "{n} dossier laissé de côté"),
     ("not_read_many", "{n} dossiers laissés de côté"),
     ("home_folder", "Dossier personnel"),
     // The circle
     ("hint_up", "clic\u{a0}: remonter"),
+    ("hint_choose", "clic\u{a0}: choisir"),
+    ("hint_enter", "clic\u{a0}: entrer"),
+    ("hint_analyse", "clic\u{a0}: analyser"),
     ("hint_list", "clic\u{a0}: liste"),
     ("hint_cancel", "clic\u{a0}: annuler"),
     ("small_parts_one", "{n} petit élément"),
@@ -29,7 +32,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("show_circle", "Cercle"),
     ("show_list", "Liste"),
     ("show_large", "Gros fichiers"),
-    ("analyse_again", "Relire"),
+    ("analyse_again", "Analyser à nouveau"),
     // The call-out
     ("has_grown", "a pris {size} {span}"),
     ("has_shrunk", "a rendu {size} {span}"),
@@ -44,10 +47,14 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("inside", "dans {folder}"),
     ("changed", "Dernier changement\u{a0}: {ago}."),
     ("changed_short", "changé {ago}"),
-    ("is_a_file", "C’est un fichier."),
-    ("is_protected", "Il reste où il est."),
+    ("modified_on", "Modifié le {day}."),
+    ("that_is", "C’était {ago}."),
+    ("is_protected", "Protégé, donc jamais mis à la corbeille."),
     ("other_disk", "Un autre disque est affiché ici."),
-    ("other_disk_after", "Il n’a pas été lu et ne compte pas."),
+    (
+        "other_disk_after",
+        "Il n’a pas été analysé et ne compte pas.",
+    ),
     ("subvolume", "Un sous-volume btrfs commence ici."),
     ("shared_file", "Ce fichier a d’autres noms ailleurs."),
     (
@@ -60,17 +67,21 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("nothing_here", "Rien à choisir"),
     ("folder_is_empty", "Ce dossier est vide."),
-    ("only_small_files", "Il n’a que {files}, {size} en tout."),
+    (
+        "only_small_files",
+        "Ce dossier ne contient que {files}, {size} en tout.",
+    ),
     ("see_what_can_go", "Voir ce qui peut partir"),
-    ("read_too", "Lire aussi"),
+    ("read_too", "Analyser aussi"),
     ("enter", "Entrer"),
-    ("open_folder", "Ouvrir"),
+    ("open_folder", "Explorateur"),
+    ("open_its_folder", "Ouvrir son dossier"),
     ("move_to_bin", "Mettre à la corbeille"),
     ("move_to_bin_ask", "Mettre à la corbeille…"),
     // The lists
     ("go_up", "Remonter"),
     ("new", "nouveau"),
-    ("not_counted", "pas lu"),
+    ("not_counted", "à part"),
     ("small_files_one", "{n} petit fichier"),
     ("small_files_many", "{n} petits fichiers"),
     ("files_one", "{n} fichier"),
@@ -79,21 +90,29 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("folders_many", "{n} dossiers"),
     ("at_least", "dès {size}"),
     ("age_any", "Tous les âges"),
-    ("age_six_months", "Inchangés 6 mois"),
+    ("age_six_months", "Inchangés depuis 6 mois"),
     ("age_one_year", "1 an"),
     ("age_two_years", "2 ans"),
-    ("no_large_file", "Aucun fichier ne correspond."),
+    ("no_large_file", "Aucun fichier ne fait {size} ou plus."),
+    (
+        "no_old_file",
+        "Aucun fichier de {size} ou plus n’est inchangé depuis si longtemps.",
+    ),
+    ("reset_filters", "Remettre les filtres à zéro"),
     ("ticked_one", "{n} coché"),
     ("ticked_many", "{n} cochés"),
     ("ticked_at_most", "{count}, {size} au plus"),
     ("nothing_ticked", "Rien n’est coché."),
     // What can go
     ("what_can_go", "Ce qui peut partir"),
+    ("what_can_go_in", "Ce qui peut partir dans {folder}"),
     (
         "nothing_ticked_first",
         "Cochez ce dont vous n’avez plus besoin. Tout passe par la corbeille.",
     ),
-    ("no_cache", "Aucun cache connu ici."),
+    ("no_cache_here", "Aucun cache connu ici."),
+    ("no_cache", "Aucun cache connu dans {folder}."),
+    ("see_all_caches", "Voir dans toute l’analyse"),
     ("caches_kept_one", "{n} dossier protégé"),
     ("caches_kept_many", "{n} dossiers protégés"),
     ("caches_kept_size", "{count} hors de la liste, {size}."),
@@ -114,10 +133,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "frees_at_most",
         "{files}. {size} au plus reviennent quand la corbeille est vidée.",
     ),
-    (
-        "nothing_can_go",
-        "Rien ici ne peut partir. Les raisons sont ci-dessous.",
-    ),
+    ("nothing_can_go", "Rien ne peut partir"),
+    ("nothing_moved", "Rien n’a bougé"),
+    ("reasons_below", "Les raisons sont ci-dessous."),
+    ("stay_one", "{n} reste en place."),
+    ("stay_many", "{n} restent en place."),
     ("size_and_files", "{size}, {files}"),
     ("cancel", "Annuler"),
     ("move_items_one", "Déplacer {n} élément"),
@@ -136,32 +156,32 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("close", "Fermer"),
     (
         "basket_stopped",
-        "Gigas s’est arrêté avant lui. Relancez l’analyse pour voir où il en est.",
+        "Gigas s’est arrêté avant lui. Choisissez «\u{a0}Analyser à nouveau\u{a0}» pour voir où il en est.",
     ),
     // The bin
     ("bin", "Corbeille"),
-    ("bin_empty", "rien de Gigas"),
-    ("bin_holds", "{size}, tout est récupérable"),
+    ("bin_empty", "Gigas n’y a rien mis"),
+    ("bin_holds", "{size} mis par Gigas, récupérables"),
     ("bin_short", "Corbeille\u{a0}: {size}"),
     (
         "bin_desc",
-        "Ce que Gigas y a mis. Gigas ne supprime rien\u{a0}: la corbeille se vide dans votre gestionnaire de fichiers.",
+        "Ce que Gigas y a mis. Gigas ne supprime rien\u{a0}: la corbeille se vide dans votre explorateur de fichiers.",
     ),
     ("bin_nothing", "Rien pour l’instant."),
     ("bin_entry", "{size}, {ago}, de {folder}"),
     (
         "bin_unreadable",
-        "Impossible de lire la liste de ce que Gigas a déplacé\u{a0}: {error}. La corbeille du système a toujours tout.",
+        "Gigas ne peut pas lire la liste de ce qu’il a déplacé. {error} La corbeille du système a toujours tout. Pour commencer une nouvelle liste, renommez {path}.",
     ),
     ("open_bin", "Ouvrir la corbeille du système"),
     ("put_back", "Remettre"),
     (
         "was_put_back_one",
-        "{n} élément est revenu à sa place. Relisez pour le revoir ici.",
+        "{n} élément est revenu à sa place. Choisissez «\u{a0}Analyser à nouveau\u{a0}» pour le revoir ici.",
     ),
     (
         "was_put_back_many",
-        "{n} éléments sont revenus à leur place. Relisez pour les revoir ici.",
+        "{n} éléments sont revenus à leur place. Choisissez «\u{a0}Analyser à nouveau\u{a0}» pour les revoir ici.",
     ),
     (
         "put_back_not_done",
@@ -173,22 +193,27 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("start_title", "Par où commencer\u{a0}?"),
     (
         "start_desc",
-        "Gigas lit les dossiers sans rien changer, puis montre ce qui prend la place et ce qui a grossi.",
+        "Gigas analyse les dossiers sans rien y changer, puis montre ce qui prend la place et ce qui a grossi.",
     ),
-    ("analyse_home", "Lire mon dossier personnel"),
+    ("analyse_home", "Analyser mon dossier personnel"),
     ("or_a_disk", "ou un disque entier"),
+    (
+        "or_a_disk_of_the_circle",
+        "ou un disque (anneau extérieur\u{a0}: utilisé)",
+    ),
     ("listing_disks", "Recherche des disques…"),
     ("no_disk", "Aucun disque trouvé. Choisissez un dossier."),
     ("disk_space", "{used} utilisés, {free} libres, {format}"),
     ("choose_folder", "Choisir un dossier…"),
+    ("last_folder", "Dernier dossier\u{a0}: {path}"),
     ("pick_folder", "Choisir un dossier"),
     ("no_home_title", "Pas de dossier personnel"),
     (
         "no_home",
-        "Ce système ne donne pas de dossier personnel à Gigas. Gigas ne saurait pas quoi protéger, il ne lit donc rien.",
+        "Ce système ne donne pas de dossier personnel à Gigas. Gigas ne saurait pas quoi protéger, il n’analyse donc rien.",
     ),
     // The analysis
-    ("reading_title", "Lecture…"),
+    ("reading_title", "Analyse en cours…"),
     ("closed_folders_one", "{n} dossier illisible"),
     ("closed_folders_many", "{n} dossiers illisibles"),
     ("failed_title", "Ça n’a pas marché"),
@@ -196,11 +221,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("choose_other", "Choisir autre chose"),
     (
         "scan_died",
-        "L’analyse s’est arrêtée sans donner de raison. Relancez-la.",
+        "L’analyse s’est arrêtée sans donner de raison. Recommencez.",
     ),
     (
         "open_failed",
-        "Le gestionnaire de fichiers ne s’est pas ouvert\u{a0}: {error}",
+        "L’explorateur de fichiers ne s’est pas ouvert. {error}",
     ),
     ("dismiss", "OK"),
     // Sizes and dates
@@ -277,24 +302,45 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     // Analysis
     ("scan_cancelled", "L’analyse a été annulée."),
     (
+        "problem_not_allowed",
+        "Vous n’avez pas le droit d’y accéder.",
+    ),
+    (
+        "problem_disk_full",
+        "Le disque est plein. Libérez un peu de place, par exemple en vidant la corbeille.",
+    ),
+    ("problem_read_only", "Ce disque est en lecture seule."),
+    ("problem_gone", "Il n’est plus là."),
+    (
+        "problem_path_too_long",
+        "Son chemin est trop long pour ce système.",
+    ),
+    (
+        "problem_disk_away",
+        "Le disque ne répond pas. Il a peut-être été débranché.",
+    ),
+    ("problem_damaged", "Le fichier est abîmé."),
+    ("problem_not_supported", "Ce disque ne le permet pas."),
+    ("problem_other", "Réponse du système\u{a0}: {error}."),
+    (
         "scan_not_a_folder",
         "Ce n’est pas un dossier. Choisissez un dossier ou un disque.",
     ),
     (
         "scan_root_unreadable",
-        "Impossible d’ouvrir ce dossier\u{a0}: {error}",
+        "{error} Choisissez un autre dossier, ou vérifiez ses droits d’accès et son disque.",
     ),
     (
         "scan_stopped",
-        "L’analyse s’est arrêtée avant la fin. Relancez-la. Raison\u{a0}: {error}",
+        "L’analyse s’est arrêtée avant la fin. {error} Recommencez.",
     ),
     (
         "history_unreadable",
-        "Impossible de lire les tailles passées, la croissance n’est donc pas affichée. Pour repartir de zéro, supprimez {path}. Raison\u{a0}: {error}",
+        "Les tailles passées sont illisibles, la croissance n’est donc pas affichée. {error} Pour repartir de zéro, supprimez {path}.",
     ),
     (
         "history_not_saved",
-        "Impossible d’enregistrer les tailles de cette analyse dans {path}, la prochaine n’affichera donc pas la croissance. Raison\u{a0}: {error}",
+        "Les tailles de cette analyse ne sont pas enregistrées, la prochaine n’affichera donc pas la croissance. {error} Elles vont dans {path}.",
     ),
     // Known caches
     ("cache_cargo_target", "Compilations Rust"),
@@ -371,8 +417,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "Le dépôt Git {path} a des commits qu’aucun serveur n’a.",
     ),
     (
+        "refusal_git_tagged",
+        "Dans le dépôt Git {path}, seule une étiquette garde certains commits. Git ne dit pas si un serveur les a.",
+    ),
+    (
         "refusal_git_unknown",
-        "Git ne peut pas dire si {path} contient du travail non enregistré. Git est peut-être absent, ou le dépôt abîmé.",
+        "Git ne peut pas dire si {path} contient du travail qui n’existe que là. Regardez vous-même, par exemple avec «\u{a0}git status\u{a0}».",
     ),
     (
         "refusal_git_store",
@@ -389,11 +439,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("refusal_missing", "Il n’est plus là."),
     (
         "refusal_changed",
-        "Il a changé depuis l’analyse. Relancez l’analyse.",
+        "Il a changé depuis l’analyse. Choisissez «\u{a0}Analyser à nouveau\u{a0}».",
     ),
     (
         "refusal_not_a_cache",
-        "Il ne ressemble plus à un cache. Relancez l’analyse.",
+        "Il ne ressemble plus à un cache. Choisissez «\u{a0}Analyser à nouveau\u{a0}».",
     ),
     (
         "refusal_in_use",
@@ -405,11 +455,15 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "refusal_no_bin",
-        "La corbeille de ce disque ne l’accepte pas, il est resté en place\u{a0}: {error}",
+        "La corbeille de ce disque ne le prend pas, il est donc resté en place. {error}",
     ),
     (
         "refusal_no_journal",
-        "Gigas ne peut pas écrire sa liste des éléments déplacés, il a donc tout laissé en place\u{a0}: {error}",
+        "Gigas ne peut pas écrire sa liste des éléments déplacés, il a donc tout laissé en place. {error}",
+    ),
+    (
+        "refusal_journal_damaged",
+        "La liste de ce que Gigas a déplacé est abîmée, il ne pourrait donc pas remettre ceci en place. Pour commencer une nouvelle liste, renommez {path}.",
     ),
     ("refusal_cancelled", "Annulé avant le déplacement."),
     // Putting back
@@ -428,7 +482,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "put_back_failed",
-        "Impossible de le remettre en place\u{a0}: {error}",
+        "Impossible de le remettre en place. {error}",
     ),
     // The user's list of protected folders
     (
@@ -438,6 +492,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "protection_not_a_folder",
         "Cette ligne doit nommer un dossier ou un fichier. Un disque entier ou un chemin avec .. n’est pas accepté.",
+    ),
+    (
+        "protection_not_writable",
+        "Le nom de ce dossier ne peut pas s’écrire dans la liste. Renommez-le, ou protégez le dossier qui le contient.",
     ),
     // Preferences, beyond the shared Colony labels
     ("preferences_cat_protection", "Protection"),
@@ -463,11 +521,22 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "protection_lost",
-        "Vos préférences sont illisibles, Gigas ne sait donc pas ce que vous protégez. Vérifiez Préférences, Protection, puis redémarrez Gigas.",
+        "Vos préférences étaient abîmées, et votre liste de dossiers protégés est perdue avec elles. Rien ne va à la corbeille tant que vous n’avez pas confirmé la liste dans Préférences, Protection.",
     ),
+    (
+        "protection_lost_file",
+        "L’ancien fichier est gardé ici\u{a0}: {path}",
+    ),
+    ("protection_complete", "Ma liste est complète"),
     ("preferences_section_shortcuts", "Raccourcis clavier"),
     ("keys_arrows", "Flèches"),
     ("shortcut_arrows", "Se déplacer dans le cercle ou la liste"),
+    ("keys_pages", "Page préc. / suiv."),
+    ("shortcut_pages", "Avancer plus vite dans une liste"),
+    ("keys_ends", "Début, Fin"),
+    ("shortcut_ends", "Aller au début ou à la fin d’une liste"),
+    ("keys_tab", "Tab"),
+    ("shortcut_tab", "Passer d’un bouton à l’autre"),
     ("keys_enter", "Entrée"),
     ("shortcut_enter", "Entrer dans le dossier choisi"),
     ("keys_backspace", "Retour arrière"),
@@ -490,11 +559,16 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("keys_letters_bin", "B"),
     ("shortcut_bin", "La corbeille"),
     ("keys_open", "Ctrl+O"),
-    ("shortcut_open", "Ouvrir dans le gestionnaire de fichiers"),
+    (
+        "shortcut_open",
+        "Ouvrir le dossier choisi dans l’explorateur de fichiers",
+    ),
     ("keys_preferences", "Ctrl+virgule"),
     ("shortcut_preferences", "Préférences"),
     ("keys_again", "F5"),
-    ("shortcut_again", "Relire"),
+    ("shortcut_again", "Analyser à nouveau"),
+    ("keys_escape", "Échap"),
+    ("shortcut_escape", "Fermer ou annuler"),
     ("preferences_section_language", "Langue"),
     (
         "preferences_language_desc",
@@ -533,10 +607,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "preferences_save_failed",
-        "Impossible d’enregistrer les préférences\u{a0}: {error}",
+        "Votre changement n’est pas enregistré et sera perdu à la fermeture. {error}",
     ),
     (
         "preferences_load_failed",
-        "Impossible de lire les préférences enregistrées, les valeurs par défaut sont utilisées\u{a0}: {error}",
+        "Vos préférences sont illisibles, les valeurs par défaut sont donc utilisées. {error} Rien ne va à la corbeille tant que vous n’avez pas confirmé votre liste de dossiers protégés dans Préférences, Protection.",
     ),
 ];

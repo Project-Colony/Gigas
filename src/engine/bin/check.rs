@@ -8,11 +8,12 @@ use crate::engine::in_use;
 use crate::engine::places::Places;
 use crate::engine::protection::Protection;
 use crate::engine::scan::{self, Mark, Request, Scan, ScanError};
+use crate::engine::storage::open_normal;
 use crate::engine::tree::{Kind, NodeId, Tree};
 use std::ffi::OsStr;
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Something the user picked in an analysis.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,6 +57,15 @@ pub fn check(
     guard: &Guard,
     cancelled: &AtomicBool,
 ) -> Result<Locks, Refusal> {
+    let answer = ask(candidate, guard, cancelled);
+    // Git does not end by itself then, and its answer says nothing.
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(Refusal::Cancelled);
+    }
+    answer
+}
+
+fn ask(candidate: &Candidate, guard: &Guard, cancelled: &AtomicBool) -> Result<Locks, Refusal> {
     let path = &candidate.path;
     if let Some(reason) = guard.protection.reason(path) {
         return Err(Refusal::Protected(reason));
@@ -63,11 +73,39 @@ pub fn check(
     if path.components().any(|part| part.as_os_str() == ".git") {
         return Err(Refusal::GitStore);
     }
-    if let Some(repository) = path.ancestors().skip(1).find(|folder| is_restic(folder)) {
-        return Err(Refusal::Backup(repository.to_path_buf()));
+    for folder in path.ancestors().skip(1) {
+        if is_restic(folder) {
+            return Err(Refusal::Backup(folder.to_path_buf()));
+        }
+        if git::is_bare(folder) {
+            return Err(Refusal::GitStore);
+        }
     }
     can_leave_its_folder(path)?;
 
+    let scan = read_again(candidate, cancelled)?;
+    if let Some(rule) = candidate.rule
+        && !rule.is_proven(path, &guard.places)
+    {
+        return Err(Refusal::NotACache);
+    }
+
+    holds_nothing_unique(&scan, candidate, cancelled)?;
+    let around = git::work_around(path, &guard.places.home, cancelled);
+    if let Some((repository, work)) = around {
+        return Err(Refusal::Git(repository, work));
+    }
+
+    let locks = lock(&scan, candidate, &guard.places)?;
+    match in_use::program_using(path) {
+        Some(program) => Err(Refusal::InUse(program)),
+        None => Ok(locks),
+    }
+}
+
+/// Reads the candidate again, which must be what the analysis saw.
+pub fn read_again(candidate: &Candidate, cancelled: &AtomicBool) -> Result<Scan, Refusal> {
+    let path = &candidate.path;
     let scan =
         scan::scan(&Request::folder(path), cancelled, |_| ()).map_err(|error| match error {
             ScanError::Cancelled => Refusal::Cancelled,
@@ -88,22 +126,7 @@ pub fn check(
     if tree.node(tree.root()).seal != candidate.seal {
         return Err(Refusal::Changed);
     }
-    if let Some(rule) = candidate.rule
-        && !rule.is_proven(path, &guard.places)
-    {
-        return Err(Refusal::NotACache);
-    }
-
-    holds_nothing_unique(&scan, candidate)?;
-    if let Some((repository, work)) = git::work_around(path) {
-        return Err(Refusal::Git(repository, work));
-    }
-
-    let locks = lock(&scan, candidate, &guard.places)?;
-    match in_use::program_using(path) {
-        Some(program) => Err(Refusal::InUse(program)),
-        None => Ok(locks),
-    }
+    Ok(scan)
 }
 
 /// The folder around an entry decides whether it can be renamed away.
@@ -130,7 +153,11 @@ fn can_leave_its_folder(path: &Path) -> Result<(), Refusal> {
 }
 
 /// Refuses vaults, backups, and repositories with work that is only there.
-fn holds_nothing_unique(scan: &Scan, candidate: &Candidate) -> Result<(), Refusal> {
+fn holds_nothing_unique(
+    scan: &Scan,
+    candidate: &Candidate,
+    cancelled: &AtomicBool,
+) -> Result<(), Refusal> {
     let top = &candidate.path;
     for (mark, node) in &scan.marks {
         let folder = scan.tree.path(*node);
@@ -141,11 +168,11 @@ fn holds_nothing_unique(scan: &Scan, candidate: &Candidate) -> Result<(), Refusa
             (Mark::Git | Mark::Head, Some(Rule::Uv)) => None,
             // The sources in a package's folder come from its PKGBUILD.
             (Mark::Git, Some(Rule::Paru | Rule::Yay)) => (folder == *top)
-                .then(|| git::work_in_package(&folder))
+                .then(|| git::work_in_package(&folder, cancelled))
                 .flatten(),
             (Mark::Head, Some(Rule::Paru | Rule::Yay)) => None,
-            (Mark::Git, _) => git::work_in(&folder, top),
-            (Mark::Head, _) if git::is_bare(&folder) => git::work_in_bare(&folder),
+            (Mark::Git, _) => git::work_in(&folder, top, cancelled),
+            (Mark::Head, _) if git::is_bare(&folder) => git::work_in_bare(&folder, cancelled),
             _ => None,
         };
         if let Some(work) = work {
@@ -182,7 +209,7 @@ fn lock(scan: &Scan, candidate: &Candidate, places: &Places) -> Result<Locks, Re
     }
 
     let mut locks = Vec::new();
-    for file in files.iter().filter_map(|path| File::open(path).ok()) {
+    for file in files.iter().filter_map(|path| open_normal(path).ok()) {
         match file.try_lock() {
             Ok(()) => locks.push(file),
             Err(TryLockError::WouldBlock) => return Err(Refusal::InUse("cargo".into())),

@@ -6,7 +6,7 @@ use crate::engine::bin::{self, Entry};
 use crate::i18n::{t, t_with};
 use crate::ui::Look;
 use crate::ui::controls::{detail, link, one_line, outline, words};
-use crate::ui::rows::Rows;
+use crate::ui::rows::{Heights, Rows};
 use crate::wording;
 use iced::alignment::Vertical;
 use iced::widget::{column, container, row, space};
@@ -21,8 +21,7 @@ pub fn view<'a>(app: &'a App, look: &Look, width: f32, line: usize) -> Element<'
     } else {
         Rows {
             id: SIDE,
-            count: app.bin.len(),
-            height: side_line_height(&look),
+            heights: Heights::Same(app.bin.len(), side_line_height(&look)),
             offset: app.side_offset,
             view: app.window.height,
         }
@@ -53,7 +52,7 @@ fn entry<'a>(
     let name = entry
         .original
         .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        .map_or_else(String::new, wording::visible);
     let folder = entry
         .original
         .parent()

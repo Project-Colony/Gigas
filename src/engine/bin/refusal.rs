@@ -1,8 +1,10 @@
 //! Why something does not go to the bin, or does not come back.
 
 use crate::engine::git::Work;
+use crate::engine::problem::Problem;
 use crate::engine::protection::Reason;
 use crate::i18n::{t, t_with};
+use crate::wording;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,17 +34,21 @@ pub enum Refusal {
     #[cfg_attr(not(unix), allow(dead_code, reason = "Windows says so when it moves"))]
     NotAllowed,
     /// The disk has no bin, or its bin cannot be used.
-    NoBin(String),
-    /// The list of what is in the bin cannot be written, so putting back would
-    /// not work.
-    NoJournal(String),
+    NoBin(Problem),
+    /// The list of what is in the bin, in this file, cannot be read or written:
+    /// putting back would not work.
+    NoJournal(PathBuf, Problem),
+    /// The user's list of protected folders cannot be read.
+    ListLost,
     Cancelled,
+    /// The program stopped before it had an answer.
+    Stopped,
 }
 
 impl Refusal {
     /// The sentence to show, in the active language.
     pub fn message(&self) -> String {
-        let with_path = |key, path: &Path| t_with(key, &[("path", &path.display().to_string())]);
+        let with_path = |key, path: &Path| t_with(key, &[("path", &wording::short(path))]);
         match self {
             Self::Protected(Reason::Home) => t("refusal_home").to_string(),
             Self::Protected(Reason::Colony) => t("refusal_colony").to_string(),
@@ -53,6 +59,7 @@ impl Refusal {
             Self::Backup(path) => with_path("refusal_backup", path),
             Self::Git(path, Work::Uncommitted) => with_path("refusal_git_uncommitted", path),
             Self::Git(path, Work::Unpushed) => with_path("refusal_git_unpushed", path),
+            Self::Git(path, Work::Tagged) => with_path("refusal_git_tagged", path),
             Self::Git(path, Work::Unknown) => with_path("refusal_git_unknown", path),
             Self::GitStore => t("refusal_git_store").to_string(),
             Self::OtherDisk(path) => with_path("refusal_other_disk", path),
@@ -62,10 +69,23 @@ impl Refusal {
             Self::NotACache => t("refusal_not_a_cache").to_string(),
             Self::InUse(program) => t_with("refusal_in_use", &[("program", program)]),
             Self::NotAllowed => t("refusal_not_allowed").to_string(),
-            Self::NoBin(error) => t_with("refusal_no_bin", &[("error", error)]),
-            Self::NoJournal(error) => t_with("refusal_no_journal", &[("error", error)]),
+            Self::NoBin(problem) => t_with("refusal_no_bin", &[("error", &problem.message())]),
+            Self::NoJournal(path, Problem::Damaged) => with_path("refusal_journal_damaged", path),
+            Self::NoJournal(_, problem) => {
+                t_with("refusal_no_journal", &[("error", &problem.message())])
+            }
+            Self::ListLost => t("protection_lost").to_string(),
             Self::Cancelled => t("refusal_cancelled").to_string(),
+            Self::Stopped => t("basket_stopped").to_string(),
         }
+    }
+
+    /// Whether a new analysis can change the answer.
+    pub fn is_outdated(&self) -> bool {
+        matches!(
+            self,
+            Self::Missing | Self::Changed | Self::NotACache | Self::Stopped
+        )
     }
 }
 
@@ -85,7 +105,7 @@ pub enum PutBackError {
     /// This system puts back from its own bin.
     #[cfg(not(unix))]
     UseSystemBin,
-    Failed(String),
+    Failed(Problem),
 }
 
 impl PutBackError {
@@ -97,7 +117,7 @@ impl PutBackError {
             Self::PlaceMoved => t("put_back_place_moved").to_string(),
             #[cfg(not(unix))]
             Self::UseSystemBin => t("put_back_use_system_bin").to_string(),
-            Self::Failed(error) => t_with("put_back_failed", &[("error", error)]),
+            Self::Failed(problem) => t_with("put_back_failed", &[("error", &problem.message())]),
         }
     }
 }
@@ -120,25 +140,29 @@ mod tests {
             Refusal::Backup(path.clone()),
             Refusal::Git(path.clone(), Work::Uncommitted),
             Refusal::Git(path.clone(), Work::Unpushed),
+            Refusal::Git(path.clone(), Work::Tagged),
             Refusal::Git(path.clone(), Work::Unknown),
             Refusal::GitStore,
             Refusal::OtherDisk(path.clone()),
-            Refusal::Unreadable(path),
+            Refusal::Unreadable(path.clone()),
             Refusal::Missing,
             Refusal::Changed,
             Refusal::NotACache,
             Refusal::InUse("cargo".into()),
             Refusal::NotAllowed,
-            Refusal::NoBin("x".into()),
-            Refusal::NoJournal("x".into()),
+            Refusal::NoBin(Problem::NotSupported),
+            Refusal::NoJournal(path.clone(), Problem::DiskFull),
+            Refusal::NoJournal(path, Problem::Damaged),
+            Refusal::ListLost,
             Refusal::Cancelled,
+            Refusal::Stopped,
         ]
         .map(|refusal| refusal.message());
         let put_back = [
             PutBackError::Gone,
             PutBackError::PlaceTaken,
             PutBackError::PlaceMoved,
-            PutBackError::Failed("x".into()),
+            PutBackError::Failed(Problem::DiskFull),
         ]
         .map(|error| error.message());
 

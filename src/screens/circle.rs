@@ -29,6 +29,7 @@ pub fn of_folder<'a>(
     };
     // What can go is lit, the rest of the circle steps back.
     let lit = matches!(app.side, Side::Caches(_)).then(|| explorer.holds_caches());
+    let is_moving = matches!(&app.side, Side::Basket(_));
     let mut calm = 0;
     let arcs: Vec<_> = slices
         .into_iter()
@@ -36,8 +37,15 @@ pub fn of_folder<'a>(
             let grown = explorer.has_grown(slice.what);
             let shade = calm;
             calm += usize::from(slice.ring == 0 && !grown);
+            let is_chosen = explorer.chosen() == Some(slice.what);
+            let hint = match (is_chosen, tree.node(slice.what).is_folder()) {
+                (false, _) => t("hint_choose"),
+                (true, true) => t("hint_enter"),
+                (true, false) => "",
+            };
             Arc {
-                name: tree.name(slice.what).to_string_lossy().into_owned(),
+                hint: if is_moving { "" } else { hint },
+                name: wording::visible(tree.name(slice.what)),
                 size: wording::amount(tree.node(slice.what).size),
                 grown,
                 shade,
@@ -47,7 +55,8 @@ pub fn of_folder<'a>(
         })
         .collect();
 
-    let leader = (popped.is_some() && matches!(app.side, Side::About)).then(|| Leader {
+    let has_leader = popped.is_some() && matches!(app.side, Side::About) && !plan.narrow;
+    let leader = has_leader.then(|| Leader {
         // To the middle of the title and the sentence under it.
         to: Point::new(
             plan.side.x - 14.0 * look.zoom.min(1.5),
@@ -57,7 +66,6 @@ pub fn of_folder<'a>(
             .chosen()
             .is_some_and(|chosen| explorer.has_grown(chosen)),
     });
-    let is_moving = matches!(&app.side, Side::Basket(_));
     Circle {
         look: *look,
         at: plan.circle,

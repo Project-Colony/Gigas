@@ -16,12 +16,14 @@ use crate::engine::background;
 use crate::engine::bin::{self, Entry, Guard, Journal, PutBackError, Refusal};
 use crate::engine::disks::{self, Disk};
 use crate::engine::places::Places;
+use crate::engine::problem::Problem;
 use crate::engine::protection::{BadEntry, Protection};
 use crate::engine::scan::{Progress, Request};
 use crate::engine::tree::NodeId;
 use crate::i18n::{self, t, t_with};
-use crate::preferences::{self, Language, Prefs};
+use crate::preferences::{self, Edit, Language, Prefs};
 use crate::ui::Look;
+use crate::ui::rows::Heights;
 use crate::ui::{focus, rows};
 use crate::{NAME, desktop, screens, wording};
 use basket::{Basket, Phase};
@@ -31,7 +33,7 @@ use explorer::{Explorer, Filter, Stage};
 use iced::keyboard;
 use iced::{Element, Event, Size, Subscription, Task, Theme, window};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -39,6 +41,8 @@ use std::time::Duration;
 /// The names of the lists that the arrows scroll.
 pub const TABLE: &str = "table";
 pub const SIDE: &str = "side";
+/// The Preferences page, which scrolls with the same keys.
+pub const PAGE: &str = "page";
 /// The button that has the keyboard when the confirmation opens.
 pub const CANCEL: &str = "cancel";
 
@@ -50,12 +54,8 @@ pub struct App {
     /// Where preferences are saved. `None` keeps them in memory: in the tests,
     /// and on a system without a configuration folder.
     pub prefs_path: Option<PathBuf>,
-    /// The file could not be read. It is kept under another name when the new
-    /// preferences take its place.
-    prefs_damaged: bool,
-    /// The list of protected folders was in that file: nothing goes to the bin
-    /// until the next start.
-    protection_lost: bool,
+    /// The changes that the disk did not take, to write with the next one.
+    unsaved: Vec<Edit>,
     pub preferences_open: bool,
     /// The selected Preferences category, an index into the category list.
     pub category: usize,
@@ -146,7 +146,9 @@ pub enum Message {
     AddEntry,
     PickEntry,
     EntryPicked(Option<PathBuf>),
-    RemoveEntry(usize),
+    RemoveEntry(String),
+    /// The list is complete again after it was lost.
+    ListIsComplete,
 
     Resized(Size),
     Key(keyboard::Event),
@@ -154,7 +156,7 @@ pub enum Message {
     NoticeExpired(u64),
 
     DisksListed(Vec<Disk>),
-    BinRead(Result<Vec<Entry>, String>),
+    BinRead(Result<Vec<Entry>, Problem>),
     /// Back to the choice of what to analyse.
     Start,
     PickFolder,
@@ -176,11 +178,13 @@ pub enum Message {
     Tick(NodeId),
     TickAll(Vec<NodeId>),
     OpenFolder(PathBuf),
-    Opened(Result<(), String>),
+    Opened(Result<(), Problem>),
 
     /// Back to the explanation of the chosen part.
     CloseSide,
+    /// What can go in the chosen part, or in all that was analysed.
     ShowCaches,
+    ShowAllCaches,
     ShowNotRead,
     ShowBin,
     SideLine(usize),
@@ -206,9 +210,9 @@ impl App {
         let loaded = prefs_path
             .as_deref()
             .map_or(Ok(Prefs::default()), preferences::load);
-        let (prefs, error) = match loaded {
+        let (prefs, problem) = match loaded {
             Ok(prefs) => (prefs, None),
-            Err(error) => (Prefs::default(), Some(error)),
+            Err(problem) => (Prefs::after_a_loss(), Some(problem)),
         };
         // Before the notices below, so they are written in the chosen language.
         prefs.apply();
@@ -219,11 +223,11 @@ impl App {
             Places::of_user(),
             colony_ui::paths::locate::data_dir(NAME).ok(),
         );
-        if let Some(error) = error {
-            tracing::warn!("cannot read the preferences: {error}");
-            app.fail(t_with("preferences_load_failed", &[("error", &error)]));
-            app.prefs_damaged = true;
-            app.protection_lost = true;
+        if let Some(problem) = problem {
+            let reason = problem.message();
+            app.fail(t_with("preferences_load_failed", &[("error", &reason)]));
+        } else if app.prefs.protection_lost {
+            app.fail(t("protection_lost").to_string());
         } else if let Some(entry) = app.bad_entry() {
             app.fail(t_with("protection_entry_ignored", &[("entry", entry)]));
         }
@@ -246,8 +250,7 @@ impl App {
         Self {
             prefs,
             prefs_path,
-            prefs_damaged: false,
-            protection_lost: false,
+            unsaved: Vec::new(),
             preferences_open: false,
             category: 0,
             expanded: HashSet::new(),
@@ -288,33 +291,32 @@ impl App {
                 }
             }
             Message::Preference(change) => {
-                self.prefs.standard.update(change);
-                let saved = self.save_preferences();
+                let saved = self.edit(move |prefs| prefs.standard.update(change));
                 return match change {
                     Change::Theme { .. } if saved => self.tell(t("theme_applied").to_string()),
                     _ => Task::none(),
                 };
             }
             Message::Language(language) => {
-                self.prefs.language = language;
                 i18n::set_locale(language.locale());
-                self.save_preferences();
+                self.edit(move |prefs| prefs.language = language);
             }
             Message::TypeEntry(entry) => {
                 self.entry = entry;
                 self.entry_error = None;
             }
-            Message::AddEntry => self.add_entry(),
+            Message::AddEntry => self.add_entry(None),
             Message::PickEntry => return pick_folder(Message::EntryPicked),
             Message::EntryPicked(Some(folder)) => {
                 self.entry = folder.display().to_string();
-                self.add_entry();
+                self.add_entry(Some(&folder));
             }
-            Message::RemoveEntry(index) => {
-                if index < self.prefs.protected.len() {
-                    self.prefs.protected.remove(index);
-                    self.save_preferences();
-                    self.protect();
+            Message::RemoveEntry(entry) => {
+                self.edit(move |prefs| prefs.protected.retain(|own| *own != entry));
+            }
+            Message::ListIsComplete => {
+                if self.edit(|prefs| prefs.protection_lost = false) {
+                    self.notice = None;
                 }
             }
 
@@ -338,8 +340,15 @@ impl App {
                     *line = (*line).min(self.bin.len().saturating_sub(1));
                 }
             }
-            Message::BinRead(Err(error)) => {
-                self.fail(t_with("bin_unreadable", &[("error", &error)]));
+            Message::BinRead(Err(problem)) => {
+                let file = self.journal().map(|journal| wording::short(journal.file()));
+                self.fail(t_with(
+                    "bin_unreadable",
+                    &[
+                        ("path", &file.unwrap_or_default()),
+                        ("error", &problem.message()),
+                    ],
+                ));
             }
             Message::Start => {
                 self.side = Side::About;
@@ -352,8 +361,8 @@ impl App {
             }
             Message::PickFolder => return pick_folder(Message::FolderPicked),
             Message::FolderPicked(Some(folder)) => {
-                self.prefs.last_folder = Some(folder.clone());
-                self.save_preferences();
+                let last = folder.clone();
+                self.edit(move |prefs| prefs.last_folder = Some(last.clone()));
                 return self.analyse(Request::folder(folder));
             }
             Message::FolderPicked(None) | Message::EntryPicked(None) => {}
@@ -421,19 +430,25 @@ impl App {
             Message::OpenFolder(path) => {
                 return Task::run(
                     background::run(move |send| {
-                        send(desktop::show(&path).map_err(|error| error.to_string()));
+                        send(desktop::show(&path).map_err(Problem::from));
                     }),
                     Message::Opened,
                 );
             }
             Message::Opened(Ok(())) => {}
-            Message::Opened(Err(error)) => {
-                self.fail(t_with("open_failed", &[("error", &error)]));
+            Message::Opened(Err(problem)) => {
+                self.fail(t_with("open_failed", &[("error", &problem.message())]));
             }
 
             Message::CloseSide => self.close_side(),
             Message::ShowCaches => {
-                self.explore(Explorer::list_caches);
+                self.explore(|explorer| {
+                    explorer.list_caches(explorer.chosen().unwrap_or(explorer.folder()));
+                });
+                self.open_side(Side::Caches(0));
+            }
+            Message::ShowAllCaches => {
+                self.explore(|explorer| explorer.list_caches(explorer.tree().root()));
                 self.open_side(Side::Caches(0));
             }
             Message::ShowNotRead => self.open_side(Side::NotRead(0)),
@@ -474,7 +489,7 @@ impl App {
                 if let Some(basket) = self.basket(number)
                     && basket.waiting() > 0
                 {
-                    basket.ended(t("basket_stopped"));
+                    basket.ended();
                     self.count_gain();
                 }
             }
@@ -487,7 +502,7 @@ impl App {
                 let data = places.data.clone();
                 return Task::run(
                     background::run(move |send| {
-                        send(desktop::show_bin(&data).map_err(|error| error.to_string()));
+                        send(desktop::show_bin(&data).map_err(Problem::from));
                     }),
                     Message::Opened,
                 );
@@ -523,28 +538,58 @@ impl App {
         });
     }
 
-    /// Writes the preferences after a change; there is no Save button. A
-    /// failure is shown, and the change still applies until the window closes.
-    fn save_preferences(&mut self) -> bool {
-        let Some(path) = &self.prefs_path else {
-            return true;
-        };
-        if self.prefs_damaged {
-            let kept = path.with_extension("damaged.json");
-            if let Err(error) = std::fs::rename(path, &kept) {
-                tracing::warn!("cannot keep the damaged preferences: {error}");
+    /// Changes the preferences and writes them at once; there is no Save
+    /// button. A failure is shown, and the change still applies until the window
+    /// closes.
+    fn edit(&mut self, edit: impl Fn(&mut Prefs) + 'static) -> bool {
+        let before = self.prefs.protected.clone();
+        let saved = if let Some(path) = &self.prefs_path {
+            self.unsaved.push(Box::new(edit));
+            match preferences::edit(path, &self.unsaved) {
+                Ok(prefs) => {
+                    self.unsaved.clear();
+                    // With what another window changed.
+                    prefs.apply();
+                    self.prefs = prefs;
+                    true
+                }
+                Err(error) => {
+                    tracing::warn!("cannot save the preferences: {error}");
+                    if let Some(edit) = self.unsaved.last() {
+                        edit(&mut self.prefs);
+                    }
+                    let reason = Problem::from(error).message();
+                    self.fail(t_with("preferences_save_failed", &[("error", &reason)]));
+                    false
+                }
             }
-            self.prefs_damaged = false;
+        } else {
+            edit(&mut self.prefs);
+            true
+        };
+        if self.prefs.protected != before {
+            self.protect();
         }
-        let saved = preferences::save(path, &self.prefs);
-        if let Err(error) = &saved {
-            tracing::warn!("cannot save the preferences: {error}");
-            self.fail(t_with(
-                "preferences_save_failed",
-                &[("error", &error.to_string())],
-            ));
+        saved
+    }
+
+    /// Takes in what another window wrote about the protected folders.
+    fn read_protected(&mut self) {
+        let Some(path) = &self.prefs_path else {
+            return;
+        };
+        let Ok(mut saved) = preferences::load(path) else {
+            self.prefs.protection_lost = true;
+            return;
+        };
+        for edit in &self.unsaved {
+            edit(&mut saved);
         }
-        saved.is_ok()
+        self.prefs.protection_lost = saved.protection_lost;
+        if self.prefs.protected != saved.protected {
+            self.prefs.protected = saved.protected;
+            self.protect();
+        }
     }
 
     /// An entry of the user's list that protects nothing.
@@ -554,7 +599,9 @@ impl App {
         entries.find(|entry| Protection::check_entry(entry, home).is_err())
     }
 
-    fn add_entry(&mut self) {
+    /// `picked` is the folder that the entry has to protect, when the user did
+    /// not type it.
+    fn add_entry(&mut self, picked: Option<&Path>) {
         let Some(places) = &self.places else {
             return;
         };
@@ -562,17 +609,25 @@ impl App {
         if entry.is_empty() {
             return;
         }
-        match Protection::check_entry(&entry, &places.home) {
-            Ok(()) => {
-                if !self.prefs.protected.contains(&entry) {
-                    self.prefs.protected.push(entry);
-                    self.save_preferences();
-                    self.protect();
-                }
-                self.entry.clear();
-                self.entry_error = None;
+        let covers = |folder: &Path| {
+            let rules = Protection::new(places, std::slice::from_ref(&entry));
+            rules.reason(folder).is_some()
+        };
+        let checked = Protection::check_entry(&entry, &places.home).and_then(|()| {
+            if picked.is_none_or(covers) {
+                Ok(())
+            } else {
+                Err(BadEntry::Unwritable)
             }
-            Err(error) => self.entry_error = Some(error),
+        });
+        self.entry_error = checked.err();
+        if checked.is_ok() {
+            self.entry.clear();
+            self.edit(move |prefs| {
+                if !prefs.protected.contains(&entry) {
+                    prefs.protected.push(entry.clone());
+                }
+            });
         }
     }
 
@@ -603,6 +658,25 @@ impl App {
         })
     }
 
+    /// The same, read again from the file each time.
+    fn guards(&self) -> Option<impl bin::Guards + use<>> {
+        let places = self.places.clone()?;
+        let path = self.prefs_path.clone();
+        let known = self.prefs.protected.clone();
+        Some(move || {
+            let saved = path
+                .as_deref()
+                .map_or(Ok(Prefs::default()), preferences::load);
+            let saved = saved.ok().filter(|saved| !saved.protection_lost);
+            let mut own = saved.ok_or(Refusal::ListLost)?.protected;
+            own.extend(known.iter().cloned());
+            Ok(Guard {
+                protection: Protection::new(&places, &own),
+                places: places.clone(),
+            })
+        })
+    }
+
     fn journal(&self) -> Option<Journal> {
         Some(Journal::new(self.data.as_ref()?.join("bin.json")))
     }
@@ -613,7 +687,7 @@ impl App {
         };
         Task::run(
             background::run(move |send| {
-                send(journal.in_bin().map_err(|error| error.to_string()));
+                send(journal.in_bin().map_err(Problem::from));
             }),
             Message::BinRead,
         )
@@ -778,16 +852,17 @@ impl App {
     }
 
     fn ask_to_move(&mut self) -> Task<Message> {
-        let (Some(guard), Screen::Ready(explorer)) = (self.guard(), &self.screen) else {
-            return Task::none();
-        };
         if self.is_moving() {
             return Task::none();
         }
-        if self.protection_lost {
+        self.read_protected();
+        if self.prefs.protection_lost {
             self.fail(t("protection_lost").to_string());
             return Task::none();
         }
+        let (Some(guards), Screen::Ready(explorer)) = (self.guards(), &self.screen) else {
+            return Task::none();
+        };
         let wanted: Vec<_> = bin::outermost(explorer.wanted())
             .into_iter()
             .filter_map(|candidate| {
@@ -801,7 +876,7 @@ impl App {
         self.number += 1;
         let number = self.number;
         let basket = Basket::new(number, wanted);
-        let answers = bin::review_all(basket.candidates(), guard, Arc::clone(&basket.cancelled));
+        let answers = bin::review_all(basket.candidates(), guards, Arc::clone(&basket.cancelled));
         self.side = Side::Basket(basket);
         self.side_offset = 0.0;
         Task::batch([
@@ -820,7 +895,7 @@ impl App {
     }
 
     fn move_basket(&mut self) -> Task<Message> {
-        let (Some(guard), Some(journal)) = (self.guard(), self.journal()) else {
+        let (Some(guards), Some(journal)) = (self.guards(), self.journal()) else {
             return Task::none();
         };
         let Side::Basket(basket) = &mut self.side else {
@@ -831,7 +906,7 @@ impl App {
         }
         let number = basket.number;
         let cancelled = Arc::clone(&basket.cancelled);
-        let answers = bin::move_all(basket.send(), guard, journal, cancelled);
+        let answers = bin::move_all(basket.send(), guards, journal, cancelled);
         Task::run(answers, move |(position, answer)| {
             Message::Moved(number, position, answer)
         })
@@ -865,7 +940,7 @@ impl App {
             self.fail(t_with(
                 "put_back_not_done",
                 &[
-                    ("path", &path.display().to_string()),
+                    ("path", &wording::short(path)),
                     ("reason", &error.message()),
                 ],
             ));
@@ -884,7 +959,7 @@ impl App {
                 Some(line) => {
                     let look = Look::current(self.window);
                     let height = screens::list::line_height(&look, explorer.stage);
-                    rows::reveal(TABLE, line, height)
+                    rows::reveal(TABLE, Heights::Same(line + 1, height).place(line))
                 }
                 None => Task::none(),
             },

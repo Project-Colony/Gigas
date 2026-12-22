@@ -2,17 +2,18 @@
 //! arrows move in the circle or in the list on screen.
 
 use super::explorer::{CacheLine, Stage, Step};
-use super::{App, Message, SIDE, Screen, Side};
+use super::{App, Message, PAGE, SIDE, Screen, Side};
 use crate::engine::bin;
 use crate::engine::scan::Request;
 use crate::screens;
+use crate::ui::rows::Heights;
 use crate::ui::{Look, Plan, focus, rows};
 use iced::Task;
 use iced::keyboard::key::{Code, Physical};
 use iced::keyboard::{Event, Key, Modifiers, key::Named};
 
 /// Lines that Page up and Page down go over.
-const PAGE: usize = 10;
+const PAGE_LINES: usize = 10;
 
 impl App {
     pub(super) fn key(&mut self, event: Event) -> Task<Message> {
@@ -34,7 +35,10 @@ impl App {
             _ => {}
         }
         if self.preferences_open {
-            return Task::none();
+            return match key {
+                Key::Named(key) => self.scroll(PAGE, key),
+                _ => Task::none(),
+            };
         }
         if modifiers.command() {
             return match key.as_ref() {
@@ -50,11 +54,16 @@ impl App {
             Key::Named(key) => match &self.side {
                 Side::About => self.key_in_main(key),
                 Side::Caches(_) | Side::NotRead(_) | Side::Bin(_) => self.key_in_side(key),
-                Side::Basket(_) => Task::none(),
+                // The whole list is there to be read before the answer.
+                Side::Basket(_) => self.scroll(SIDE, key),
             },
             Key::Character(letter) => self.letter(letter, physical_key),
             Key::Unidentified => Task::none(),
         }
+    }
+
+    fn scroll(&self, area: &'static str, key: Named) -> Task<Message> {
+        rows::scroll_with(area, key, self.window.height * 0.5).unwrap_or_else(Task::none)
     }
 
     /// Escape closes one thing at a time.
@@ -82,7 +91,7 @@ impl App {
     /// has no room.
     fn home_stage(&self) -> Stage {
         let look = Look::current(self.window);
-        if Plan::new(self.window, &look, false).circle_fits {
+        if Plan::new(screens::page_size(self), &look, false).circle_fits {
             Stage::Circle
         } else {
             Stage::List
@@ -155,8 +164,8 @@ impl App {
             (Named::ArrowLeft, true) | (Named::ArrowUp, false) => Some((Step::Previous, 1)),
             (Named::ArrowUp, true) | (Named::Home, false) => Some((Step::Outwards, 1)),
             (Named::ArrowDown, true) | (Named::End, false) => Some((Step::Inwards, 1)),
-            (Named::PageDown, false) => Some((Step::Next, PAGE)),
-            (Named::PageUp, false) => Some((Step::Previous, PAGE)),
+            (Named::PageDown, false) => Some((Step::Next, PAGE_LINES)),
+            (Named::PageUp, false) => Some((Step::Previous, PAGE_LINES)),
             _ => None,
         };
         if let Some((step, times)) = step {
@@ -196,8 +205,8 @@ impl App {
         let next = match key {
             Named::ArrowDown => line.saturating_add(1),
             Named::ArrowUp => line.saturating_sub(1),
-            Named::PageDown => line.saturating_add(PAGE),
-            Named::PageUp => line.saturating_sub(PAGE),
+            Named::PageDown => line.saturating_add(PAGE_LINES),
+            Named::PageUp => line.saturating_sub(PAGE_LINES),
             Named::Home => 0,
             Named::End => last,
             _ => return self.act_in_side(key),
@@ -205,7 +214,14 @@ impl App {
         *line = next.min(last);
         let line = *line;
         let look = Look::current(self.window);
-        rows::reveal(SIDE, line, screens::side_line_height(&look))
+        let width = Plan::new(screens::page_size(self), &look, true).side.width;
+        let heights = match (&self.side, &self.screen) {
+            (Side::Caches(_), Screen::Ready(explorer)) => {
+                screens::caches::heights(self, explorer, &look, width)
+            }
+            _ => Heights::Same(count, screens::side_line_height(&look)),
+        };
+        rows::reveal(SIDE, heights.place(line))
     }
 
     fn act_in_side(&mut self, key: Named) -> Task<Message> {

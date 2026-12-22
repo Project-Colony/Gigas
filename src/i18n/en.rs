@@ -12,13 +12,16 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("unknown_argument", "Unknown argument: {arg}"),
     // Under the name
-    ("analysed_today", "Read at {time}"),
-    ("analysed", "Read {day} at {time}"),
+    ("analysed_today", "Analysed at {time}"),
+    ("analysed", "Analysed {day} at {time}"),
     ("not_read_one", "{n} folder left out"),
     ("not_read_many", "{n} folders left out"),
     ("home_folder", "Home folder"),
     // The circle
     ("hint_up", "click: go up"),
+    ("hint_choose", "click: choose"),
+    ("hint_enter", "click: go in"),
+    ("hint_analyse", "click: analyse"),
     ("hint_list", "click: list"),
     ("hint_cancel", "click: cancel"),
     ("small_parts_one", "{n} small item"),
@@ -27,7 +30,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("show_circle", "Circle"),
     ("show_list", "List"),
     ("show_large", "Large files"),
-    ("analyse_again", "Read again"),
+    ("analyse_again", "Analyse again"),
     // The call-out
     ("has_grown", "took {size} {span}"),
     ("has_shrunk", "gave back {size} {span}"),
@@ -42,12 +45,13 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("inside", "in {folder}"),
     ("changed", "Last change: {ago}."),
     ("changed_short", "changed {ago}"),
-    ("is_a_file", "This is a file."),
-    ("is_protected", "It stays where it is."),
+    ("modified_on", "Changed on {day}."),
+    ("that_is", "That was {ago}."),
+    ("is_protected", "Protected, so it never goes to the bin."),
     ("other_disk", "Another disk is shown here."),
     (
         "other_disk_after",
-        "It was not read, so it counts for nothing.",
+        "It was not analysed, so it counts for nothing.",
     ),
     ("subvolume", "A btrfs subvolume starts here."),
     ("shared_file", "This file has other names elsewhere."),
@@ -61,17 +65,21 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("nothing_here", "Nothing to choose"),
     ("folder_is_empty", "This folder is empty."),
-    ("only_small_files", "It only holds {files}, {size} in all."),
+    (
+        "only_small_files",
+        "This folder only holds {files}, {size} in all.",
+    ),
     ("see_what_can_go", "See what can go"),
-    ("read_too", "Read it too"),
+    ("read_too", "Analyse it too"),
     ("enter", "Go in"),
-    ("open_folder", "Open"),
+    ("open_folder", "File manager"),
+    ("open_its_folder", "Open its folder"),
     ("move_to_bin", "Move to the bin"),
     ("move_to_bin_ask", "Move to the bin…"),
     // The lists
     ("go_up", "Go up"),
     ("new", "new"),
-    ("not_counted", "not read"),
+    ("not_counted", "left out"),
     ("small_files_one", "{n} small file"),
     ("small_files_many", "{n} small files"),
     ("files_one", "{n} file"),
@@ -80,21 +88,29 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("folders_many", "{n} folders"),
     ("at_least", "from {size}"),
     ("age_any", "Any age"),
-    ("age_six_months", "6 months unchanged"),
+    ("age_six_months", "Unchanged for 6 months"),
     ("age_one_year", "1 year"),
     ("age_two_years", "2 years"),
-    ("no_large_file", "No file matches."),
+    ("no_large_file", "No file takes {size} or more."),
+    (
+        "no_old_file",
+        "No file of {size} or more has been unchanged for so long.",
+    ),
+    ("reset_filters", "Reset the filters"),
     ("ticked_one", "{n} ticked"),
     ("ticked_many", "{n} ticked"),
     ("ticked_at_most", "{count}, {size} at most"),
     ("nothing_ticked", "Nothing is ticked."),
     // What can go
     ("what_can_go", "What can go"),
+    ("what_can_go_in", "What can go from {folder}"),
     (
         "nothing_ticked_first",
         "Tick what you no longer need. Everything goes through the bin.",
     ),
-    ("no_cache", "No known cache here."),
+    ("no_cache_here", "No known cache here."),
+    ("no_cache", "No known cache in {folder}."),
+    ("see_all_caches", "Look in the whole analysis"),
     ("caches_kept_one", "{n} protected folder"),
     ("caches_kept_many", "{n} protected folders"),
     ("caches_kept_size", "{count} not listed, {size}."),
@@ -112,10 +128,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "frees_at_most",
         "{files}. {size} at most come back when the bin is emptied.",
     ),
-    (
-        "nothing_can_go",
-        "Nothing here can go. The reasons are below.",
-    ),
+    ("nothing_can_go", "Nothing can go"),
+    ("nothing_moved", "Nothing moved"),
+    ("reasons_below", "The reasons are below."),
+    ("stay_one", "{n} stays in place."),
+    ("stay_many", "{n} stay in place."),
     ("size_and_files", "{size}, {files}"),
     ("cancel", "Cancel"),
     ("move_items_one", "Move {n} item"),
@@ -134,12 +151,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("close", "Close"),
     (
         "basket_stopped",
-        "Gigas stopped before it. Analyse again to see where it is.",
+        "Gigas stopped before it. Choose “Analyse again” to see where it is.",
     ),
     // The bin
     ("bin", "Bin"),
-    ("bin_empty", "nothing from Gigas"),
-    ("bin_holds", "{size}, all recoverable"),
+    ("bin_empty", "Gigas put nothing in it"),
+    ("bin_holds", "{size} from Gigas, recoverable"),
     ("bin_short", "Bin: {size}"),
     (
         "bin_desc",
@@ -149,17 +166,17 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("bin_entry", "{size}, {ago}, from {folder}"),
     (
         "bin_unreadable",
-        "The list of what Gigas moved cannot be read: {error}. The system’s bin still has everything.",
+        "Gigas cannot read the list of what it moved. {error} The system’s bin still has everything. To start a new list, rename {path}.",
     ),
     ("open_bin", "Open the system’s bin"),
     ("put_back", "Put back"),
     (
         "was_put_back_one",
-        "{n} item is back in its place. Read again to see it here.",
+        "{n} item is back in its place. Choose “Analyse again” to see it here.",
     ),
     (
         "was_put_back_many",
-        "{n} items are back in their place. Read again to see them here.",
+        "{n} items are back in their place. Choose “Analyse again” to see them here.",
     ),
     ("put_back_not_done", "{path} stays in the bin. {reason}"),
     // The start
@@ -168,22 +185,27 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("start_title", "Where to start?"),
     (
         "start_desc",
-        "Gigas reads folders without changing them, then shows what takes the space and what grew.",
+        "Gigas analyses folders without changing them, then shows what takes the space and what grew.",
     ),
-    ("analyse_home", "Read my home folder"),
+    ("analyse_home", "Analyse my home folder"),
     ("or_a_disk", "or a whole disk"),
+    (
+        "or_a_disk_of_the_circle",
+        "or a whole disk (outer ring: what is used)",
+    ),
     ("listing_disks", "Looking for the disks…"),
     ("no_disk", "No disk was found. Choose a folder."),
     ("disk_space", "{used} used, {free} free, {format}"),
     ("choose_folder", "Choose a folder…"),
+    ("last_folder", "Last folder: {path}"),
     ("pick_folder", "Choose a folder"),
     ("no_home_title", "No home folder"),
     (
         "no_home",
-        "This system gives Gigas no home folder. Gigas would not know what to protect, so it reads nothing.",
+        "This system gives Gigas no home folder. Gigas would not know what to protect, so it analyses nothing.",
     ),
     // The analysis
-    ("reading_title", "Reading…"),
+    ("reading_title", "Analysing…"),
     ("closed_folders_one", "{n} folder cannot be read"),
     ("closed_folders_many", "{n} folders cannot be read"),
     ("failed_title", "It did not work"),
@@ -191,9 +213,9 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("choose_other", "Choose something else"),
     (
         "scan_died",
-        "The analysis stopped without a reason. Start it again.",
+        "The analysis stopped without a reason. Try again.",
     ),
-    ("open_failed", "The file manager did not open: {error}"),
+    ("open_failed", "The file manager did not open. {error}"),
     ("dismiss", "OK"),
     // Sizes and dates
     ("size_units", "B KiB MiB GiB TiB"),
@@ -245,24 +267,45 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     // Analysis
     ("scan_cancelled", "The analysis was cancelled."),
     (
+        "problem_not_allowed",
+        "You do not have the right to access it.",
+    ),
+    (
+        "problem_disk_full",
+        "The disk is full. Free a little space, for example by emptying the bin.",
+    ),
+    ("problem_read_only", "This disk can only be read."),
+    ("problem_gone", "It is no longer there."),
+    (
+        "problem_path_too_long",
+        "Its path is too long for this system.",
+    ),
+    (
+        "problem_disk_away",
+        "The disk does not answer. It may have been unplugged.",
+    ),
+    ("problem_damaged", "The file is damaged."),
+    ("problem_not_supported", "This disk does not allow it."),
+    ("problem_other", "The system says: {error}."),
+    (
         "scan_not_a_folder",
         "This is not a folder. Choose a folder or a disk.",
     ),
     (
         "scan_root_unreadable",
-        "This folder cannot be opened: {error}",
+        "{error} Choose another folder, or check its access rights and its disk.",
     ),
     (
         "scan_stopped",
-        "The analysis stopped before the end. Start it again. Reason: {error}",
+        "The analysis stopped before the end. {error} Try again.",
     ),
     (
         "history_unreadable",
-        "The past sizes cannot be read, so the growth is not shown. To start over, delete {path}. Reason: {error}",
+        "The past sizes cannot be read, so the growth is not shown. {error} To start over, delete {path}.",
     ),
     (
         "history_not_saved",
-        "The sizes of this analysis cannot be saved in {path}, so the next one will not show the growth. Reason: {error}",
+        "The sizes of this analysis are not saved, so the next one will not show the growth. {error} They go to {path}.",
     ),
     // Known caches
     ("cache_cargo_target", "Rust builds"),
@@ -327,8 +370,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "The Git repository {path} has commits that no server has.",
     ),
     (
+        "refusal_git_tagged",
+        "In the Git repository {path}, only a tag holds some commits. Git does not say whether a server has them.",
+    ),
+    (
         "refusal_git_unknown",
-        "Git cannot say whether {path} holds unsaved work. Git may be missing, or the repository may be damaged.",
+        "Git cannot say whether {path} holds work that is only there. Look at it yourself, for example with “git status”.",
     ),
     (
         "refusal_git_store",
@@ -345,11 +392,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("refusal_missing", "It is no longer there."),
     (
         "refusal_changed",
-        "It has changed since the analysis. Start the analysis again.",
+        "It has changed since the analysis. Choose “Analyse again”.",
     ),
     (
         "refusal_not_a_cache",
-        "It no longer looks like a cache. Start the analysis again.",
+        "It no longer looks like a cache. Choose “Analyse again”.",
     ),
     ("refusal_in_use", "{program} is using it. Close it first."),
     (
@@ -358,11 +405,15 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "refusal_no_bin",
-        "The bin of this disk does not accept it, and it stayed in place: {error}",
+        "The bin of this disk does not take it, so it stayed in place. {error}",
     ),
     (
         "refusal_no_journal",
-        "Gigas cannot write its list of moved items, so it left everything in place: {error}",
+        "Gigas cannot write its list of moved items, so it left everything in place. {error}",
+    ),
+    (
+        "refusal_journal_damaged",
+        "The list of what Gigas moved is damaged, so it could not put this back. To start a new list, rename {path}.",
     ),
     ("refusal_cancelled", "Cancelled before it moved."),
     // Putting back
@@ -379,7 +430,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "put_back_use_system_bin",
         "On this system, open the bin to put it back.",
     ),
-    ("put_back_failed", "It cannot be put back: {error}"),
+    ("put_back_failed", "It cannot be put back. {error}"),
     // The user's list of protected folders
     (
         "protection_not_absolute",
@@ -388,6 +439,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "protection_not_a_folder",
         "This entry has to name a folder or a file. A whole disk or a path with .. is not accepted.",
+    ),
+    (
+        "protection_not_writable",
+        "The name of this folder cannot be written in the list. Rename it, or protect the folder it is in.",
     ),
     // Preferences, beyond the shared Colony labels
     ("preferences_cat_protection", "Protection"),
@@ -410,11 +465,19 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "protection_lost",
-        "Your preferences could not be read, so Gigas does not know what you protect. Check Preferences, Protection, then start Gigas again.",
+        "Your preferences were damaged, and your list of protected folders went with them. Nothing goes to the bin until you confirm the list in Preferences, Protection.",
     ),
+    ("protection_lost_file", "The old file is kept here: {path}"),
+    ("protection_complete", "My list is complete"),
     ("preferences_section_shortcuts", "Keyboard shortcuts"),
     ("keys_arrows", "Arrows"),
     ("shortcut_arrows", "Move in the circle or the list"),
+    ("keys_pages", "Page up / down"),
+    ("shortcut_pages", "Go faster in a list"),
+    ("keys_ends", "Home, End"),
+    ("shortcut_ends", "Go to the start or the end of a list"),
+    ("keys_tab", "Tab"),
+    ("shortcut_tab", "Go from button to button"),
     ("keys_enter", "Enter"),
     ("shortcut_enter", "Go into the chosen folder"),
     ("keys_backspace", "Backspace"),
@@ -434,11 +497,16 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("keys_letters_bin", "B"),
     ("shortcut_bin", "The bin"),
     ("keys_open", "Ctrl+O"),
-    ("shortcut_open", "Open in the file manager"),
+    (
+        "shortcut_open",
+        "Open the chosen folder in the file manager",
+    ),
     ("keys_preferences", "Ctrl+comma"),
     ("shortcut_preferences", "Preferences"),
     ("keys_again", "F5"),
-    ("shortcut_again", "Read again"),
+    ("shortcut_again", "Analyse again"),
+    ("keys_escape", "Esc"),
+    ("shortcut_escape", "Close or cancel"),
     ("preferences_section_language", "Language"),
     (
         "preferences_language_desc",
@@ -471,10 +539,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "preferences_save_failed",
-        "Cannot save preferences: {error}",
+        "Your change is not saved and will be lost when the window closes. {error}",
     ),
     (
         "preferences_load_failed",
-        "Cannot read the saved preferences, so the defaults are in use: {error}",
+        "Your preferences cannot be read, so the defaults are in use. {error} Nothing goes to the bin until you confirm your list of protected folders in Preferences, Protection.",
     ),
 ];

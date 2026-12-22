@@ -2,7 +2,8 @@
 //! `src/screens/preferences.rs`.
 
 use crate::NAME;
-use crate::engine::storage;
+use crate::engine::problem::Problem;
+use crate::engine::storage::Held;
 use crate::i18n::{self, Locale};
 use colony_ui::paths;
 use colony_ui::preferences::StandardPreferences;
@@ -24,6 +25,10 @@ pub struct Prefs {
     /// vanish in silence.
     #[serde(default)]
     pub protected: Vec<String>,
+    /// The file could not be read once, and the list above went with it. Until
+    /// the user says that it is complete again, nothing goes to the bin.
+    #[serde(default)]
+    pub protection_lost: bool,
     /// The last folder that was picked for an analysis.
     #[serde(default, deserialize_with = "lenient")]
     pub last_folder: Option<PathBuf>,
@@ -40,12 +45,24 @@ impl Default for Prefs {
             },
             language: Language::default(),
             protected: Vec::new(),
+            protection_lost: false,
             last_folder: None,
         }
     }
 }
 
+/// A change of the preferences.
+pub type Edit = Box<dyn Fn(&mut Prefs)>;
+
 impl Prefs {
+    /// What replaces preferences that cannot be read.
+    pub fn after_a_loss() -> Self {
+        Self {
+            protection_lost: true,
+            ..Self::default()
+        }
+    }
+
     /// Puts every preference into effect: theme, accent, both text sizes,
     /// fonts, motion, then the language.
     pub fn apply(&self) {
@@ -107,17 +124,39 @@ pub fn file_path() -> Option<PathBuf> {
 /// The preferences saved at `path`. A missing file is the defaults. A file
 /// that cannot be read or parsed is an error for the caller to report; the
 /// file itself is left alone until the user changes something.
-pub fn load(path: &Path) -> Result<Prefs, String> {
+pub fn load(path: &Path) -> Result<Prefs, Problem> {
     match fs::read_to_string(path) {
-        Ok(json) => serde_json::from_str(&json).map_err(|error| error.to_string()),
+        Ok(json) => serde_json::from_str(&json).map_err(|error| {
+            tracing::warn!("{}: {error}", path.display());
+            Problem::Damaged
+        }),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Prefs::default()),
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(error.into()),
     }
 }
 
-/// Saves `prefs` to `path`, never leaving a truncated file.
-pub fn save(path: &Path, prefs: &Prefs) -> io::Result<()> {
-    storage::replace(path, &serde_json::to_vec_pretty(prefs)?)
+/// Where a file that could not be read is kept.
+pub fn damaged_path(path: &Path) -> PathBuf {
+    path.with_extension("damaged.json")
+}
+
+/// Makes `edits` in the file at `path`, and gives everything it then holds.
+/// Another window may have written in it since it was read here, so only what
+/// was changed is changed.
+pub fn edit(path: &Path, edits: &[Edit]) -> io::Result<Prefs> {
+    let held = Held::new(path)?;
+    let mut prefs = if let Ok(prefs) = load(path) {
+        prefs
+    } else {
+        // A copy: without its file, the next start would know of no loss.
+        fs::copy(path, damaged_path(path))?;
+        Prefs::after_a_loss()
+    };
+    for edit in edits {
+        edit(&mut prefs);
+    }
+    held.replace(&serde_json::to_vec_pretty(&prefs)?)?;
+    Ok(prefs)
 }
 
 #[cfg(test)]
@@ -168,15 +207,16 @@ pub mod tests {
         let path = folder.0.join("preferences").join("preferences.json");
 
         assert_eq!(load(&path), Ok(Prefs::default()), "no file is the defaults");
-        save(&path, &Prefs::default()).unwrap();
-        save(&path, &custom()).unwrap();
+        edit(&path, &[]).unwrap();
+        let set: Edit = Box::new(|prefs| *prefs = custom());
+        assert_eq!(edit(&path, &[set]).unwrap(), custom());
 
         assert_eq!(load(&path), Ok(custom()));
         let files: Vec<_> = fs::read_dir(path.parent().unwrap())
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
             .collect();
-        assert_eq!(files, ["preferences.json"]);
+        assert_eq!(files.len(), 2, "the file and its lock: {files:?}");
     }
 
     #[test]
@@ -187,6 +227,21 @@ pub mod tests {
 
         assert!(load(&path).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
+    }
+
+    /// Whatever the first change is, the loss is not forgotten with it.
+    #[test]
+    fn what_replaces_a_corrupt_file_says_that_the_list_was_lost() {
+        let folder = Folder::new("prefs-lost");
+        let path = folder.0.join("preferences.json");
+        fs::write(&path, r#"{"protected": ["~/keep"], "language": "#).unwrap();
+        let edits: [Edit; 1] = [Box::new(|prefs| prefs.language = Language::En)];
+
+        assert!(edit(&path, &edits).unwrap().protection_lost);
+        assert!(load(&path).unwrap().protection_lost);
+        let kept = fs::read_to_string(damaged_path(&path)).unwrap();
+        assert!(kept.contains("~/keep"));
+        assert!(edit(&path, &edits).unwrap().protection_lost);
     }
 
     #[test]

@@ -6,6 +6,8 @@ use crate::engine::protection::{Protection, Reason};
 use crate::engine::scan::tests::{read, write};
 use crate::preferences::tests::Folder;
 use std::fs;
+#[cfg(unix)]
+use std::sync::atomic::Ordering;
 
 /// A home folder with a bin of its own next to it.
 struct Home {
@@ -210,7 +212,7 @@ fn nothing_moves_when_the_list_cannot_be_written() {
 
     assert!(matches!(
         home.put_in_bin(&candidate),
-        Err(Refusal::NoJournal(_))
+        Err(Refusal::NoJournal(..))
     ));
     assert!(home.path("a/file").exists());
     assert!(home.journal.in_bin().is_err(), "a damaged list is reported");
@@ -219,7 +221,7 @@ fn nothing_moves_when_the_list_cannot_be_written() {
     home.journal = Journal::new(home.folder.0.join("data/bin.json/bin.json"));
     assert!(matches!(
         home.put_in_bin(&candidate),
-        Err(Refusal::NoJournal(_))
+        Err(Refusal::NoJournal(..))
     ));
 }
 
@@ -299,6 +301,10 @@ fn a_repository_with_work_is_refused_and_its_build_folder_is_not() {
     assert_eq!(
         home.refusal("Code/remote.git"),
         Some(Refusal::Git(home.path("Code/remote.git"), Work::Unpushed))
+    );
+    assert_eq!(
+        home.refusal("Code/remote.git/objects"),
+        Some(Refusal::GitStore)
     );
 }
 
@@ -404,16 +410,107 @@ fn a_whole_selection_is_answered_in_order_and_can_be_cancelled() {
         executor::block_on(
             review_all(
                 all.clone(),
-                home.guard.clone(),
+                {
+                    let guard = home.guard.clone();
+                    move || Ok(guard.clone())
+                },
                 Arc::new(AtomicBool::new(cancelled)),
             )
             .collect(),
         )
     };
 
-    let refused = (1, Err(Refusal::Protected(Reason::Own("~/b".into()))));
-    assert_eq!(review(false), [(0, Ok(())), refused.clone()]);
-    assert_eq!(review(true), [(0, Err(Refusal::Cancelled)), refused]);
+    let refused = Err(Refusal::Protected(Reason::Own("~/b".into())));
+    assert_eq!(review(false), [(0, Ok(())), (1, refused)]);
+    let cancelled = [0, 1].map(|position| (position, Err(Refusal::Cancelled)));
+    assert_eq!(review(true), cancelled);
+}
+
+/// A pushed clone in `Work`, on which git waits: it reads the list of ignored
+/// files from a pipe.
+#[cfg(unix)]
+fn slow_repository(home: &Home) -> PathBuf {
+    fs::create_dir(home.path("Work")).unwrap();
+    let clone = git::tests::pushed_repository(&home.path("Work"));
+    fs::rename(home.path("Work/remote.git"), home.path("remote.git")).unwrap();
+    let pipe = clone.join(".git/info/exclude");
+    fs::remove_file(&pipe).unwrap();
+    crate::engine::storage::tests::make_pipe(&pipe);
+    pipe
+}
+
+#[test]
+#[cfg(unix)]
+fn what_happens_while_git_works_stops_the_move() {
+    let home = Home::new("bin-slow", &[]);
+    let pipe = slow_repository(&home);
+    let cancelled = AtomicBool::new(false);
+    let move_during = |change: &(dyn Fn() + Sync)| {
+        let candidate = home.pick("Work", None);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // Opens once git reads, and lets it go on when it is closed.
+                let _open = fs::File::options().write(true).open(&pipe).unwrap();
+                change();
+            });
+            let trash = |path: &Path| home.trash(path);
+            move_with(&candidate, &home.guard, &home.journal, &cancelled, trash)
+        })
+    };
+
+    let saved = move_during(&|| write(&home.path("Work/notes.txt"), 10));
+    assert_eq!(saved, Err(Refusal::Changed));
+    let stopped = move_during(&|| cancelled.store(true, Ordering::Relaxed));
+    assert_eq!(stopped, Err(Refusal::Cancelled));
+    assert!(home.path("Work/notes.txt").exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn a_git_that_never_ends_can_be_cancelled() {
+    let home = Home::new("bin-hangs", &[]);
+    slow_repository(&home);
+    let candidate = home.pick("Work", None);
+    let cancelled = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            cancelled.store(true, Ordering::Relaxed);
+        });
+        let answer = review(&candidate, &home.guard, &cancelled);
+        assert_eq!(answer, Err(Refusal::Cancelled));
+    });
+}
+
+#[test]
+#[cfg(unix)]
+fn a_pipe_in_the_place_of_the_lock_of_cargo_does_not_block() {
+    let home = Home::new("bin-lock-pipe", &[]);
+    write(&home.path("a/file"), 100_000);
+    crate::engine::storage::tests::make_pipe(&home.path("a/.cargo-lock"));
+    assert_eq!(home.refusal("a"), None);
+}
+
+/// A window protects something while another one moves.
+#[test]
+fn the_rules_are_read_again_before_each_item() {
+    use iced::futures::{StreamExt, executor};
+    let home = Home::new("bin-guards", &[]);
+    write(&home.path("a/file"), 100_000);
+    write(&home.path("b/file"), 100_000);
+    let all = vec![home.pick("a", None), home.pick("b", None)];
+    let places = home.guard.places.clone();
+    let asked = std::cell::Cell::new(0);
+    let guards = move || {
+        asked.set(asked.get() + 1);
+        let own = ["~/b".to_string()];
+        let protection = Protection::new(&places, &own[..asked.get() - 1]);
+        let places = places.clone();
+        Ok(Guard { places, protection })
+    };
+    let answers: Vec<_> = executor::block_on(review_all(all, guards, Arc::default()).collect());
+    let refused = Err(Refusal::Protected(Reason::Own("~/b".into())));
+    assert_eq!(answers, [(0, Ok(())), (1, refused)]);
 }
 
 /// The whole way through the system's own bin. In the sandbox or on a test

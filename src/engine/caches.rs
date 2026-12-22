@@ -3,13 +3,14 @@
 //! A folder of a project proves what it is by the files around it. The others
 //! are known by their place in the home folder.
 
-use super::places::Places;
+use super::places::{Places, real};
 use super::protection::{Protection, Reason};
 use super::scan::{Mark, Scan};
+use super::storage::open_normal;
 use super::tree::{NodeId, Tree};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -179,7 +180,7 @@ pub fn totals_below(caches: &[Cache], tree: &Tree, folder: NodeId) -> Vec<(Rule,
     totals
 }
 
-/// The caches with one place each.
+/// The caches with one place each, behind the links on the way.
 fn known_places(places: &Places) -> Vec<(Rule, PathBuf)> {
     let Places { home, cache, .. } = places;
     let mut known = vec![
@@ -213,6 +214,9 @@ fn known_places(places: &Places) -> Vec<(Rule, PathBuf)> {
         ]);
     }
     known
+        .into_iter()
+        .map(|(rule, path)| (rule, real(&path).unwrap_or(path)))
+        .collect()
 }
 
 /// Where the package helpers of Arch Linux keep one folder per package.
@@ -221,16 +225,19 @@ fn package_clones(places: &Places) -> [(Rule, PathBuf); 2] {
         (Rule::Paru, places.cache.join("paru").join("clone")),
         (Rule::Yay, places.cache.join("yay")),
     ]
+    .map(|(rule, path)| (rule, real(&path).unwrap_or(path)))
 }
 
 /// `CACHEDIR.TAG` alone proves nothing: uv puts one on installed programs.
 /// Cargo signs its own and keeps `.rustc_info.json` next to it.
 fn is_cargo_target(path: &Path) -> bool {
+    // The text of cargo is 177 bytes long. Anybody can make a longer file.
+    let mut tag = Vec::new();
     path.join(".rustc_info.json").is_file()
-        && fs::read(path.join("CACHEDIR.TAG")).is_ok_and(|tag| {
-            tag.starts_with(b"Signature: 8a477f597d28d172789f06886806bc55")
-                && String::from_utf8_lossy(&tag).contains("created by cargo")
-        })
+        && open_normal(&path.join("CACHEDIR.TAG"))
+            .is_ok_and(|file| file.take(512).read_to_end(&mut tag).is_ok())
+        && tag.starts_with(b"Signature: 8a477f597d28d172789f06886806bc55")
+        && String::from_utf8_lossy(&tag).contains("created by cargo")
 }
 
 /// Made again from the project's lock file, which must be there. A program
@@ -272,6 +279,8 @@ mod tests {
     use super::*;
     use crate::engine::scan::tests::{read, write};
     use crate::preferences::tests::Folder;
+    use std::fs;
+    use std::os::unix::fs::symlink;
 
     pub const CARGO_TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n\
         # This file is a cache directory tag created by cargo.\n";
@@ -326,6 +335,42 @@ mod tests {
                 (Rule::CargoTarget, ".cache/sbo-x/Xion-target".into(), true),
                 (Rule::CargoTarget, "app/target".into(), false),
             ]
+        );
+    }
+
+    /// Reading them would never end.
+    #[test]
+    fn a_pipe_or_a_link_in_the_place_of_the_tag_proves_nothing() {
+        let folder = Folder::new("caches-pipe");
+        let home = &folder.0;
+        for name in ["pipe", "link"] {
+            text(&home.join(name).join(".rustc_info.json"), "{}");
+        }
+        crate::engine::storage::tests::make_pipe(&home.join("pipe/CACHEDIR.TAG"));
+        symlink("/dev/zero", home.join("link/CACHEDIR.TAG")).unwrap();
+
+        assert_eq!(found(home, &[]), []);
+    }
+
+    #[test]
+    fn caches_behind_a_link_to_another_disk_are_found() {
+        let folder = Folder::new("caches-links");
+        let top = folder.0.canonicalize().unwrap();
+        write(&top.join("disk/cache/uv/a"), 300_000);
+        write(&top.join("disk/lin/.cargo/registry/a"), 300_000);
+        symlink(top.join("disk/cache"), top.join("disk/lin/.cache")).unwrap();
+        symlink(top.join("disk/lin"), top.join("home")).unwrap();
+
+        let places = Places::below(&top.join("home")).behind_links();
+        let protection = Protection::new(&places, &[]);
+        let caches = find(&read(&top.join("disk")), &places, &protection);
+        let mut rules: Vec<_> = caches.iter().map(|cache| cache.rule.name_key()).collect();
+        rules.sort_unstable();
+        assert_eq!(rules, ["cache_cargo_registry", "cache_uv"]);
+        assert_eq!(
+            protection.reason(&top.join("disk/lin")),
+            Some(Reason::Home),
+            "the home folder at its real place"
         );
     }
 

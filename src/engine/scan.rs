@@ -5,6 +5,7 @@
 //! never entered, unless the request names it.
 
 use super::disks;
+use super::problem::Problem;
 use super::tree::{Found, Kind, NodeId, Tree, nanoseconds};
 use dua_core::{Entry, Metadata, Options, Order};
 use std::collections::{BTreeMap, HashSet};
@@ -57,10 +58,10 @@ pub struct Progress {
 pub enum ScanError {
     Cancelled,
     NotAFolder,
-    /// The starting point cannot be read, with the system's reason.
-    Root(String),
-    /// The analysis stopped before the end, with the reason.
-    Stopped(String),
+    /// The starting point cannot be read.
+    Root(Problem),
+    /// The analysis stopped before the end.
+    Stopped(Problem),
 }
 
 /// A sign of what a folder is, given by the name of something in it.
@@ -85,8 +86,11 @@ impl Mark {
     /// The sign that `name` gives, and whether it is about the folder that
     /// holds it, not about the entry itself.
     fn of(name: &OsStr, is_folder: bool) -> Option<(Self, bool)> {
-        let name = name.to_str()?;
-        match (name, is_folder) {
+        // First, because its name may not be valid text.
+        if !is_folder && is_vault(Path::new(name)) {
+            return Some((Self::LilypadVault, true));
+        }
+        match (name.to_str()?, is_folder) {
             (".git", _) => Some((Self::Git, true)),
             ("snapshots", true) => Some((Self::Snapshots, true)),
             ("node_modules", true) => Some((Self::NodeModules, false)),
@@ -96,7 +100,6 @@ impl Mark {
             (".cargo-lock" | ".cargo-build-lock" | ".cargo-artifact-lock", false) => {
                 Some((Self::CargoLock, true))
             }
-            (_, false) if is_vault(Path::new(name)) => Some((Self::LilypadVault, true)),
             _ => None,
         }
     }
@@ -113,7 +116,7 @@ fn is_vault(path: &Path) -> bool {
 pub struct Scan {
     pub tree: Tree,
     /// The folders that could not be read, whole or in part, and why.
-    pub unreadable: BTreeMap<PathBuf, String>,
+    pub unreadable: BTreeMap<PathBuf, Problem>,
     pub marks: Vec<(Mark, NodeId)>,
 }
 
@@ -193,7 +196,7 @@ pub fn scan(
 
     let mut reader = match walk.next_cancellable(cancelled) {
         Some(Ok(root)) => Reader::new(&request.root, &root)?,
-        Some(Err(error)) => return Err(ScanError::Root(error.io_error().to_string())),
+        Some(Err(error)) => return Err(ScanError::Root(error.io_error().into())),
         None => return Err(ScanError::Cancelled),
     };
     let mut reported = Instant::now();
@@ -202,7 +205,7 @@ pub fn scan(
             Ok(entry) => reader.add(&entry, &limits),
             Err(error) => match error.path() {
                 Some(path) => reader.unreadable(path, error.io_error()),
-                None => return Err(ScanError::Stopped(error.to_string())),
+                None => return Err(ScanError::Stopped(error.io_error().into())),
             },
         }
         // Reading the clock for each entry would cost more than the entry.
@@ -228,7 +231,7 @@ struct Reader {
     tree: Tree,
     /// The node of each folder, by the number the walk gave it.
     folders: Vec<NodeId>,
-    unreadable: BTreeMap<PathBuf, String>,
+    unreadable: BTreeMap<PathBuf, Problem>,
     marks: Vec<(Mark, NodeId)>,
     progress: Progress,
 }
@@ -237,8 +240,8 @@ impl Reader {
     fn new(path: &Path, root: &Entry) -> Result<Self, ScanError> {
         let metadata = match &root.metadata {
             Some(Ok(metadata)) => metadata,
-            Some(Err(error)) => return Err(ScanError::Root(error.to_string())),
-            None => return Err(ScanError::Root(String::new())),
+            Some(Err(error)) => return Err(ScanError::Root(error.into())),
+            None => return Err(ScanError::Root(Problem::Gone)),
         };
         let kind = if root.file_type.is_dir() {
             Kind::Folder
@@ -318,8 +321,7 @@ impl Reader {
             return;
         }
         self.progress.unreadable += 1;
-        self.unreadable
-            .insert(path.to_path_buf(), error.to_string());
+        self.unreadable.insert(path.to_path_buf(), error.into());
     }
 }
 
@@ -668,9 +670,13 @@ pub mod tests {
             let path = folder.0.join(&name).join("file");
             write(&path, 100_000);
 
-            let tree = read(&folder.0).tree;
+            let vault = std::ffi::OsString::from_vec(b"priv\xe9.LILY".to_vec());
+            write(&folder.0.join(vault), 100);
+
+            let Scan { tree, marks, .. } = read(&folder.0);
             let found = tree.find(&path).unwrap();
             assert_eq!(tree.path(found), path);
+            assert_eq!(marks, [(Mark::LilypadVault, tree.root())]);
         }
     }
 

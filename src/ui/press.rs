@@ -275,7 +275,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
                 modifiers,
                 repeat: false,
                 ..
-            }) if state.focus.is_on() && modifiers.is_empty() => {
+            }) if state.focus.shows_ring() && modifiers.is_empty() => {
                 shell.publish(on_press.clone());
                 shell.capture_event();
             }

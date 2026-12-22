@@ -163,7 +163,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Reach<'_, Message> {
                         &layout.bounds(),
                     );
                 }
-                shell.capture_event();
+                // The wheel that nothing took is a key for the page.
+                if matches!(events[0], Event::Mouse(_)) {
+                    shell.capture_event();
+                }
                 return;
             }
         }

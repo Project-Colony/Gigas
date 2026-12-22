@@ -2,14 +2,15 @@
 //! thrown away.
 
 use super::name;
-use crate::app::{App, Message};
+use crate::app::{App, Message, PAGE};
 use crate::i18n::{t, t_with};
 use crate::logging;
-use crate::preferences::Language;
+use crate::preferences::{Language, damaged_path};
 use crate::ui::Look;
 use crate::ui::controls::{choice, link, outline, scroll, words};
 use crate::ui::look::typography;
 use crate::ui::reach::Reach;
+use crate::wording;
 use colony_ui::Typography;
 use colony_ui::theme::Palette;
 use colony_ui::widgets::{self, ABOUT_CATEGORY, PreferencesView, STANDARD_CATEGORIES};
@@ -25,8 +26,11 @@ const SHORTCUTS_SECTION: &str = "shortcuts";
 pub const ENTRY: &str = "entry";
 
 /// The shortcuts, as pairs of string keys: what to press, what happens.
-const SHORTCUTS: [(&str, &str); 13] = [
+const SHORTCUTS: [(&str, &str); 17] = [
     ("keys_arrows", "shortcut_arrows"),
+    ("keys_pages", "shortcut_pages"),
+    ("keys_ends", "shortcut_ends"),
+    ("keys_tab", "shortcut_tab"),
     ("keys_enter", "shortcut_enter"),
     ("keys_backspace", "shortcut_backspace"),
     ("keys_digits", "shortcut_digits"),
@@ -39,6 +43,7 @@ const SHORTCUTS: [(&str, &str); 13] = [
     ("keys_open", "shortcut_open"),
     ("keys_again", "shortcut_again"),
     ("keys_preferences", "shortcut_preferences"),
+    ("keys_escape", "shortcut_escape"),
 ];
 
 /// General (with Language), Appearance and Accessibility from the Colony kit,
@@ -74,6 +79,7 @@ pub fn view<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
         look,
         container(Reach::new(content, look)).padding(Padding::ZERO.right(12.0).bottom(24.0)),
     )
+    .id(PAGE)
     .height(Length::Fill);
     let head = Reach::new(
         widgets::preferences_header(&typo, Message::TogglePreferences),
@@ -91,9 +97,12 @@ pub fn view<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
         let categories = widgets::category_list(&typo, labels, app.category, Message::Category);
         row![Reach::new(categories, look), content].into()
     };
-    column![name(app, look), head, body]
+    // The name has a margin of its own.
+    let side = look.px(8.0);
+    let aligned = |content| container(content).padding(Padding::ZERO.left(side));
+    column![name(app, look), aligned(head.into()), aligned(body)]
         .spacing(16)
-        .padding(Padding::from([20.0, 26.0]))
+        .padding(Padding::from([20.0, 26.0]).left((26.0 - side).max(0.0)))
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -178,36 +187,31 @@ fn protection<'a>(app: &'a App, typo: &Typography, look: &Look) -> Element<'a, M
                 }
             }
         });
-    let entries = app
-        .prefs
-        .protected
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| {
-            let is_bad = app.places.as_ref().is_some_and(|places| {
-                crate::engine::protection::Protection::check_entry(entry, &places.home).is_err()
-            });
-            let color = if is_bad {
-                look.text_in(look.error)
-            } else {
-                look.heading
-            };
-            let text = if is_bad {
-                t_with("protection_entry_ignored", &[("entry", entry)])
-            } else {
-                entry.clone()
-            };
-            row![
-                words(look, text, 13.0, color).width(Length::Fill),
-                link(
-                    look,
-                    t("protection_remove"),
-                    Some(Message::RemoveEntry(index))
-                ),
-            ]
-            .align_y(Vertical::Center)
-            .into()
+    let entries = app.prefs.protected.iter().map(|entry| {
+        let is_bad = app.places.as_ref().is_some_and(|places| {
+            crate::engine::protection::Protection::check_entry(entry, &places.home).is_err()
         });
+        let color = if is_bad {
+            look.text_in(look.error)
+        } else {
+            look.heading
+        };
+        let text = if is_bad {
+            t_with("protection_entry_ignored", &[("entry", entry)])
+        } else {
+            wording::visible(entry)
+        };
+        row![
+            words(look, text, 13.0, color).width(Length::Fill),
+            link(
+                look,
+                t("protection_remove"),
+                Some(Message::RemoveEntry(entry.clone()))
+            ),
+        ]
+        .align_y(Vertical::Center)
+        .into()
+    });
     let list = if app.prefs.protected.is_empty() {
         column![words(look, t("protection_none"), 13.0, look.faint)]
     } else {
@@ -217,6 +221,7 @@ fn protection<'a>(app: &'a App, typo: &Typography, look: &Look) -> Element<'a, M
     widgets::category_heading(typo, t("preferences_cat_protection"), t("protection_desc"))
         .push(words(look, t("protection_always"), 12.0, look.muted))
         .push(space().height(10))
+        .push(app.prefs.protection_lost.then(|| lost(app, look)))
         .push(
             row![
                 field,
@@ -234,6 +239,27 @@ fn protection<'a>(app: &'a App, typo: &Typography, look: &Look) -> Element<'a, M
         .push(link(look, t("protection_pick"), Some(Message::PickEntry)))
         .push(space().height(8))
         .push(list)
+        .into()
+}
+
+/// The list went with a damaged file. The user says when it is whole again.
+fn lost<'a>(app: &App, look: &Look) -> Element<'a, Message> {
+    let kept = app.prefs_path.as_deref().map(|path| {
+        let kept = wording::short(&damaged_path(path));
+        let text = t_with("protection_lost_file", &[("path", &kept)]);
+        words(look, text, 12.0, look.muted)
+    });
+    let color = look.text_in(look.error);
+    let complete = outline(
+        look,
+        t("protection_complete"),
+        Some(Message::ListIsComplete),
+    );
+    column![words(look, t("protection_lost"), 13.0, color)]
+        .push(kept)
+        .push(complete.padding([9, 16]))
+        .push(space().height(10))
+        .spacing(8)
         .into()
 }
 

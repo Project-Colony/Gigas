@@ -12,6 +12,7 @@ pub use journal::{Entry, Journal};
 pub use refusal::{PutBackError, Refusal};
 
 use super::background;
+use super::problem::Problem;
 use iced::futures::Stream;
 use std::collections::HashSet;
 use std::io;
@@ -35,8 +36,13 @@ pub fn outermost(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
     candidates
 }
 
+/// Gives the rules in force each time one is about to be checked: another window
+/// may have protected something in between.
+pub trait Guards: Fn() -> Result<Guard, Refusal> + Send + 'static {}
+impl<F: Fn() -> Result<Guard, Refusal> + Send + 'static> Guards for F {}
+
 /// Checks a candidate for the confirmation, without moving it.
-pub fn review(candidate: &Candidate, guard: &Guard, cancelled: &AtomicBool) -> Result<(), Refusal> {
+fn review(candidate: &Candidate, guard: &Guard, cancelled: &AtomicBool) -> Result<(), Refusal> {
     check::check(candidate, guard, cancelled).map(|_locks| ())
 }
 
@@ -44,12 +50,13 @@ pub fn review(candidate: &Candidate, guard: &Guard, cancelled: &AtomicBool) -> R
 /// the position of the candidate.
 pub fn review_all(
     candidates: Vec<Candidate>,
-    guard: Guard,
+    guards: impl Guards,
     cancelled: Arc<AtomicBool>,
 ) -> impl Stream<Item = (usize, Result<(), Refusal>)> {
     background::run(move |send| {
         for (position, candidate) in candidates.iter().enumerate() {
-            send((position, review(candidate, &guard, &cancelled)));
+            let answer = guards().and_then(|guard| review(candidate, &guard, &cancelled));
+            send((position, answer));
         }
     })
 }
@@ -58,22 +65,21 @@ pub fn review_all(
 /// those that have not moved yet.
 pub fn move_all(
     candidates: Vec<Candidate>,
-    guard: Guard,
+    guards: impl Guards,
     journal: Journal,
     cancelled: Arc<AtomicBool>,
 ) -> impl Stream<Item = (usize, Result<Entry, Refusal>)> {
     background::run(move |send| {
         for (position, candidate) in candidates.iter().enumerate() {
-            send((
-                position,
-                move_to_bin(candidate, &guard, &journal, &cancelled),
-            ));
+            let answer =
+                guards().and_then(|guard| move_to_bin(candidate, &guard, &journal, &cancelled));
+            send((position, answer));
         }
     })
 }
 
 /// Checks a candidate again, then moves it to the bin at once.
-pub fn move_to_bin(
+fn move_to_bin(
     candidate: &Candidate,
     guard: &Guard,
     journal: &Journal,
@@ -93,13 +99,14 @@ fn move_with(
     trash: impl FnOnce(&Path) -> io::Result<PathBuf>,
 ) -> Result<Entry, Refusal> {
     let _locks = check::check(candidate, guard, cancelled)?;
-    journal
-        .is_writable()
-        .map_err(|error| Refusal::NoJournal(error.to_string()))?;
+    let no_journal = |error| Refusal::NoJournal(journal.file().into(), Problem::from(&error));
+    journal.is_writable().map_err(no_journal)?;
+    // Last of all: git can take seconds, in which a file is soon saved.
+    check::read_again(candidate, cancelled)?;
 
     let trashed = trash(&candidate.path).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => Refusal::Missing,
-        _ => Refusal::NoBin(error.to_string()),
+        _ => Refusal::NoBin(error.into()),
     })?;
     let entry = Entry {
         original: candidate.path.clone(),
@@ -114,7 +121,7 @@ fn move_with(
     };
     if let Err(error) = journal.add(entry.clone()) {
         if put_back(&entry, journal).is_ok() {
-            return Err(Refusal::NoJournal(error.to_string()));
+            return Err(no_journal(error));
         }
         // The system's bin has it and can still put it back.
         tracing::error!(
@@ -131,7 +138,7 @@ pub fn put_back(entry: &Entry, journal: &Journal) -> Result<(), PutBackError> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     use rustix::io::Errno;
 
-    let failed = |error: io::Error| PutBackError::Failed(error.to_string());
+    let failed = |error: io::Error| PutBackError::Failed(error.into());
     if !entry.is_in_bin() {
         return Err(PutBackError::Gone);
     }
@@ -155,7 +162,7 @@ pub fn put_back(entry: &Entry, journal: &Journal) -> Result<(), PutBackError> {
     )
     .map_err(|error| match error {
         Errno::EXIST | Errno::NOTEMPTY => PutBackError::PlaceTaken,
-        error => PutBackError::Failed(io::Error::from(error).to_string()),
+        error => PutBackError::Failed(io::Error::from(error).into()),
     })?;
 
     // It is back: what follows only tidies up.

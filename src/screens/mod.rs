@@ -4,7 +4,7 @@
 mod about;
 mod basket;
 mod bin;
-mod caches;
+pub mod caches;
 mod circle;
 pub mod list;
 pub mod not_read;
@@ -15,11 +15,14 @@ use crate::NAME;
 use crate::app::explorer::{Explorer, Stage};
 use crate::app::{App, Message, Notice, Screen, Side};
 use crate::i18n::{t, t_with};
-use crate::ui::controls::{self, bold, link, link_in, links, words};
+use crate::ui::controls::{
+    self, LINK_SIDE, beside_links, bold, lines_of_links, link, link_in, links, one_line, words,
+};
+use crate::ui::fit::{fit, measure};
 use crate::ui::look::mix;
+use crate::ui::plan::NARROW_MARGIN;
 use crate::ui::{Look, Plan, Press};
 use crate::wording;
-use colony_ui::is_dyslexia_font;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{Frame, Path};
 use iced::widget::{Space, column, container, pin, row, space, stack};
@@ -31,10 +34,36 @@ pub fn side_line_height(look: &Look) -> f32 {
     look.px(31.0 + 15.0 * f32::from(look.detail_lines)).round()
 }
 
+/// Free space around a message.
+const NOTICE_MARGIN: f32 = 10.0;
+
+/// The width of the text of a message, and the height of the whole of it.
+fn notice_size(look: &Look, notice: &Notice, window: Size) -> Size {
+    let regular = look.typo.regular;
+    let small = look.px(12.0).round();
+    let button = measure(t("dismiss"), regular, small, f32::MAX).width;
+    let around = 2.0 * NOTICE_MARGIN + look.px(3.0 * 18.0) + button + 4.0;
+    let most = look.px(620.0).min(window.width - around);
+    let text = measure(&notice.text, regular, look.px(13.0).round(), most);
+    let height = text.height + look.px(2.0 * 12.0) + 2.0 * NOTICE_MARGIN;
+    Size::new(text.width.ceil() + 1.0, height)
+}
+
+/// What the page has of the window. An error stays until it is read, so it
+/// takes a place of its own and hides nothing.
+pub fn page_size(app: &App) -> Size {
+    let error = app.notice.as_ref().filter(|notice| notice.is_error);
+    let taken = error.map_or(0.0, |notice| {
+        notice_size(&Look::current(app.window), notice, app.window).height
+    });
+    Size::new(app.window.width, (app.window.height - taken).max(0.0))
+}
+
 pub fn view(app: &App) -> Element<'_, Message> {
     let wide_side = !matches!(app.side, Side::About);
     let look = Look::current(app.window);
-    let plan = Plan::new(app.window, &look, wide_side);
+    let room = page_size(app);
+    let plan = Plan::new(room, &look, wide_side);
 
     let page = if app.preferences_open {
         preferences::view(app, &look)
@@ -43,14 +72,20 @@ pub fn view(app: &App) -> Element<'_, Message> {
     } else {
         as_designed(app, &look, &plan)
     };
-    let toast = app.notice.as_ref().map(|notice| {
-        container(toast(&look, notice))
-            .padding(look.px(20.0))
-            .width(Length::Fill)
-            .align_x(Horizontal::Center)
-            .align_bottom(Length::Fill)
+    let page = container(page).height(room.height);
+    let notice = app.notice.as_ref().map(|notice| {
+        let width = notice_size(&look, notice, app.window).width;
+        container(toast(&look, notice, width))
+            .padding(NOTICE_MARGIN)
+            .center_x(Length::Fill)
     });
-    stack![page].push(toast).into()
+    // The same boxes with and without a message: the lists stay scrolled.
+    stack![column![
+        space().height(app.window.height - room.height),
+        page
+    ]]
+    .push(notice)
+    .into()
 }
 
 fn name(app: &App, look: &Look) -> Element<'static, Message> {
@@ -61,6 +96,8 @@ fn name(app: &App, look: &Look) -> Element<'static, Message> {
 fn as_designed<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message> {
     let zoom = look.zoom.min(1.5);
     let margin = plan.actions.x;
+    // The words of a link have a margin.
+    let link_side = look.px(LINK_SIDE);
     let mut layers = stack![];
 
     match &app.screen {
@@ -69,9 +106,9 @@ fn as_designed<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Messag
         }
         Screen::Ready(explorer) => {
             let table = container(list::view(app, explorer, look, plan.table.width))
-                .width(plan.table.width)
+                .width(plan.table.width + link_side)
                 .height(plan.table.height);
-            layers = layers.push(pin(table).x(plan.table.x).y(plan.table.y));
+            layers = layers.push(pin(table).x(plan.table.x - link_side).y(plan.table.y));
         }
         _ if plan.circle_fits => layers = layers.push(start::circle(app, look, plan)),
         _ => {}
@@ -82,30 +119,40 @@ fn as_designed<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Messag
     // The bottom of the drawing is 50 pixels above the bottom of the design.
     let bin_height = look.px(53.0) + 2.0 * look.px(8.0);
     let bin_y = plan.window.height - 50.0 * zoom + look.px(8.0) - bin_height;
-    // Before an analysis, only a bin that holds something matters.
-    let has_bin = matches!(app.side, Side::About)
-        && (matches!(app.screen, Screen::Ready(_)) || !app.bin.is_empty());
-    let (bin, bin_y) = match (has_bin, is_low) {
+    // Before an analysis, only a bin that holds something matters, and the disks
+    // need the room.
+    let is_ready = matches!(app.screen, Screen::Ready(_));
+    let has_bin = matches!(app.side, Side::About) && (is_ready || !app.bin.is_empty());
+    let as_words = is_low || !is_ready;
+    let (bin, bin_y) = match (has_bin, as_words) {
         (false, _) => (None, bin_y),
         (true, false) => (Some(bin_corner(app, look)), bin_y),
-        (true, true) => (Some(bin_link(app, look)), plan.actions.y - look.px(10.0)),
+        (true, true) => (
+            Some(bin_link(app, look, plan.side.width)),
+            plan.actions.y - look.px(10.0),
+        ),
     };
     let side_height = if bin.is_some() {
         bin_y - plan.side.y - 3.0
     } else {
         plan.side.height
     };
-    let side = container(side(app, look, Size::new(plan.side.width, side_height)))
-        .width(plan.side.width)
-        .height(side_height);
-    layers = layers.push(pin(side).x(plan.side.x).y(plan.side.y));
+    // The explanation ends with links.
+    let has_links = matches!(app.side, Side::About);
+    let shift = if has_links { link_side } else { 0.0 };
+    let side = container(side(
+        app,
+        look,
+        plan,
+        Size::new(plan.side.width, side_height),
+    ))
+    .width(plan.side.width + shift)
+    .height(side_height);
+    layers = layers.push(pin(side).x(plan.side.x - shift).y(plan.side.y));
     if let Some(bin) = bin {
-        // Aligned with the texts above, as far to the right as the design.
-        let width = if is_dyslexia_font() || is_low {
-            plan.side.width
-        } else {
-            look.px(280.0).min(plan.side.width)
-        };
+        // The drawing ends where the chart above it does.
+        let margin = if as_words { link_side } else { look.px(8.0) };
+        let width = plan.side.width + margin;
         let bin = container(bin).width(width).align_x(Horizontal::Right);
         layers = layers.push(pin(bin).x(plan.side.x).y(bin_y));
     }
@@ -116,56 +163,103 @@ fn as_designed<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Messag
             .y(25.0 * zoom - look.px(4.0)),
     );
     if let Screen::Ready(explorer) = &app.screen {
-        let y = 25.0 * zoom + look.px(34.0);
-        let room = if explorer.stage == Stage::Circle && plan.circle_fits {
-            plan.left_of_circle(y + look.px(50.0))
+        let y = 25.0 * zoom + look.px(29.0);
+        let mut state = State::new(app, explorer);
+        let (state, left) = if explorer.stage == Stage::Circle && plan.circle_fits {
+            let lines = state.beside_circle(look, |bottom| plan.left_of_circle(y + bottom));
+            // The bottom line has room as long as the right side is narrow.
+            (lines, if has_links { state.links } else { Vec::new() })
         } else {
-            plan.table.width
+            let width = plan.table.width;
+            let line = container(state.view(look, width)).width(width);
+            (line.into(), Vec::new())
         };
-        let state = container(state(app, explorer, look, room)).width(room);
-        layers = layers.push(pin(state).x(margin).y(y));
-        let actions = actions(explorer, look, plan);
+        layers = layers.push(pin(state).x(margin - link_side).y(y));
+        let actions = actions(explorer, look, plan, left);
         // Lower than its place in the plan by the margin of the words.
         layers = layers.push(
             pin(actions)
-                .x(margin - look.px(3.0))
+                .x(margin - link_side)
                 .y(plan.actions.y - look.px(10.0)),
         );
     }
     layers.into()
 }
 
-/// A narrow window: the list, then the explanation under it. The lists of the
-/// right side take the whole window.
+/// A narrow window: the circle or the list, then the explanation under it. The
+/// lists of the right side take the whole window.
 fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message> {
-    let margin = 16.0;
-    let width = plan.window.width - 2.0 * margin;
-    let head = row![
-        name(app, look),
-        space().width(Length::Fill),
-        bin_link(app, look),
-    ]
-    .align_y(Vertical::Center);
+    let width = plan.window.width - 2.0 * NARROW_MARGIN;
+    // The name of the program and the links have margins of their own.
+    let name_side = look.px(8.0);
+    let link_side = look.px(LINK_SIDE);
+    let aligned = |content: Element<'a, Message>, own: f32| {
+        container(content).padding(Padding::ZERO.left(name_side - own))
+    };
+    let boxed = |circle: Element<'a, Message>| container(circle).height(plan.box_height);
+    let gap = look.px(8.0);
 
     let body: Element<'a, Message> = match (&app.screen, &app.side) {
         (Screen::Ready(explorer), Side::About) => {
-            // The explanation scrolls: a short window keeps the list.
-            let about = (plan.window.height * 0.42).min(look.px(250.0));
-            column![
-                state(app, explorer, look, width),
-                container(list::view(app, explorer, look, width)).height(Length::Fill),
-                actions(explorer, look, plan),
-                rule(look),
-                container(side(app, look, Size::new(width, about))).height(about),
-            ]
-            .spacing(look.px(8.0))
-            .into()
+            let state = State::new(app, explorer);
+            let state_lines = f32::from(state.lines(look, width));
+            let state = state.view(look, width);
+            let actions = actions(explorer, look, plan, Vec::new());
+            let page = column![aligned(state, link_side)].spacing(gap);
+            if plan.circle_fits && explorer.stage == Stage::Circle {
+                let circle = circle::of_folder(app, explorer, look, plan);
+                let used = plan.box_height + 2.0 * NARROW_MARGIN + look.px(135.0);
+                let about = Size::new(width, plan.window.height - used);
+                page.push(aligned(boxed(circle).into(), 0.0))
+                    .push(aligned(actions, link_side))
+                    .push(aligned(rule(look), 0.0))
+                    .push(aligned(side(app, look, plan, about), link_side).height(Length::Fill))
+                    .into()
+            } else {
+                let table = list::view(app, explorer, look, width);
+                let page = page
+                    .push(aligned(table, link_side).height(Length::Fill))
+                    .push(aligned(actions, link_side));
+                // The explanation scrolls, and goes away before the list does.
+                let line = list::line_height(look, explorer.stage);
+                let others = 2.0 * (NARROW_MARGIN + line) + look.px(150.0 + 26.0 * state_lines);
+                let about = (plan.window.height * 0.42)
+                    .min(look.px(250.0))
+                    .min(plan.window.height - others);
+                if about < look.px(60.0) {
+                    page.into()
+                } else {
+                    let side = side(app, look, plan, Size::new(width, about));
+                    page.push(aligned(rule(look), 0.0))
+                        .push(aligned(side, link_side).height(about))
+                        .into()
+                }
+            }
         }
-        _ => side(app, look, Size::new(width, plan.window.height)),
+        (_, Side::About) => {
+            let start = side(app, look, plan, Size::new(width, plan.window.height));
+            let start = aligned(start, link_side).height(Length::Fill);
+            let circle = plan
+                .circle_fits
+                .then(|| aligned(boxed(start::circle(app, look, plan)).into(), 0.0));
+            column![].push(circle).push(start).spacing(gap).into()
+        }
+        _ => aligned(
+            side(app, look, plan, Size::new(width, plan.window.height)),
+            0.0,
+        )
+        .into(),
     };
+    let head = row![
+        name(app, look),
+        space().width(Length::Fill),
+        bin_link(app, look, width - look.px(110.0)),
+    ]
+    .align_y(Vertical::Center);
+    let left = (NARROW_MARGIN - name_side).max(0.0);
     column![head, container(body).height(Length::Fill)]
-        .spacing(look.px(8.0))
-        .padding(margin)
+        .spacing(gap)
+        .padding(Padding::new(NARROW_MARGIN).left(left))
         .into()
 }
 
@@ -178,7 +272,7 @@ fn rule<'a>(look: &Look) -> Element<'a, Message> {
         .into()
 }
 
-fn side<'a>(app: &'a App, look: &Look, size: Size) -> Element<'a, Message> {
+fn side<'a>(app: &'a App, look: &Look, plan: &Plan, size: Size) -> Element<'a, Message> {
     let width = size.width;
     match (&app.side, &app.screen) {
         (Side::Bin(line), _) => bin::view(app, look, width, *line),
@@ -189,43 +283,110 @@ fn side<'a>(app: &'a App, look: &Look, size: Size) -> Element<'a, Message> {
         (Side::NotRead(line), Screen::Ready(explorer)) => {
             not_read::view(app, explorer, look, width, *line)
         }
-        (Side::Basket(basket), _) => basket::view(basket, look),
-        _ => start::view(app, look, width),
+        (Side::Basket(basket), _) => basket::view(app, basket, look),
+        _ => start::view(app, look, width, plan.circle_fits),
     }
 }
 
-/// The folder on screen and when it was analysed, under the name.
-fn state<'a>(app: &App, explorer: &Explorer, look: &Look, width: f32) -> Element<'a, Message> {
-    let report = explorer.report();
-    let unread = report.scan.unreadable.len() + explorer.not_entered().len();
-    let date = wording::day(report.date, app.now);
-    let time = wording::clock(report.date);
-    let key = if date == t("today") {
-        "analysed_today"
+/// When the folder was analysed, the way to do it again, and what was left out.
+struct State {
+    when: String,
+    /// The words of each link, and whether they are a warning.
+    links: Vec<(String, bool, Message)>,
+    /// The folder on screen, when it is not the one that was analysed.
+    path: Option<String>,
+}
+
+impl State {
+    fn new(app: &App, explorer: &Explorer) -> Self {
+        let report = explorer.report();
+        let date = wording::day(report.date, app.now);
+        let time = wording::clock(report.date);
+        let key = if date == t("today") {
+            "analysed_today"
+        } else {
+            "analysed"
+        };
+        let mut links = vec![(t("analyse_again").to_string(), false, Message::AnalyseAgain)];
+        let unread = report.scan.unreadable.len() + explorer.not_entered().len();
+        if unread > 0 {
+            let text = wording::count("not_read", unread as u64);
+            links.push((text, true, Message::ShowNotRead));
+        }
+        let is_below = explorer.folder() != explorer.tree().root();
+        Self {
+            when: t_with(key, &[("day", &date), ("time", &time)]),
+            links,
+            path: is_below.then(|| short_path(app, &explorer.tree().path(explorer.folder()))),
+        }
+    }
+
+    /// With the margins of a link, to stand on the same line.
+    fn when<'a>(&self, look: &Look) -> Element<'a, Message> {
+        container(words(look, self.when.clone(), 12.0, look.faint))
+            .padding([look.px(5.0), look.px(LINK_SIDE)])
+            .into()
+    }
+
+    /// How many lines [`State::view`] takes.
+    fn lines(&self, look: &Look, width: f32) -> u8 {
+        let links = self.links.iter().map(|(text, ..)| text.as_str());
+        let all: Vec<_> = std::iter::once(self.when.as_str()).chain(links).collect();
+        lines_of_links(look, &all, width) + u8::from(self.path.is_some())
+    }
+
+    /// On as few lines as possible, above a list.
+    fn view<'a>(self, look: &Look, width: f32) -> Element<'a, Message> {
+        let all = std::iter::once(self.when(look))
+            .chain(self.links.into_iter().map(|one| state_link(look, one)));
+        let path = self
+            .path
+            .map(|path| beside_links(look, one_line(look, &path, 12.0, look.muted, width, false)));
+        column![links(look, all)].push(path).into()
+    }
+
+    /// Next to the circle, one thing per line. `room` gives the free width down
+    /// to a height. What has no room is left in `self.links`.
+    fn beside_circle<'a>(
+        &mut self,
+        look: &Look,
+        room: impl Fn(f32) -> f32,
+    ) -> Element<'a, Message> {
+        let line = look.px(26.0);
+        let fits = |text: &str, bottom: f32| {
+            let size = look.px(12.0).round();
+            measure(text, look.typo.regular, size, f32::MAX).width <= room(bottom)
+        };
+        let mut bottom = line;
+        let mut lines = column![];
+        if fits(&self.when, bottom) {
+            lines = lines.push(self.when(look));
+        }
+        while let Some((text, ..)) = self.links.first()
+            && fits(text, bottom + line)
+        {
+            bottom += line;
+            lines = lines.push(state_link(look, self.links.remove(0)));
+        }
+        if let Some(path) = &self.path {
+            let width = room(bottom + line);
+            let path = one_line(look, path, 12.0, look.muted, width, false);
+            lines = lines.push(beside_links(look, path));
+        }
+        lines.into()
+    }
+}
+
+fn state_link<'a>(
+    look: &Look,
+    (text, warns, message): (String, bool, Message),
+) -> Element<'a, Message> {
+    let color = if warns {
+        look.text_in(look.grown)
     } else {
-        "analysed"
+        look.muted
     };
-    let when = t_with(key, &[("day", &date), ("time", &time)]);
-    let mut lines = column![words(look, when, 12.0, look.faint)].spacing(look.px(2.0));
-    if explorer.folder() != explorer.tree().root() {
-        let path = short_path(app, &explorer.tree().path(explorer.folder()));
-        lines = lines.push(controls::one_line(
-            look, &path, 12.0, look.muted, width, false,
-        ));
-    }
-    if unread > 0 {
-        let text = wording::count("not_read", unread as u64);
-        lines = lines.push(
-            container(link_in(
-                look,
-                text,
-                look.text_in(look.grown),
-                Some(Message::ShowNotRead),
-            ))
-            .padding(Padding::ZERO.left(0.0)),
-        );
-    }
-    lines.into()
+    link_in(look, text, color, Some(message)).into()
 }
 
 /// A path with `~` for the home folder, as people write it.
@@ -233,13 +394,20 @@ fn short_path(app: &App, path: &FilePath) -> String {
     let home = app.places.as_ref().map(|places| places.home.as_path());
     match home.and_then(|home| path.strip_prefix(home).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Some(rest) => FilePath::new("~").join(rest).display().to_string(),
-        None => path.display().to_string(),
+        Some(rest) => wording::visible(FilePath::new("~").join(rest)),
+        None => wording::visible(path),
     }
 }
 
-/// How the folder of an analysis is called: the home folder has a name of its
-/// own.
+/// Where an analysis starts: the home folder has a name of its own.
+fn start_name(app: &App, path: &FilePath) -> String {
+    match short_path(app, path).as_str() {
+        "~" => t("home_folder").to_string(),
+        path => path.to_string(),
+    }
+}
+
+/// The same with the last name of the path only.
 fn folder_name(app: &App, path: &FilePath) -> String {
     let is_home = app
         .places
@@ -248,15 +416,17 @@ fn folder_name(app: &App, path: &FilePath) -> String {
     if is_home {
         t("home_folder").to_string()
     } else {
-        path.file_name().map_or_else(
-            || path.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        )
+        wording::visible(path.file_name().unwrap_or(path.as_os_str()))
     }
 }
 
-/// The quiet line at the bottom left.
-fn actions<'a>(explorer: &Explorer, look: &Look, plan: &Plan) -> Element<'a, Message> {
+/// The quiet line at the bottom left, with what had no room at the top.
+fn actions<'a>(
+    explorer: &Explorer,
+    look: &Look,
+    plan: &Plan,
+    more: Vec<(String, bool, Message)>,
+) -> Element<'a, Message> {
     let stage = explorer.stage;
     let mut all: Vec<(&str, Message, bool)> = Vec::new();
     if plan.circle_fits {
@@ -279,30 +449,29 @@ fn actions<'a>(explorer: &Explorer, look: &Look, plan: &Plan) -> Element<'a, Mes
         Message::Show(Stage::LargeFiles),
         stage == Stage::LargeFiles,
     ));
-    all.push(("analyse_again", Message::AnalyseAgain, false));
-    links(
-        look,
-        all.into_iter().map(|(key, message, is_on)| {
-            // What is on screen is not a way to somewhere.
-            if is_on {
-                container(words(look, t(key), 12.0, look.heading))
-                    .padding(Padding::from([look.px(5.0), look.px(3.0)]))
-                    .into()
-            } else {
-                link(look, t(key), Some(message)).into()
-            }
-        }),
-    )
+    let stages = all.into_iter().map(|(key, message, is_on)| {
+        // What is on screen is not a way to somewhere.
+        if is_on {
+            container(words(look, t(key), 12.0, look.heading))
+                .padding(Padding::from([look.px(5.0), look.px(3.0)]))
+                .into()
+        } else {
+            link(look, t(key), Some(message)).into()
+        }
+    });
+    let more = more.into_iter().map(|one| state_link(look, one));
+    links(look, stages.chain(more))
 }
 
-/// The bin as a few words, where the drawing has no room.
-fn bin_link<'a>(app: &App, look: &Look) -> Element<'a, Message> {
-    let text = if app.bin.is_empty() {
-        t("bin").to_string()
-    } else {
-        let size = wording::size(bin_size(app));
-        t_with("bin_short", &[("size", &size)])
-    };
+/// The bin as a few words, where the drawing has no room. In less than `width`,
+/// without what it holds.
+fn bin_link<'a>(app: &App, look: &Look, width: f32) -> Element<'a, Message> {
+    let size = wording::size(bin_size(app));
+    let mut text = t_with("bin_short", &[("size", &size)]);
+    let taken = measure(&text, look.typo.regular, look.px(12.0).round(), f32::MAX).width;
+    if app.bin.is_empty() || taken > width {
+        text = t("bin").to_string();
+    }
     link(look, text, Some(Message::ShowBin)).into()
 }
 
@@ -331,7 +500,9 @@ fn bin_corner<'a>(app: &App, look: &Look) -> Element<'a, Message> {
 /// The title of a list on the right, with the way back.
 fn side_title<'a>(look: &Look, title: &str, width: f32) -> Element<'a, Message> {
     let close = link(look, t("close"), Some(Message::CloseSide));
-    let title = bold(look, title, 22.0, look.heading).width(width - look.px(70.0));
+    let room = width - look.px(70.0);
+    let title = fit(title, look.typo.bold, look.px(22.0).round(), room, 2);
+    let title = bold(look, title, 22.0, look.heading).width(room);
     row![title, space().width(Length::Fill), close]
         .align_y(Vertical::Center)
         .into()
@@ -378,7 +549,7 @@ fn list_line<'a>(
     .height(height)
 }
 
-fn toast<'a>(look: &Look, notice: &Notice) -> Element<'a, Message> {
+fn toast<'a>(look: &Look, notice: &Notice, width: f32) -> Element<'a, Message> {
     let look = *look;
     let edge = if notice.is_error {
         look.text_in(look.error)
@@ -386,7 +557,7 @@ fn toast<'a>(look: &Look, notice: &Notice) -> Element<'a, Message> {
         look.accent
     };
     let content = row![
-        container(words(&look, notice.text.clone(), 13.0, look.heading)).max_width(look.px(620.0)),
+        words(&look, notice.text.clone(), 13.0, look.heading).width(width),
         words(&look, t("dismiss"), 12.0, look.muted),
     ]
     .spacing(look.px(18.0))

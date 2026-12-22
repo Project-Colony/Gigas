@@ -15,6 +15,7 @@ pub mod history;
 mod in_use;
 mod links;
 pub mod places;
+pub mod problem;
 pub mod protection;
 pub mod scan;
 pub mod storage;

@@ -60,18 +60,21 @@ fn letter(app: &mut App, letter: &str, code: Code) {
     press(app, Key::Character(letter.into()), code, Modifiers::empty());
 }
 
-/// Clicks in the window, and does what it asks.
-fn click(app: &mut App, at: Point) {
-    let settings = Settings {
+fn settings() -> Settings {
+    Settings {
         fonts: colony_ui::fonts::BYTES
             .into_iter()
             .map(Into::into)
             .collect(),
         default_font: colony_ui::ui_font(),
         ..Settings::default()
-    };
+    }
+}
+
+/// Clicks in the window, and does what it asks.
+fn click(app: &mut App, at: Point) {
     let messages: Vec<Message> = {
-        let mut window = Simulator::with_size(settings, app.window, app.view());
+        let mut window = Simulator::with_size(settings(), app.window, app.view());
         let _ = window.snapshot(&app.theme()).unwrap();
         window.point_at(at);
         window.simulate(iced_test::simulator::click());
@@ -224,6 +227,8 @@ fn what_can_go_is_grouped_and_leaves_out_what_is_protected() {
         [(Rule::CargoTarget, 3), (Rule::Paru, 1), (Rule::Uv, 1)],
         "largest first"
     );
+    let lines = view(&app).cache_lines().len();
+    assert_eq!(lines, 3 + 3, "a group of one is one line");
     // The first line is the group: Space ticks all of it.
     named(&mut app, Named::Space);
     assert_eq!(view(&app).ticked().len(), 3);
@@ -238,7 +243,8 @@ fn what_can_go_is_grouped_and_leaves_out_what_is_protected() {
     assert_eq!(groups(&app), [(Rule::Paru, 1), (Rule::Uv, 1)]);
     assert_eq!(view(&app).protected_caches().0, 3);
 
-    send(&mut app, Message::RemoveEntry(0));
+    let line = "~/.cache/colony-*".to_string();
+    send(&mut app, Message::RemoveEntry(line));
     send(&mut app, Message::ShowCaches);
     assert_eq!(groups(&app).len(), 3);
 }
@@ -253,6 +259,27 @@ fn an_entry_that_protects_nothing_is_not_added() {
         assert_eq!(app.entry, wrong, "it stays to be corrected");
     }
     assert!(app.prefs.protected.is_empty());
+}
+
+/// A name that is changed on its way into the list would protect nothing.
+#[test]
+fn a_picked_folder_is_protected_or_an_error_is_shown() {
+    let folder = Folder::new("app-picked");
+    let home = folder.0.canonicalize().unwrap();
+    let mut app = App::new(Prefs::default(), None, Some(Places::below(&home)), None);
+    let names = [
+        std::ffi::OsString::from("Thèse"),
+        "Docs ".into(),
+        #[cfg(target_os = "linux")]
+        std::os::unix::ffi::OsStringExt::from_vec(b"Th\xe8se".to_vec()),
+    ];
+    for name in names {
+        let picked = home.join(&name);
+        send(&mut app, Message::EntryPicked(Some(picked.clone())));
+        let reason = app.guard().unwrap().protection.reason(&picked);
+        assert_ne!(reason.is_some(), app.entry_error.is_some(), "{name:?}");
+    }
+    assert_eq!(app.prefs.protected.len(), 1);
 }
 
 /// A demo window that asks to move two folders.
@@ -352,10 +379,14 @@ fn checks_that_die_refuse_what_is_left() {
 #[test]
 fn without_the_list_of_protected_folders_nothing_moves() {
     let mut app = demo();
-    app.protection_lost = true;
+    app.prefs.protection_lost = true;
     send(&mut app, Message::AskToMove);
     assert!(matches!(app.side, Side::About));
-    assert!(app.notice.unwrap().is_error);
+    assert!(app.notice.as_ref().unwrap().is_error);
+
+    send(&mut app, Message::ListIsComplete);
+    send(&mut app, Message::AskToMove);
+    assert!(matches!(app.side, Side::Basket(_)));
 }
 
 #[test]
@@ -463,20 +494,122 @@ fn a_preference_change_is_saved_at_once() {
     });
 }
 
+/// Whatever is changed first, the user has to confirm the list.
 #[test]
-fn a_damaged_preferences_file_is_kept_aside() {
-    let folder = Folder::new("app-damaged");
-    let path = folder.0.join("preferences.json");
-    std::fs::write(&path, "{ not json").unwrap();
-    let mut app = app();
-    app.prefs_path = Some(path.clone());
-    app.prefs_damaged = true;
+fn a_list_lost_with_a_damaged_file_stays_lost_until_it_is_confirmed() {
+    with_globals(|| {
+        let folder = Folder::new("app-damaged");
+        let path = folder.0.join("preferences.json");
+        std::fs::write(&path, r#"{"protected": ["~/keep"], "language": "#).unwrap();
+        let mut app = demo();
+        app.prefs = Prefs::after_a_loss();
+        app.prefs_path = Some(path.clone());
 
-    app.entry = "~/keep".into();
+        send(&mut app, Message::Language(Language::Fr));
+        app.entry = "~/one".into();
+        send(&mut app, Message::AddEntry);
+        let saved = preferences::load(&path).unwrap();
+        assert_eq!(saved.protected, ["~/one"]);
+        assert!(saved.protection_lost, "after a restart too");
+        send(&mut app, Message::AskToMove);
+        assert!(matches!(app.side, Side::About));
+        let kept = std::fs::read_to_string(preferences::damaged_path(&path));
+        assert!(kept.unwrap().contains("~/keep"));
+
+        send(&mut app, Message::ListIsComplete);
+        assert!(!preferences::load(&path).unwrap().protection_lost);
+        send(&mut app, Message::AskToMove);
+        assert!(matches!(app.side, Side::Basket(_)));
+    });
+}
+
+#[test]
+fn a_second_window_keeps_and_follows_the_list_of_the_first() {
+    with_globals(|| {
+        let folder = Folder::new("app-two-windows");
+        let path = folder.0.join("preferences.json");
+        let [mut one, mut two] = [demo(), demo()];
+        one.prefs_path = Some(path.clone());
+        two.prefs_path = Some(path.clone());
+
+        one.entry = "~/Jeux".into();
+        send(&mut one, Message::AddEntry);
+        // What the second window moves is checked with what the first wrote.
+        let guards = two.guards().unwrap();
+        let games = Path::new(HOME).join("Jeux");
+        assert!(guards().unwrap().protection.reason(&games).is_some());
+        send(&mut two, Message::AskToMove);
+        assert_eq!(two.prefs.protected, ["~/Jeux"]);
+
+        two.entry = "~/Musique".into();
+        send(&mut two, Message::AddEntry);
+        send(&mut one, Message::Language(Language::En));
+        assert_eq!(one.prefs.protected, ["~/Jeux", "~/Musique"]);
+        send(&mut two, Message::RemoveEntry("~/Jeux".into()));
+        let saved = preferences::load(&path).unwrap();
+        assert_eq!(saved.protected, ["~/Musique"]);
+        assert_eq!(saved.language, Language::En);
+
+        std::fs::write(&path, "{").unwrap();
+        assert!(matches!(guards(), Err(Refusal::ListLost)));
+    });
+}
+
+/// The disk is full: the change is not forgotten at the next one.
+#[test]
+fn a_change_that_was_not_saved_is_saved_with_the_next_one() {
+    with_globals(|| {
+        let folder = Folder::new("app-unsaved");
+        let path = folder.0.join("config").join("preferences.json");
+        let mut app = demo();
+        app.prefs_path = Some(path.clone());
+        // A file where the folder should be.
+        std::fs::write(folder.0.join("config"), "").unwrap();
+        app.entry = "~/keep".into();
+        send(&mut app, Message::AddEntry);
+        assert_eq!(app.prefs.protected, ["~/keep"]);
+        assert!(app.notice.as_ref().unwrap().is_error);
+
+        std::fs::remove_file(folder.0.join("config")).unwrap();
+        send(&mut app, Message::Language(Language::Fr));
+        assert_eq!(preferences::load(&path).unwrap().protected, ["~/keep"]);
+    });
+}
+
+#[test]
+fn what_is_protected_during_an_analysis_is_not_offered_after_it() {
+    let mut app = demo();
+    app.data = Some("/nowhere/data".into());
+    send(&mut app, Message::AnalyseAgain);
+    app.entry = "~/.cache/uv".into();
     send(&mut app, Message::AddEntry);
-    assert_eq!(preferences::load(&path).unwrap().protected, ["~/keep"]);
-    let kept = std::fs::read_to_string(folder.0.join("preferences.damaged.json"));
-    assert_eq!(kept.unwrap(), "{ not json");
+    let finished = analysis::Event::Finished(Arc::new(report(true)));
+    let number = app.number;
+    send(&mut app, Message::Analysis(number, finished));
+    send(&mut app, Message::ShowCaches);
+    assert_eq!(view(&app).protected_caches().0, 1);
+}
+
+/// A click leaves no ring, so the keys belong to the list.
+#[test]
+fn space_after_a_click_is_not_for_the_button() {
+    with_globals(|| {
+        let mut app = demo();
+        send(&mut app, Message::Show(Stage::LargeFiles));
+        let mut window = Simulator::with_size(settings(), app.window, app.view());
+        let label = "dès 500\u{a0}Mio";
+        window.click(label).unwrap();
+        for key in [Named::ArrowDown, Named::Space, Named::Enter] {
+            window.tap_key(key);
+        }
+        let asked = window.into_messages();
+        assert_eq!(
+            asked
+                .filter(|message| matches!(message, Message::Filter(_)))
+                .count(),
+            1
+        );
+    });
 }
 
 mod for_real {
