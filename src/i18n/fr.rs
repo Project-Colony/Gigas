@@ -26,6 +26,28 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "home_empty_desc",
         "Cette version de {name} est une base vide\u{a0}: seules les préférences fonctionnent.",
     ),
+    // Analysis
+    ("scan_cancelled", "L’analyse a été annulée."),
+    (
+        "scan_not_a_folder",
+        "Ce n’est pas un dossier. Choisissez un dossier ou un disque.",
+    ),
+    (
+        "scan_root_unreadable",
+        "Impossible d’ouvrir ce dossier\u{a0}: {error}",
+    ),
+    (
+        "scan_stopped",
+        "L’analyse s’est arrêtée avant la fin. Relancez-la. Raison\u{a0}: {error}",
+    ),
+    (
+        "history_unreadable",
+        "Impossible de lire les tailles passées, la croissance n’est donc pas affichée. Pour repartir de zéro, supprimez {path}. Raison\u{a0}: {error}",
+    ),
+    (
+        "history_not_saved",
+        "Impossible d’enregistrer les tailles de cette analyse dans {path}, la prochaine n’affichera donc pas la croissance. Raison\u{a0}: {error}",
+    ),
     // Known caches
     ("cache_cargo_target", "Compilations Rust"),
     ("cache_cargo_registry", "Paquets Rust"),

@@ -24,6 +24,28 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "home_empty_desc",
         "This version of {name} is an empty base: only Preferences works.",
     ),
+    // Analysis
+    ("scan_cancelled", "The analysis was cancelled."),
+    (
+        "scan_not_a_folder",
+        "This is not a folder. Choose a folder or a disk.",
+    ),
+    (
+        "scan_root_unreadable",
+        "This folder cannot be opened: {error}",
+    ),
+    (
+        "scan_stopped",
+        "The analysis stopped before the end. Start it again. Reason: {error}",
+    ),
+    (
+        "history_unreadable",
+        "The past sizes cannot be read, so the growth is not shown. To start over, delete {path}. Reason: {error}",
+    ),
+    (
+        "history_not_saved",
+        "The sizes of this analysis cannot be saved in {path}, so the next one will not show the growth. Reason: {error}",
+    ),
     // Known caches
     ("cache_cargo_target", "Rust builds"),
     ("cache_cargo_registry", "Rust packages"),

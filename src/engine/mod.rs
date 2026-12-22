@@ -1,10 +1,17 @@
 //! What Gigas knows and does, without any window.
+//!
+//! [`analysis::start`] reads a folder and gives everything a screen shows:
+//! the tree, the known caches and the growth. [`bin`] checks, moves and puts
+//! back. Both work on their own thread and answer through a stream, which
+//! `iced::Task::run` turns into messages.
 
+pub mod analysis;
 mod background;
 pub mod bin;
 pub mod caches;
 pub mod disks;
 pub mod git;
+pub mod history;
 mod in_use;
 mod links;
 pub mod places;
