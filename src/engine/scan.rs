@@ -325,19 +325,22 @@ impl Reader {
 
 fn found<'a>(entry: &'a Entry, kind: Kind, metadata: &Metadata) -> Found<'a> {
     let modified = metadata.modified().map_or(0, nanoseconds);
-    // The length of a folder says how its system stores it, and Windows gives
-    // two values for it.
-    let length = if entry.file_type.is_dir() {
+    // The length of a folder says how its system stores it. Windows brings the
+    // date of a folder up to date later in the list of its parent, so there the
+    // seal relies on the files.
+    let is_folder = entry.file_type.is_dir();
+    let length = if is_folder { 0 } else { metadata.len() };
+    let sealed_date = if is_folder && cfg!(windows) {
         0
     } else {
-        metadata.len()
+        modified
     };
     // DefaultHasher::new always gives the same sum in one run of the program,
     // and a seal is never saved.
     let mut seal = DefaultHasher::new();
     entry.file_name.hash(&mut seal);
-    (entry.file_type.is_dir(), entry.file_type.is_symlink()).hash(&mut seal);
-    (length, modified).hash(&mut seal);
+    (is_folder, entry.file_type.is_symlink()).hash(&mut seal);
+    (length, sealed_date).hash(&mut seal);
     Found {
         name: &entry.file_name,
         kind,
@@ -499,6 +502,8 @@ pub mod tests {
         write(&top.join("a/file"), 500_000);
         write(&top.join("a/other"), 100_000);
         write(&top.join("b/more"), 100_000);
+        write(&top.join("b/both"), 200_000);
+        fs::hard_link(top.join("b/both"), top.join("b/both-2")).unwrap();
         fs::hard_link(top.join("a/file"), top.join("b/file")).unwrap();
 
         let mut tree = read(top).tree;
@@ -524,6 +529,12 @@ pub mod tests {
         assert_eq!(tree.find(&top.join("a")), None);
         let file = tree.find(&top.join("b/file")).unwrap();
         assert_eq!(tree.gain(&[file]), tree.node(file).size);
+
+        // Nothing is left of a file once its last name goes.
+        let b = tree.find(&top.join("b")).unwrap();
+        tree.remove(b);
+        let root = tree.node(tree.root());
+        assert_eq!((tree.gain(&[tree.root()]), root.files), (root.size, 0));
     }
 
     #[test]

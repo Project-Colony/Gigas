@@ -108,8 +108,9 @@ fn real(request: Request) -> Result<Request, ScanError> {
             path.canonicalize()
         }
     };
-    let root = real(request.root).map_err(|error| ScanError::Root(error.to_string()))?;
-    if !root.is_dir() {
+    let unreadable = |error: std::io::Error| ScanError::Root(error.to_string());
+    let root = real(request.root).map_err(unreadable)?;
+    if !root.metadata().map_err(unreadable)?.is_dir() {
         return Err(ScanError::NotAFolder);
     }
     Ok(Request {

@@ -65,6 +65,7 @@ impl Links {
     fn index(&mut self) {
         self.names.sort_by_key(|(file, _)| *file);
         for file in &mut self.files {
+            file.first = 0;
             file.seen = 0;
         }
         for (position, (file, _)) in self.names.iter().enumerate() {
