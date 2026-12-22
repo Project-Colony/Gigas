@@ -1,6 +1,7 @@
 //! What the user chose in Preferences, where it is kept, and the page itself.
 
 use crate::app::Message;
+use crate::engine::storage;
 use crate::i18n::{self, Locale, t, t_with};
 use crate::{NAME, logging};
 use colony_ui::preferences::StandardPreferences;
@@ -12,7 +13,7 @@ use iced::widget::{Column, column, text};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// The key of the Language section, the program's own section in General.
@@ -94,27 +95,9 @@ pub fn load(path: &Path) -> Result<Prefs, String> {
     }
 }
 
-/// Saves `prefs` to `path` without ever leaving a truncated file: the JSON
-/// goes to a temporary file in the same folder, reaches the disk, then
-/// replaces the old file in one rename.
+/// Saves `prefs` to `path`, never leaving a truncated file.
 pub fn save(path: &Path, prefs: &Prefs) -> io::Result<()> {
-    let folder = path
-        .parent()
-        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    fs::create_dir_all(folder)?;
-
-    let temporary = path.with_extension("json.tmp");
-    let written = (|| {
-        let mut file = fs::File::create(&temporary)?;
-        file.write_all(&serde_json::to_vec_pretty(prefs)?)?;
-        file.sync_all()
-    })()
-    .and_then(|()| fs::rename(&temporary, path));
-
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    written
+    storage::replace(path, &serde_json::to_vec_pretty(prefs)?)
 }
 
 /// The Preferences page: General (with Language), Appearance and
