@@ -408,7 +408,8 @@ mod tests {
     #[test]
     fn caches_with_a_fixed_place_are_found_there_only() {
         let folder = Folder::new("caches-places");
-        let home = &folder.0;
+        // What an analysis starts from. macOS has a link on the way.
+        let home = &folder.0.canonicalize().unwrap();
         write(&home.join(".cache/thumbnails/large/a.png"), 200_000);
         write(&home.join(".cache/uv/wheels/a"), 300_000);
         write(&home.join(".cargo/registry/cache/a.crate"), 100_000);
