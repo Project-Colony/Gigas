@@ -42,6 +42,20 @@ pub fn program_using(path: &Path) -> Option<String> {
     let inside = |file: &Path| file.starts_with(path);
     let link_inside = |link: &Path| fs::read_link(link).is_ok_and(|file| inside(&file));
 
+    // Gigas starts git and the file manager. For a moment, such a process is a
+    // copy of Gigas, with the files that it has open.
+    let own_program = fs::read_link("/proc/self/exe").ok();
+    let is_a_copy = |process: &Path| {
+        own_program.is_some()
+            && fs::read_link(process.join("exe")).ok() == own_program
+            && fs::read_to_string(process.join("stat")).is_ok_and(|stat| {
+                // The name, in brackets, can hold spaces. The state and the
+                // number of the parent follow it.
+                let after = stat.rsplit(')').next().unwrap_or_default();
+                after.split_ascii_whitespace().nth(1) == Some(&own)
+            })
+    };
+
     fs::read_dir("/proc")
         .ok()?
         .flatten()
@@ -51,6 +65,9 @@ pub fn program_using(path: &Path) -> Option<String> {
         })
         .find_map(|entry| {
             let process = entry.path();
+            if is_a_copy(&process) {
+                return None;
+            }
             let uses = link_inside(&process.join("cwd"))
                 || link_inside(&process.join("exe"))
                 || fs::read_dir(process.join("fd"))
@@ -114,5 +131,34 @@ mod tests {
         writer.wait().unwrap();
         assert_eq!(found, Some("sleep".to_string()));
         assert_eq!(elsewhere, None);
+    }
+
+    /// Such an answer would refuse a move at random.
+    #[test]
+    fn what_gigas_is_about_to_start_is_not_a_program_that_uses_the_folder() {
+        use std::os::unix::process::CommandExt;
+        use std::time::{Duration, Instant};
+        const MOMENT: Duration = Duration::from_millis(400);
+        let folder = Folder::new("in-use-copy");
+        let path = folder.0.canonicalize().unwrap();
+        let _open = std::fs::File::create(path.join("open")).unwrap();
+        let start = Instant::now();
+        let found: Vec<_> = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut slow = Command::new("true");
+                // SAFETY: a sleep allocates nothing and takes no lock.
+                unsafe {
+                    slow.pre_exec(|| {
+                        std::thread::sleep(MOMENT);
+                        Ok(())
+                    });
+                }
+                slow.status().unwrap();
+            });
+            std::iter::from_fn(|| (start.elapsed() < MOMENT).then(|| program_using(&path)))
+                .flatten()
+                .collect()
+        });
+        assert_eq!(found, Vec::<String>::new());
     }
 }
