@@ -27,7 +27,7 @@ pub struct Request {
     pub root: PathBuf,
     /// Mount points and subvolumes below `root` to enter all the same.
     pub enter: Vec<PathBuf>,
-    /// Folders below `root` that the user left out: seen and not read.
+    /// Folders that the user left out: seen and not read.
     pub leave_out: Vec<PathBuf>,
 }
 
@@ -49,18 +49,18 @@ impl Request {
         }
     }
 
-    /// The same without the folders of `list` that are below its root. The root
-    /// itself is always read: somebody asked for it by name.
+    /// The same without the folders of `list`, wherever they are.
     pub fn without(self, list: impl IntoIterator<Item = PathBuf>) -> Self {
-        let below = |path: &PathBuf| path.starts_with(&self.root) && *path != self.root;
         Self {
-            leave_out: list.into_iter().filter(below).collect(),
+            leave_out: list.into_iter().collect(),
             ..self
         }
     }
 
     /// The request with its paths as the system knows them. The user may start
-    /// from a link; below the start, none is followed.
+    /// from a link; below the start, none is followed. Of the folders to leave
+    /// out, only those below the start are kept, which cannot be told before. The
+    /// start itself is always read: somebody asked for it by name.
     pub fn real(self) -> Result<Self, ScanError> {
         let unreadable = |error: io::Error| ScanError::Root(error.into());
         let root = real(&self.root).map_err(unreadable)?;
@@ -68,10 +68,12 @@ impl Request {
             return Err(ScanError::NotAFolder);
         }
         let enter = self.enter.iter().filter_map(|path| real(path).ok());
+        let mut leave_out = self.leave_out;
+        leave_out.retain(|path| path.starts_with(&root) && *path != root);
         Ok(Self {
             enter: enter.collect(),
             root,
-            ..self
+            leave_out,
         })
     }
 }
@@ -655,11 +657,11 @@ pub mod tests {
     #[test]
     fn a_folder_that_was_left_out_is_seen_and_not_read() {
         let folder = Folder::new("scan-left-out");
-        let top = &folder.0;
+        let top = &real(&folder.0).unwrap();
         write(&top.join("a/deep/file"), 300_000);
         write(&top.join("a/file"), 200_000);
         let list = [top.join("a/deep"), top.clone(), "/elsewhere".into()];
-        let request = Request::folder(top).without(list);
+        let request = Request::folder(top).without(list).real().unwrap();
         assert_eq!(request.leave_out, [top.join("a/deep")]);
 
         let scan = scan(&request, &AtomicBool::new(false), |_| ()).unwrap();

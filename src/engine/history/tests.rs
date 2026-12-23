@@ -253,6 +253,88 @@ fn a_folder_that_cannot_be_read_any_more_is_uneven_too() {
     assert_eq!(sizes(&history, "a/closed").len(), 1, "not a size of zero");
 }
 
+fn unreadable(paths: &[String]) -> Missing {
+    let paths = paths.iter().map(|path| Path::new(HOME).join(path));
+    Missing {
+        unreadable: paths.collect(),
+        left_out: Vec::new(),
+    }
+}
+
+/// Services leave folders for root alone, under new names after each start.
+#[test]
+fn folders_that_only_one_date_had_do_not_stop_the_comparison() {
+    let service = |start: &str| format!("var/tmp/systemd-private-{start}-colord.service-x");
+    let (first, second) = (unreadable(&[service("1f")]), unreadable(&[service("9c")]));
+    let mut history = History::new(&home());
+    let before = tree(&[("var/lib", 500), ("var/tmp", 200)]);
+    history.record(&before, NOON - DAY, Author::Window, first);
+    let after = tree(&[("var/lib", 900), ("var/tmp", 200)]);
+    history.record(&after, NOON, Author::Window, second);
+    let grown = Some(Change::Grown(400 * MIB));
+    assert_eq!(change(&history, &after, "var/lib"), grown);
+    assert_eq!(change(&history, &after, "var"), grown);
+    assert_eq!(change(&history, &after, ""), grown);
+    assert_eq!(change(&history, &after, "var/tmp"), Some(Change::Same));
+}
+
+/// What was large on the date that counted it still stops it, whichever date
+/// that is.
+#[test]
+fn a_large_folder_that_one_date_did_not_count_stops_the_comparison() {
+    let closed = || unreadable(&["a/closed".to_string()]);
+    let (with, without) = (tree(&[("a/closed", 300)]), tree(&[("a", 10)]));
+    for closed_now in [true, false] {
+        let mut history = History::new(&home());
+        let (then, now) = if closed_now {
+            ((&with, Missing::default()), (&without, closed()))
+        } else {
+            ((&without, closed()), (&with, Missing::default()))
+        };
+        history.record(then.0, NOON - DAY, Author::Window, then.1);
+        history.record(now.0, NOON, Author::Window, now.1);
+        let missing = history.columns[1].missing.clone().unwrap();
+        let since = history.baseline(&missing).unwrap();
+        let (_, why) = since.uneven_for(&Path::new(HOME).join("a")).unwrap();
+        assert_eq!(*why, Why::Unreadable, "closed now: {closed_now}");
+    }
+}
+
+#[test]
+fn a_folder_left_out_and_then_deleted_does_not_stop_the_comparison() {
+    let mut history = History::new(&home());
+    let mut before = tree(&[("a/out", 300), ("a/in", 300)]);
+    let out = before.find(&Path::new(HOME).join("a/out")).unwrap();
+    before.leave_out(out);
+    history.record(&before, NOON - DAY, Author::Window, left_out(&["a/out"]));
+    let after = tree(&[("a/in", 500)]);
+    look(&mut history, &after, NOON);
+    let grown = Some(Change::Grown(200 * MIB));
+    assert_eq!(change(&history, &after, "a"), grown);
+}
+
+/// The containers of a user can hold as many folders of other users.
+#[test]
+fn thousands_of_unreadable_folders_are_compared_in_time() {
+    let many = |start: &str| {
+        let paths: Vec<_> = (0..20_000)
+            .map(|number| format!("containers/{start}-{number}/diff"))
+            .collect();
+        unreadable(&paths)
+    };
+    let folders: Vec<_> = (0..500).map(|number| format!("a/{number}")).collect();
+    let folders: Vec<_> = folders.iter().map(|name| (name.as_str(), 100)).collect();
+    let (before, after) = (tree(&folders), tree(&[("a", 100)]));
+    let mut history = History::new(&home());
+    let start = std::time::Instant::now();
+    history.record(&before, NOON - DAY, Author::Window, many("old"));
+    // The folders that are gone are looked for among those that are closed.
+    history.record(&after, NOON, Author::Window, many("new"));
+    history.baseline(&many("new")).unwrap();
+    let took = start.elapsed();
+    assert!(took.as_secs() < 3, "{took:?} in a debug build");
+}
+
 #[test]
 fn a_folder_that_moved_is_found_on_the_other_side() {
     let mut history = History::new(&home());
@@ -334,6 +416,20 @@ fn a_clock_that_was_wrong_leaves_the_line_of_time_in_order() {
     assert_eq!(days(&history), [40, 50, 60]);
     look(&mut history, &tree, NOON + 100 * DAY);
     assert_eq!(days(&history), [40, 50, 60, 90, 100], "none was lost");
+}
+
+#[test]
+fn a_clock_that_was_ahead_for_a_day_does_not_cost_the_past() {
+    let mut history = History::new(&home());
+    let tree = tree(&[("a", 200)]);
+    for day in 0..60 {
+        measure(&mut history, &tree, NOON + day * DAY);
+    }
+    for minutes in [0, 5] {
+        look(&mut history, &tree, NOON + 860 * DAY + minutes * 60);
+    }
+    look(&mut history, &tree, NOON + 60 * DAY);
+    assert_eq!(sizes(&history, "a").len(), 61);
 }
 
 #[test]

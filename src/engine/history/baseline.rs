@@ -2,6 +2,7 @@
 
 use super::{Author, Change, History, Missing, RECORDED_SIZE};
 use crate::engine::calendar::day;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Two analyses closer than this are about the same state: the growth is told
@@ -14,7 +15,7 @@ pub struct Baseline {
     pub column: usize,
     /// In seconds since 1970.
     pub date: i64,
-    /// What only one of the two counted.
+    /// What only one of the two counted, and what was large there.
     uneven: Vec<(PathBuf, Why)>,
 }
 
@@ -61,16 +62,18 @@ impl History {
         let mut uneven = Vec::new();
         // 0.1.0 did not say what it could not read: nothing tells the two apart.
         if let Some(missing) = &then.missing {
+            let last = self.columns.len() - 1;
             for (why, then, now) in [
                 (Why::LeftOut, &missing.left_out, &now.left_out),
                 (Why::Unreadable, &missing.unreadable, &now.unreadable),
             ] {
-                let only_in = |these: &[PathBuf], those: &[PathBuf]| -> Vec<_> {
+                // Each with the date when it was counted.
+                for (these, those, counted) in [(now, then, column), (then, now, last)] {
+                    let those: HashSet<_> = those.iter().collect();
                     let only = these.iter().filter(|path| !those.contains(path));
-                    only.map(|path| (path.clone(), why)).collect()
-                };
-                uneven.extend(only_in(now, then));
-                uneven.extend(only_in(then, now));
+                    let only = only.filter(|path| self.was_large(path, counted));
+                    uneven.extend(only.map(|path| (path.clone(), why)));
+                }
             }
         }
         Baseline {
@@ -78,6 +81,15 @@ impl History {
             date: then.date,
             uneven,
         }
+    }
+
+    /// Whether a folder weighed on the totals of an analysis that counted it.
+    /// Without a size there, it did not exist or it was small: missing from the
+    /// other date, it makes no difference. Services leave folders for root alone
+    /// in `/var/tmp`, under other names after each start.
+    fn was_large(&self, path: &Path, column: usize) -> bool {
+        self.size_at(path, column)
+            .is_some_and(|size| size >= RECORDED_SIZE)
     }
 
     /// The change of a folder that takes `size` now. `path` is whole. `None` for

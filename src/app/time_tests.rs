@@ -332,6 +332,31 @@ fn a_folder_left_out_is_not_read_until_it_counts_again() {
     assert!(app.prefs.left_out.is_empty());
 }
 
+/// The list has the real paths, and a link does not start like them.
+#[test]
+#[cfg(unix)]
+fn a_folder_left_out_stays_out_behind_a_link() {
+    let folder = Folder::new("app-left-out-link");
+    let mut app = real_app(&folder);
+    let home = view(&app).tree().path(view(&app).folder());
+    let deep = home.join("project/deep");
+    let node = view(&app).tree().find(&deep).unwrap();
+    run(&mut app, Message::DoNotCount(node));
+
+    let link = folder.0.join("link");
+    std::os::unix::fs::symlink(home.join("project"), &link).unwrap();
+    run(&mut app, Message::FolderPicked(Some(link)));
+    let tree = view(&app).tree();
+    assert_eq!(tree.path(tree.root()), home.join("project"));
+    let node = tree.find(&deep).unwrap();
+    assert_eq!(
+        (tree.node(node).kind, tree.node(node).size),
+        (Kind::LeftOut, 0)
+    );
+    let last = view(&app).report().history.columns().last().unwrap();
+    assert_eq!(last.missing.as_ref().unwrap().left_out, [deep]);
+}
+
 #[test]
 fn the_daily_measure_is_asked_once_and_off_without_a_yes() {
     with_globals(|| {

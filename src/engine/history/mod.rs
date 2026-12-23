@@ -18,7 +18,7 @@ use super::scan::{Request, Scan};
 use super::storage::stored_paths;
 use super::tree::{Kind, Tree};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Smaller folders are not kept, unless they were larger once.
@@ -190,11 +190,12 @@ impl History {
             self.folders[place].push(column, Some(node.size));
             seen[place] = true;
         }
+        let missing_paths: HashSet<&Path> = missing.paths().map(PathBuf::as_path).collect();
         // Those that were large once keep their real size.
         for (series, seen) in self.folders.iter_mut().zip(seen) {
             if !seen {
                 let path = self.root.join(&series.path);
-                series.push(column, size_now(tree, &path, &missing));
+                series.push(column, size_now(tree, &path, &missing_paths));
             }
         }
         self.columns.push(Column {
@@ -277,9 +278,8 @@ fn whole(root: &Path, below: &Path) -> PathBuf {
 
 /// What a folder takes in `tree`: nothing when it is gone, `None` when the
 /// analysis did not measure it.
-fn size_now(tree: &Tree, path: &Path, missing: &Missing) -> Option<u64> {
-    let is_missing = missing.paths().any(|missing| path.starts_with(missing));
-    if is_missing {
+fn size_now(tree: &Tree, path: &Path, missing: &HashSet<&Path>) -> Option<u64> {
+    if path.ancestors().any(|above| missing.contains(above)) {
         return None;
     }
     if let Some(node) = tree.find(path).map(|node| tree.node(node)) {

@@ -16,15 +16,22 @@ impl History {
             return;
         };
         let count = self.columns.len();
-        let today = day(last.date);
+        let newest = day(last.date);
+        // The day before the newest one, when that is earlier: a clock that jumps
+        // ahead for a day would make a whole past look old, and it would not come
+        // back with the right date.
+        let mut days = self.columns.iter().rev().map(|column| day(column.date));
+        let before = days.find(|day| *day != newest);
+        let today = before.map_or(newest, |before| before.min(newest));
         let mut best: HashMap<(u8, i64), usize> = HashMap::new();
         for (index, column) in self.columns.iter().enumerate() {
-            let age = today - day(column.date);
-            let period = if age == 0 {
+            let date = day(column.date);
+            let age = today - date;
+            let period = if date == newest {
                 // Several of today are looked at below.
                 continue;
             } else if age <= DAYS_ONE_BY_ONE {
-                (0, day(column.date))
+                (0, date)
             } else if age <= DAYS_BY_WEEK {
                 (1, week(column.date))
             } else {
