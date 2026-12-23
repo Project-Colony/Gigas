@@ -60,7 +60,8 @@ that has been large for years.
 - Goes back in time. The chart has a handle: drag it, or press `T` and the arrows,
   and the circle shows the folders as they were at that analysis, with a grey part
   for what was too small to be kept. "Compare with this day" measures the growth
-  from there.
+  from there. A ring on the curve marks the day that today is compared with. Where
+  a small window has no room for the chart, a link and `T` go back one analysis.
 - Measures every day, if you say yes when it asks. On Linux, a systemd user timer
   starts `gigas measure` once a day, not on battery and at the lowest priority. It
   reads the places you chose with two threads and adds one point to their history.
@@ -68,11 +69,14 @@ that has been large for years.
   next day when a window is analysing. A daily measure is never what the orange
   is compared with. At most once a day, a notification tells about little free
   space (50 GiB, or a fifth of a small disk; you can change it) or a folder that
-  took more than 20 GiB since the measure before.
+  took more than 20 GiB since the measure before. The free space is looked at even
+  when the place is skipped. If nothing can show the notification for five
+  minutes, the warning is in Preferences, Over time, for a week.
 - Leaves a folder out when you choose "Leave out of the count" in its menu. It
   keeps its place in the circle, with stripes and its last size, and the centre
   says how many folders are missing. The folders around it are not compared with
-  a day when it counted.
+  a day when it counted, if it held 100 MiB or more then. The same goes for a
+  folder that could not be read on one of the two days.
 - Shows the same folder as a sorted list, and the large files by size and age.
 - Knows 14 kinds of caches: cargo builds and registry, `node_modules`, npm, uv,
   Go, ccache, sccache, paru, yay, thumbnails, and the shaders of Mesa, NVIDIA and
@@ -174,7 +178,7 @@ French or the system's). Click the program's name to open it.
 |---|---|
 | `gigas FOLDER` | opens the window and analyses this folder; `--show OTHER` goes to a folder inside it |
 | `gigas scan FOLDER` | reads the folder and prints what it holds, without adding to the history |
-| `gigas growth [FOLDER] --since 7d` | prints what took space, from the analyses that were kept; `2w`, `3m`, `1y` and `2026-12-01` work too |
+| `gigas growth [FOLDER] --since 7d` | prints what took space, from the analyses that were kept; `2w`, `3m`, `1y` and `2026-12-01` work too. A folder inside an analysed place works as well |
 | `gigas status` | prints the places that were analysed and how the last daily measure went |
 | `gigas measure` | what the timer starts |
 

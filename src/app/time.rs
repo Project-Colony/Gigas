@@ -41,7 +41,7 @@ impl App {
     /// analysis, where the system can do it.
     pub fn asks_for_daily(&self) -> bool {
         let can = !matches!(self.daily.timer, None | Some(TimerState::Unsupported));
-        can && !self.prefs.daily.asked && self.prefs.daily.places.is_empty()
+        can && !self.prefs.daily.asked && !self.prefs.daily.is_on()
     }
 
     pub(super) fn travel(&mut self, change: impl FnOnce(&mut Explorer)) {
@@ -86,12 +86,13 @@ impl App {
             return Task::none();
         }
         let path = tree.path(node);
-        let size = tree.node(node).size;
+        // With what was left out in it, which it takes the place of.
+        let size = explorer.room_of(node);
         let name = wording::visible(tree.name(node));
-        let left_out = LeftOut {
-            path: path.clone(),
-            size,
-        };
+        let inner = self.prefs.left_out.iter();
+        let inner = inner.filter(|other| other.path.starts_with(&path) && other.path != path);
+        let undo = Undo::LeaveOut(path.clone(), inner.cloned().collect());
+        let left_out = LeftOut { path, size };
         self.edit(move |prefs| {
             // One that holds others takes their place.
             let list = &mut prefs.left_out;
@@ -100,7 +101,7 @@ impl App {
         });
         self.explore(|explorer| explorer.leave_out(node));
         self.rebind_waiting();
-        self.undo.push(Undo::LeaveOut(path));
+        self.undo.push(undo);
         self.tell_with_undo(t_with("now_left_out", &[("name", &name)]))
     }
 
@@ -114,6 +115,18 @@ impl App {
         } else {
             Task::none()
         }
+    }
+
+    /// Takes back [`App::do_not_count`]: what was left out inside is again.
+    pub(super) fn count_as_before(&mut self, path: &Path, inner: Vec<LeftOut>) -> Task<Message> {
+        self.edit(move |prefs| {
+            for one in &inner {
+                if !prefs.left_out.contains(one) {
+                    prefs.left_out.push(one.clone());
+                }
+            }
+        });
+        self.count_again(path)
     }
 
     fn is_left_out_on_screen(&self, path: &Path) -> bool {
@@ -138,6 +151,7 @@ impl App {
         self.edit(move |prefs| {
             prefs.daily.asked = true;
             prefs.daily.places.extend(place.clone());
+            prefs.daily.stopped = false;
         });
         if !yes {
             return Task::none();
@@ -146,11 +160,17 @@ impl App {
         Task::batch([told, self.timer(TimerWork::Install)])
     }
 
-    /// The switch in Preferences: the place on screen, or the home folder.
+    /// The switch in Preferences. The first time, it takes the place on screen, or
+    /// the home folder.
     pub(super) fn switch_daily(&mut self) -> Task<Message> {
         if !self.prefs.daily.places.is_empty() {
-            self.edit(|prefs| prefs.daily.places.clear());
-            return self.timer(TimerWork::Remove);
+            let stopped = !self.prefs.daily.stopped;
+            self.edit(move |prefs| prefs.daily.stopped = stopped);
+            return self.timer(if stopped {
+                TimerWork::Remove
+            } else {
+                TimerWork::Install
+            });
         }
         match self.place_to_measure() {
             Some(place) => self.measure_too(place),
@@ -174,6 +194,7 @@ impl App {
     pub(super) fn measure_too(&mut self, place: Place) -> Task<Message> {
         self.edit(move |prefs| {
             prefs.daily.asked = true;
+            prefs.daily.stopped = false;
             if !prefs.daily.places.contains(&place) {
                 prefs.daily.places.push(place.clone());
             }
@@ -202,10 +223,10 @@ impl App {
 
     /// Keeps the timer in step with the preferences, at launch.
     pub(super) fn follow_timer(&self) -> Task<Message> {
-        self.timer(if self.prefs.daily.places.is_empty() {
-            TimerWork::Look
-        } else {
+        self.timer(if self.prefs.daily.is_on() {
             TimerWork::Install
+        } else {
+            TimerWork::Look
         })
     }
 

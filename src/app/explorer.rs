@@ -342,7 +342,7 @@ impl Explorer {
     /// Stops counting a folder, without reading anything again.
     pub fn leave_out(&mut self, node: NodeId) {
         let path = self.tree().path(node);
-        let size = self.tree().node(node).size;
+        let size = self.room_of(node);
         self.without(node, |report| report.scan.tree.leave_out(node));
         self.missing.left_out.push(path.clone());
         self.find_left_out(&[LeftOut { path, size }]);
@@ -421,7 +421,7 @@ impl Explorer {
     }
 
     /// The size that a part is drawn with: what was left out keeps its place.
-    fn room_of(&self, node: NodeId) -> u64 {
+    pub fn room_of(&self, node: NodeId) -> u64 {
         self.tree().node(node).size + self.kept_room.get(&node).unwrap_or(&0)
     }
 

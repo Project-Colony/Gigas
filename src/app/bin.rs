@@ -12,6 +12,7 @@ use crate::engine::problem::Problem;
 use crate::engine::shared;
 use crate::engine::tree::NodeId;
 use crate::i18n::{t, t_with};
+use crate::preferences::LeftOut;
 use crate::ui::focus;
 use crate::wording;
 use iced::Task;
@@ -72,7 +73,8 @@ impl Drop for Emptying {
 pub enum Undo {
     Move(Vec<Entry>),
     Protect(String),
-    LeaveOut(PathBuf),
+    /// With those in it that were on the list before.
+    LeaveOut(PathBuf, Vec<LeftOut>),
 }
 
 pub type PutBackAnswer = (Entry, Result<PathBuf, PutBackError>);
@@ -441,9 +443,9 @@ impl App {
                 self.notice = None;
                 self.update(Message::RemoveEntry(entry))
             }
-            Some(Undo::LeaveOut(path)) => {
+            Some(Undo::LeaveOut(path, inner)) => {
                 self.notice = None;
-                self.count_again(&path)
+                self.count_as_before(&path, inner)
             }
             None => self.tell(t("nothing_to_undo").to_string()),
         }

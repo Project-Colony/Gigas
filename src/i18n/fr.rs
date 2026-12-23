@@ -55,6 +55,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "growth_one_analysis",
         "Une seule analyse de {path} est gardée, il n’y a donc encore rien à comparer.",
     ),
+    (
+        "growth_unknown",
+        "Aucune taille de {path} n’est gardée dans les analyses de {place}. Il fait moins de 100\u{a0}Mio, ou il n’a pas été lu.",
+    ),
+    ("growth_from", "D’après les analyses de {place}."),
     ("growth_head", "{path}, du {from} au {to}"),
     (
         "growth_nothing",
@@ -103,7 +108,6 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("show_list", "Liste"),
     ("show_large", "Gros fichiers"),
     ("analyse_again", "Analyser à nouveau"),
-    ("compared_no_more", "Oublier la comparaison ({day})"),
     // The call-out
     ("has_grown", "a pris {size} {span}"),
     ("has_shrunk", "a rendu {size} {span}"),
@@ -115,7 +119,9 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "prend {size}. La prochaine analyse dira ce qui a grossi.",
     ),
     ("chart_point", "{day}\u{a0}: {size}"),
+    ("chart_go", "clic\u{a0}: voir ce jour"),
     ("since_day", "depuis {day}"),
+    ("since_then", "depuis lors"),
     ("culprit_one", "{size} dans {path}"),
     ("culprit_several", "surtout\u{a0}:"),
     (
@@ -124,7 +130,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("moved_from", "peut-être déplacé depuis {path}"),
     ("moved_to", "peut-être déplacé vers {path}"),
-    ("other_analysis", "{size} {day}"),
+    ("other_analysis", "Voir {day} ({size})"),
     (
         "uneven_left_out",
         "Pas de comparaison\u{a0}: {name} n’a compté qu’à une des deux dates.",
@@ -135,9 +141,17 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("past_took", "prenait {size} {day}"),
     ("past_unknown", "n’a pas de taille connue {day}"),
-    ("past_less", "{size} de moins qu’aujourd’hui"),
-    ("past_more", "{size} de plus qu’aujourd’hui"),
-    ("past_same", "Autant qu’aujourd’hui"),
+    ("past_less", "{size} de moins qu’aujourd’hui."),
+    ("past_more", "{size} de plus qu’aujourd’hui."),
+    ("past_same", "Autant qu’aujourd’hui."),
+    (
+        "no_past",
+        "Une seule analyse connaît {name}. Il n’a donc pas encore de passé à montrer.",
+    ),
+    (
+        "no_past_of_files",
+        "Seuls les dossiers ont un passé. Choisissez-en un, puis appuyez sur T.",
+    ),
     ("past_fact", "Vous regardez le passé."),
     (
         "past_after",
@@ -145,6 +159,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("past_is_compared", "Aujourd’hui est comparé à ce jour."),
     ("compare_with_day", "Comparer avec ce jour"),
+    ("go_back", "Remonter le temps"),
+    ("compare_as_usual", "Oublier la comparaison"),
     ("back_to_today", "Revenir à aujourd’hui"),
     ("is_left_out", "laissé de côté, {size} avant"),
     ("left_out_fact", "Aucune analyse ne le lit."),
@@ -161,7 +177,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("daily_ask", "Mesurer chaque jour\u{a0}?"),
     (
         "daily_ask_why",
-        "Une fois par jour, Gigas lit «\u{a0}{place}\u{a0}» en arrière-plan et remplit la courbe.",
+        "Gigas lira «\u{a0}{place}\u{a0}» une fois par jour et pourra dire ce qui a grossi, même si vous ne l’ouvrez pas.",
     ),
     ("daily_yes", "Chaque jour"),
     ("daily_no", "Non merci"),
@@ -665,6 +681,14 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "daily_timer_failed",
         "Le minuteur de la mesure de chaque jour n’est pas en place. Réponse du système\u{a0}: {error}",
     ),
+    (
+        "daily_untold",
+        "Un avertissement n’a pas pu s’afficher {day} à {time}\u{a0}: «\u{a0}{warning}\u{a0}». Réponse du système\u{a0}: {error}",
+    ),
+    (
+        "measure_waits",
+        "La mesure attend que vous confirmiez la liste des dossiers laissés de côté, qui était abîmée.",
+    ),
     ("warning_grew", "{name} a pris {size}"),
     ("warning_full", "Il reste {free} sur le disque"),
     (
@@ -929,6 +953,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "daily_switch_desc",
         "Lit les endroits ci-dessous une fois par jour, sauf sur batterie. N’ajoute que leurs tailles à l’historique.",
     ),
+    (
+        "daily_kept",
+        "Gardés pour la prochaine fois\u{a0}: {places}",
+    ),
     ("daily_repair", "Réparer"),
     ("daily_also", "Mesurer aussi {path}"),
     ("warn_switch", "Me prévenir"),
@@ -949,6 +977,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "left_out_none",
         "Aucun. Un clic droit sur une partie du cercle permet de ne plus la compter.",
+    ),
+    (
+        "left_out_lost",
+        "Votre liste de dossiers laissés de côté était abîmée, et une partie manque. Gigas lit à nouveau ces dossiers. Complétez la liste, puis confirmez-la dans Préférences, Suivi.",
     ),
     ("left_out_entry", "{path} ({size})"),
     ("preferences_section_shortcuts", "Raccourcis clavier"),

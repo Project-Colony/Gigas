@@ -2,6 +2,7 @@
 //! which the timer starts, adds to the history.
 
 mod growth;
+mod measure;
 mod output;
 mod scan;
 mod status;
@@ -9,17 +10,15 @@ mod status;
 pub use scan::request_for;
 pub use status::{daily_state, last_run};
 
+use crate::engine::calendar;
 use crate::engine::history::History;
-use crate::engine::measure::{self, Log, Outcome};
-use crate::engine::{calendar, warning};
 use crate::i18n::{self, t, t_with};
 use crate::preferences::{self, Prefs};
-use crate::{NAME, logging, wording};
+use crate::{NAME, wording};
 use output::Said;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Instant;
 
 /// Exactly `<binary> X.Y.Z`: the release workflow smoke-tests it.
 pub const VERSION_LINE: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"));
@@ -182,7 +181,7 @@ pub fn answer(arguments: impl Iterator<Item = OsString>) -> Answer {
         Command::Scan { path, json } => scan::run(&path, &preferences(), json),
         Command::Growth { path, since, json } => growth_of(path, since.as_deref(), json),
         Command::Status { json } => with_data(|data| status::run(data, &preferences(), json)),
-        Command::Measure => return Answer::Done(measure().into()),
+        Command::Measure => return Answer::Done(measure::run().into()),
         Command::Version => Said::done(VERSION_LINE),
         Command::Help => Said::done(format!("{VERSION_LINE}\n\n{}", usage())),
         Command::Wrong(why) => Said::error(End::WrongUse, format!("{why}\n\n{}", usage())),
@@ -235,85 +234,26 @@ fn growth_of(path: Option<PathBuf>, since: Option<&str>, json: bool) -> Said {
         return Said::error(End::Failed, t("no_home").to_string());
     };
     let path = crate::engine::places::real(&path).unwrap_or(path);
-    with_data(|data| growth::run(&latest_of(data, &path), &path, since, json))
+    with_data(|data| {
+        let histories = crate::engine::history::every_history(&data.join("history"));
+        growth::run(nearest(histories, &path).as_ref(), &path, since, json)
+    })
 }
 
-/// The history of a place. When it was analysed with and without its other
-/// disks, the one that was added to last.
-fn latest_of(data: &Path, root: &Path) -> Option<History> {
-    crate::engine::history::every_history(&data.join("history"))
+/// The history that tells the most about a folder: the one of the folder, or of
+/// the nearest place around it. One with a single analysis has nothing to
+/// compare. When a place was analysed with and without its other disks, the one
+/// that was added to last.
+fn nearest(histories: Vec<History>, path: &Path) -> Option<History> {
+    let around = histories
         .into_iter()
-        .filter(|history| history.root() == root)
-        .max_by_key(|history| history.columns().last().map(|column| column.date))
-}
-
-/// What the timer starts.
-fn measure() -> End {
-    logging::init_without_a_file();
-    let Some(path) = preferences::file_path() else {
-        tracing::error!("{}", t("no_home"));
-        return End::Failed;
-    };
-    let prefs = match preferences::load(&path) {
-        Ok(prefs) => prefs,
-        // The folders to leave out would be read.
-        Err(problem) => {
-            tracing::error!("{}: {}", path.display(), problem.message());
-            return End::Failed;
-        }
-    };
-    i18n::set_locale(prefs.language.locale());
-    let Some(data) = data() else {
-        tracing::error!("{}", t("no_home"));
-        return End::Failed;
-    };
-    if prefs.daily.places.is_empty() {
-        tracing::info!("no place is measured");
-        return End::Done;
-    }
-
-    let (now, started) = (wording::now(), Instant::now());
-    let left_out: Vec<_> = prefs.left_out_paths().collect();
-    let outcomes = measure::all(&prefs.daily.places, &left_out, &data, now);
-    for (place, outcome) in &outcomes {
-        tracing::info!("{}: {outcome:?}", place.display());
-    }
-    let mut log = Log::load(&data);
-    measure::write_down(&mut log, &outcomes, now, started);
-    let news: Vec<_> = outcomes
-        .into_iter()
-        .filter_map(|(_, outcome)| match outcome {
-            Outcome::Measured(news, _) => Some(news),
-            _ => None,
-        })
-        .collect();
-    let warning = warning::decide(&news, prefs.daily.least_free, log.warned, now);
-    let warning = warning.filter(|_| prefs.daily.warns);
-    if warning.is_some() {
-        log.warned = Some(now);
-    }
-    // Before the notification, which waits for its button.
-    if let Err(error) = log.save(&data) {
-        tracing::warn!("cannot write down what the measure did: {error}");
-    }
-    if let Some(warning) = warning {
-        #[cfg(target_os = "linux")]
-        if let Err(error) = crate::engine::notification::show(&warning) {
-            tracing::warn!("no notification: {error}");
-        }
-        #[cfg(not(target_os = "linux"))]
-        tracing::warn!(
-            "{}: {} ({}, {:?})",
-            warning.title,
-            warning.body,
-            warning.place.display(),
-            warning.folder
-        );
-    }
-    let has_failed = log
-        .last
-        .is_some_and(|last| last.date == now && !last.failed.is_empty());
-    if has_failed { End::Failed } else { End::Done }
+        .filter(|history| path.starts_with(history.root()));
+    around.max_by_key(|history| {
+        let columns = history.columns();
+        let depth = history.root().components().count();
+        let last = columns.last().map(|column| column.date);
+        (columns.len() > 1, depth, last)
+    })
 }
 
 /// A windowed build starts with no console, so the text of `--version`,
@@ -343,6 +283,34 @@ mod tests {
 
     fn command(line: &str) -> Command {
         parse(line.split_whitespace().map(OsString::from))
+    }
+
+    #[test]
+    fn a_folder_has_the_history_of_the_nearest_place_around_it() {
+        use crate::engine::history::{Author, Missing, tests::nested};
+        use crate::engine::scan::Request;
+        let history = |root: &str, analyses: i64| {
+            let mut history = History::new(&Request::folder(root));
+            for day in 0..analyses {
+                let missing = Missing::default();
+                history.record(&nested(&[]), day * 86_400, Author::Window, missing);
+            }
+            history
+        };
+        let of = |path: &str| {
+            let all = vec![
+                history("/", 3),
+                history("/home/ada", 2),
+                history("/home/ada/.cache", 1),
+                history("/home/ad", 9),
+            ];
+            nearest(all, Path::new(path)).unwrap().root().to_path_buf()
+        };
+        assert_eq!(of("/home/ada"), Path::new("/home/ada"));
+        assert_eq!(of("/home/ada/.cache/uv"), Path::new("/home/ada"));
+        assert_eq!(of("/var"), Path::new("/"));
+        let far = vec![history("/home/ada", 2)];
+        assert!(nearest(far, Path::new("/var")).is_none());
     }
 
     #[test]

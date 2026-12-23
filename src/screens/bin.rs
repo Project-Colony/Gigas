@@ -41,6 +41,7 @@ pub fn view<'a>(app: &'a App, look: &Look, width: f32, line: usize) -> Element<'
             heights: Heights::Same(items.len(), side_line_height(&look)),
             offset: app.side_offset,
             view: app.window.height,
+            has_head: false,
         }
         .view(
             &look,

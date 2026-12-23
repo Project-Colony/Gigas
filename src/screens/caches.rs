@@ -64,6 +64,7 @@ pub fn view<'a>(
         heights: heights(app, explorer, look, width),
         offset: app.side_offset,
         view: app.window.height,
+        has_head: false,
     };
     let look = *look;
     let list = rows.view(

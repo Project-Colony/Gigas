@@ -6,7 +6,7 @@ use super::{End, JSON_VERSION};
 use crate::engine::history::History;
 use crate::i18n::{t, t_with};
 use crate::wording;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 /// The sizes of a folder on the two dates.
@@ -23,8 +23,9 @@ impl Line {
     }
 }
 
-pub fn run(history: &Option<History>, root: &Path, since: i64, json: bool) -> Said {
-    let place = wording::visible(root);
+/// `history` is of `folder`, or of a place around it.
+pub fn run(history: Option<&History>, folder: &Path, since: i64, json: bool) -> Said {
+    let place = wording::visible(folder);
     let Some(history) = history else {
         let why = t_with("growth_no_history", &[("path", &place)]);
         return Said::error(End::Failed, why);
@@ -37,6 +38,12 @@ pub fn run(history: &Option<History>, root: &Path, since: i64, json: bool) -> Sa
         let why = t_with("growth_one_analysis", &[("path", &place)]);
         return Said::error(End::Failed, why);
     };
+    let analysed = history.root();
+    if folder != analysed && !history.knows(folder) {
+        let analysed = wording::visible(analysed);
+        let names = [("path", &*place), ("place", &*analysed)];
+        return Said::error(End::Failed, t_with("growth_unknown", &names));
+    }
     // The last one of that time or older; without one, the oldest.
     let by_date = |column: &usize| before[*column].date;
     let from = (0..before.len())
@@ -50,6 +57,9 @@ pub fn run(history: &Option<History>, root: &Path, since: i64, json: bool) -> Sa
     let mut uneven = Vec::new();
     let mut lines = Vec::new();
     for (path, then, now) in history.sizes_at(from, before.len()) {
+        if !path.starts_with(folder) {
+            continue;
+        }
         if baseline.uneven_for(&path).is_some() {
             uneven.push(path);
         } else if let Some(after) = now {
@@ -77,14 +87,20 @@ pub fn run(history: &Option<History>, root: &Path, since: i64, json: bool) -> Sa
         });
         let value = json!({
             "version": JSON_VERSION,
+            "analysed": about(analysed, Value::Null),
             "from": date(dates.0),
             "to": date(dates.1),
             "folders": folders.collect::<Vec<_>>(),
             "not_compared": output::paths(uneven.iter().map(AsRef::as_ref)),
         });
-        return Said::json(&about(root, value), End::Done);
+        return Said::json(&about(folder, value), End::Done);
     }
-    Said::done(as_text(&place, dates, &lines, uneven.len()))
+    let mut text = as_text(&place, dates, &lines, uneven.len());
+    if folder != analysed {
+        let analysed = wording::visible(analysed);
+        text = format!("{text}\n{}", t_with("growth_from", &[("place", &analysed)]));
+    }
+    Said::done(text)
 }
 
 fn as_text(place: &str, (from, to): (i64, i64), lines: &[Line], uneven: usize) -> String {
@@ -137,7 +153,6 @@ mod tests {
     use crate::app::demo::with_globals;
     use crate::engine::history::{Author, Missing, tests::nested};
     use crate::engine::scan::Request;
-    use serde_json::Value;
 
     const GIB: u64 = 1 << 30;
     const DAY: i64 = 86_400;
@@ -163,7 +178,7 @@ mod tests {
 
     fn json(history: History, days: i64) -> Value {
         let home = Path::new("/home/ada");
-        let said = run(&Some(history), home, NOW - days * DAY, true);
+        let said = run(Some(&history), home, NOW - days * DAY, true);
         assert_eq!(said.end, End::Done);
         serde_json::from_str(&said.output).unwrap()
     }
@@ -192,7 +207,7 @@ mod tests {
     fn a_text_has_one_line_for_each_folder() {
         with_globals(|| {
             let home = Path::new("/home/ada");
-            let said = run(&Some(history()), home, NOW - 7 * DAY, false);
+            let said = run(Some(&history()), home, NOW - 7 * DAY, false);
             let lines: Vec<_> = said.output.lines().collect();
             assert_eq!(lines.len(), 5, "{}", said.output);
             assert!(lines[0].contains("14 décembre 2026"), "{}", lines[0]);
@@ -205,11 +220,41 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_inside_an_analysed_place_shows_what_is_below_it() {
+        with_globals(|| {
+            let mut history = History::new(&Request::folder("/home/ada"));
+            for (days, deep) in [(8, 2), (0, 6)] {
+                let tree = nested(&[("a/deep", deep * GIB), ("b", deep * GIB)]);
+                let missing = Missing::default();
+                history.record(&tree, NOW - days * DAY, Author::Timer, missing);
+            }
+            let run = |name: &str, json| {
+                let folder = Path::new("/home/ada").join(name);
+                super::run(Some(&history), &folder, NOW - 7 * DAY, json)
+            };
+            let said = run("a", false);
+            let lines: Vec<_> = said.output.lines().collect();
+            assert_eq!(lines.len(), 4, "{}", said.output);
+            assert!(lines[0].starts_with(&shown("a")));
+            assert!(lines[2].ends_with(&shown("a/deep")), "{}", lines[2]);
+            assert!(lines[3].contains("/home/ada."), "{}", lines[3]);
+            let json: Value = serde_json::from_str(&run("a", true).output).unwrap();
+            assert_eq!(json["path"], shown("a"));
+            assert_eq!(json["analysed"]["path"], "/home/ada");
+            assert_eq!(json["folders"].as_array().unwrap().len(), 2);
+
+            let unknown = run("small", false);
+            assert_eq!(unknown.end, End::Failed);
+            assert!(unknown.error.contains(&shown("small")));
+        });
+    }
+
+    #[test]
     fn without_two_analyses_it_says_so() {
         let home = Path::new("/home/ada");
-        assert_eq!(run(&None, home, NOW, true).end, End::Failed);
+        assert_eq!(run(None, home, NOW, true).end, End::Failed);
         let empty = History::new(&Request::folder(home));
-        let said = run(&Some(empty), home, NOW, true);
+        let said = run(Some(&empty), home, NOW, true);
         assert!(said.end == End::Failed && said.error.contains("/home/ada"));
     }
 }

@@ -241,6 +241,11 @@ impl History {
         order
     }
 
+    /// Whether a size of this folder was ever kept.
+    pub fn knows(&self, path: &Path) -> bool {
+        self.series_of(path).is_some()
+    }
+
     /// The size of a folder at one analysis. `path` is whole.
     pub fn size_at(&self, path: &Path, column: usize) -> Option<u64> {
         self.series_of(path)?.at(column)

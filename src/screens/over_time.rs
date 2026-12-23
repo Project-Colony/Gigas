@@ -9,9 +9,11 @@ use crate::engine::schedule::TimerState;
 use crate::i18n::{t, t_with};
 use crate::preferences::{Daily, Growth};
 use crate::ui::Look;
-use crate::ui::controls::{bold, link, words};
+use crate::ui::controls::{self, bold, link, outline, words};
+use crate::ui::reach::Reach;
 use crate::wording;
 use colony_ui::Typography;
+use colony_ui::theme::active_palette;
 use colony_ui::widgets;
 use iced::alignment::Vertical;
 use iced::widget::{Column, column, row, space};
@@ -44,8 +46,8 @@ fn growth<'a>(app: &App, typo: &Typography, look: &Look) -> Element<'a, Message>
     });
     column![
         title(look, "growth_title"),
-        widgets::setting_row(typo, t("growth_size"), t("growth_size_desc"), size),
-        widgets::setting_row(typo, t("growth_percent"), t("growth_percent_desc"), percent),
+        setting(look, "growth_size", dropdown(size, look)),
+        setting(look, "growth_percent", dropdown(percent, look)),
     ]
     .spacing(4)
     .into()
@@ -63,8 +65,8 @@ fn with_own(usual: &[u64], own: u64) -> impl Iterator<Item = u64> + use<> {
 
 fn daily<'a>(app: &App, typo: &Typography, look: &Look) -> Element<'a, Message> {
     let daily = &app.prefs.daily;
-    let is_on = !daily.places.is_empty();
-    let toggle = switch(typo, "daily_switch", is_on, Message::SwitchDaily);
+    let is_on = daily.is_on();
+    let toggle = switch(look, "daily_switch", is_on, Message::SwitchDaily);
     let timer = app.daily.timer.unwrap_or(TimerState::Unsupported);
     if app.daily.timer.is_some() && timer == TimerState::Unsupported {
         let why = words(look, t("daily_unsupported"), 12.0, look.muted);
@@ -72,7 +74,16 @@ fn daily<'a>(app: &App, typo: &Typography, look: &Look) -> Element<'a, Message> 
     }
     let mut content = column![title(look, "daily_title"), toggle].spacing(4);
     if !is_on {
-        return content.into();
+        let kept = daily
+            .places
+            .iter()
+            .map(|place| start_name(app, &place.root));
+        let kept = kept.collect::<Vec<_>>().join(", ");
+        let line = (!kept.is_empty()).then(|| {
+            let line = t_with("daily_kept", &[("places", &kept)]);
+            inset(words(look, line, 12.0, look.muted))
+        });
+        return content.push(line).into();
     }
 
     // Until the system has answered, nothing is known to be wrong.
@@ -117,7 +128,7 @@ fn daily<'a>(app: &App, typo: &Typography, look: &Look) -> Element<'a, Message> 
     }
     content = content.push(space().height(6));
     content = content.push(switch(
-        typo,
+        look,
         "warn_switch",
         daily.warns,
         Message::SwitchWarnings,
@@ -126,22 +137,46 @@ fn daily<'a>(app: &App, typo: &Typography, look: &Look) -> Element<'a, Message> 
         let sizes = with_own(&Daily::FREE, daily.least_free);
         let sizes = sizes.map(|size| (size, wording::size(size)));
         let limit = widgets::dropdown(typo, sizes, &daily.least_free, Message::LeastFree);
-        content = content.push(widgets::setting_row(
-            typo,
-            t("warn_free"),
-            t("warn_free_desc"),
-            limit,
-        ));
+        content = content.push(setting(look, "warn_free", dropdown(limit, look)));
     }
     content.into()
 }
 
-/// The switch of the kit on a line of its settings: with a long description, its
-/// own line leaves no width for the switch in a narrow window.
-fn switch<'a>(typo: &Typography, key: &str, is_on: bool, message: Message) -> Element<'a, Message> {
-    let switch = widgets::functional_toggle(typo, "", "", is_on, message);
-    let switch = iced::widget::container(switch).width(62);
-    widgets::setting_row(typo, t(key), t(&format!("{key}_desc")), switch)
+/// The list of the kit, which only knows the mouse.
+fn dropdown<'a>(list: Element<'a, Message>, look: &Look) -> Element<'a, Message> {
+    Reach::new(list, look).into()
+}
+
+/// A setting as the kit draws it, with an explanation that can be read: the one
+/// of the kit is at 2.4 to 1 on this theme.
+fn setting<'a>(look: &Look, key: &str, control: Element<'a, Message>) -> Element<'a, Message> {
+    row![setting_words(look, key), control]
+        .spacing(10)
+        .padding([6, 4])
+        .align_y(Vertical::Center)
+        .into()
+}
+
+fn setting_words<'a>(look: &Look, key: &str) -> Column<'a, Message> {
+    column![
+        words(
+            look,
+            t(key),
+            13.0,
+            look.text_in(active_palette().text_primary)
+        ),
+        words(look, t(&format!("{key}_desc")), 11.0, look.muted),
+    ]
+    .spacing(2)
+    .width(Length::Fill)
+}
+
+/// The same with a switch, where the whole line can be pressed.
+fn switch<'a>(look: &Look, key: &str, is_on: bool, message: Message) -> Element<'a, Message> {
+    let line = row![setting_words(look, key), space().width(44)].spacing(10);
+    controls::switch(look, line, is_on, message)
+        .padding([6, 4])
+        .into()
 }
 
 /// Aligned with the words of the kit's settings.
@@ -172,11 +207,21 @@ fn left_out<'a>(app: &App, look: &Look) -> Element<'a, Message> {
         });
         Column::with_children(lines).spacing(6).into()
     };
+    let lost = app.prefs.left_out_lost.then(|| {
+        let why = words(look, t("left_out_lost"), 12.0, look.text_in(look.error));
+        let done = outline(
+            look,
+            t("protection_complete"),
+            Some(Message::LeftOutIsComplete),
+        );
+        column![why, done.padding([9, 16])].spacing(8)
+    });
     column![
         title(look, "left_out_title"),
         words(look, t("left_out_desc"), 12.0, look.muted),
-        inset(lines),
     ]
+    .push(lost)
+    .push(inset(lines))
     .spacing(8)
     .into()
 }

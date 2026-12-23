@@ -16,7 +16,7 @@ mod start;
 mod waiting;
 
 use crate::NAME;
-use crate::app::explorer::{Explorer, Stage};
+use crate::app::explorer::{About, Explorer, Stage, Step};
 use crate::app::{App, Message, Notice, Screen, Side};
 use crate::engine::bin::contents::SEES_ALL;
 use crate::engine::tree::NodeId;
@@ -313,27 +313,27 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
                     .into()
             } else {
                 let table = list::view(app, explorer, look, width);
-                // The explanation scrolls, and goes away before the list does.
-                let line = list::line_height(look, explorer.stage);
-                let others = 2.0 * (NARROW_MARGIN + line) + look.px(150.0 + 26.0 * state_lines);
-                let about = (plan.window.height * 0.42)
-                    .min(look.px(250.0))
-                    .min(plan.window.height - others);
-                let has_about = about >= look.px(60.0);
+                let about = under_the_list(app, explorer, look, plan, state_lines);
+                let has_about = about.is_some();
                 // What the explanation leads to stays within reach without it.
-                let caches = (!has_about)
-                    .then(|| (t("what_can_go").to_string(), false, Message::ShowCaches));
-                let actions = actions(explorer, look, plan, caches.into_iter().collect());
+                let more = if !has_about {
+                    without_explanation(explorer)
+                } else if has_button_out_of_sight(explorer) {
+                    vec![what_can_go()]
+                } else {
+                    Vec::new()
+                };
+                let actions = actions(explorer, look, plan, more);
                 let page = page
                     .push(aligned(table, link_side).height(Length::Fill))
                     .push(aligned(actions, link_side));
-                if !has_about {
-                    page.into()
-                } else {
+                if let Some(about) = about {
                     let side = side(app, look, plan, Size::new(width, about));
                     page.push(aligned(rule(look), 0.0))
                         .push(aligned(side, link_side).height(about))
                         .into()
+                } else {
+                    page.into()
                 }
             }
         }
@@ -362,6 +362,69 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
         .spacing(gap)
         .padding(Padding::new(NARROW_MARGIN).left(left))
         .into()
+}
+
+/// The height of the explanation under a list, which scrolls. It goes away before
+/// the list does.
+fn under_the_list(
+    app: &App,
+    explorer: &Explorer,
+    look: &Look,
+    plan: &Plan,
+    state_lines: f32,
+) -> Option<f32> {
+    let line = list::line_height(look, explorer.stage);
+    let others = 2.0 * (NARROW_MARGIN + line) + look.px(150.0 + 26.0 * state_lines);
+    // A question is there with its answers.
+    let (part, most) = if app.asks_for_daily() {
+        (0.52, 310.0)
+    } else {
+        (0.42, 250.0)
+    };
+    let height = (plan.window.height * part)
+        .min(look.px(most))
+        .min(plan.window.height - others);
+    (height >= look.px(60.0)).then_some(height)
+}
+
+fn what_can_go() -> (String, bool, Message) {
+    (t("what_can_go").to_string(), false, Message::ShowCaches)
+}
+
+/// The button of the explanation is under the chart, and has to be scrolled to.
+fn has_button_out_of_sight(explorer: &Explorer) -> bool {
+    let has_both = |about: &About| about.points.len() > 2 && !about.caches.is_empty();
+    explorer.travel().is_none() && explorer.about().is_some_and(has_both)
+}
+
+/// The ways that start in the explanation.
+fn without_explanation(explorer: &Explorer) -> Vec<(String, bool, Message)> {
+    let way = |key: &str, message| (t(key).to_string(), false, message);
+    if let Some(travel) = explorer.travel() {
+        let compare = Message::CompareWith(Some(travel.column));
+        return vec![way("compare_with_day", compare)];
+    }
+    let mut ways = vec![what_can_go()];
+    let has_a_past = |about: &About| about.points.len() > 1;
+    if explorer.is_chosen_day() {
+        ways.push(way("compare_as_usual", Message::CompareWith(None)));
+    } else if explorer.about().is_some_and(has_a_past) {
+        ways.push(way("go_back", Message::TravelBy(Step::Previous)));
+    }
+    ways
+}
+
+/// Whether the explanation of the chosen part has a place in this window.
+pub fn has_explanation(app: &App, explorer: &Explorer) -> bool {
+    let look = Look::current(app.window);
+    let plan = Plan::new(page_size(app), &look, false);
+    let is_under_a_circle = plan.circle_fits && explorer.stage == Stage::Circle;
+    if !plan.narrow || is_under_a_circle {
+        return true;
+    }
+    let width = plan.window.width - 2.0 * NARROW_MARGIN;
+    let lines = f32::from(State::new(app, explorer).lines(&look, width));
+    under_the_list(app, explorer, &look, &plan, lines).is_some()
 }
 
 fn rule<'a>(look: &Look) -> Element<'a, Message> {
@@ -410,15 +473,12 @@ impl State {
             "analysed"
         };
         let mut links = vec![(t("analyse_again").to_string(), false, Message::AnalyseAgain)];
-        if let Some(since) = explorer.baseline().filter(|_| explorer.is_chosen_day()) {
-            let day = wording::moment(since.date, app.now);
-            let text = t_with("compared_no_more", &[("day", &day)]);
-            links.push((text, true, Message::CompareWith(None)));
-        }
         let unread = not_read::count(explorer);
         if unread > 0 {
             let text = wording::count("not_read", unread as u64);
-            links.push((text, true, Message::ShowNotRead));
+            // What the user left out is not a problem.
+            let is_closed = !explorer.report().scan.unreadable.is_empty();
+            links.push((text, is_closed, Message::ShowNotRead));
         }
         let is_below = explorer.folder() != explorer.tree().root();
         Self {

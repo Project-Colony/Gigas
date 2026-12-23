@@ -23,6 +23,9 @@ const THREADS: usize = 2;
 /// With a younger analysis, whoever made it, there is nothing to add.
 const RECENT: i64 = 20 * 60 * 60;
 
+/// How long the window tells a warning that nothing could show.
+const UNTOLD: i64 = 7 * 24 * 60 * 60;
+
 /// When the disk is nearly full, what took this much is worth a name.
 const WORTH_NAMING: u64 = 1024 * 1024 * 1024;
 
@@ -62,6 +65,19 @@ pub struct Log {
     /// When the user was last warned.
     #[serde(default)]
     pub warned: Option<i64>,
+    /// The last warning, when nothing could show it.
+    #[serde(default)]
+    pub untold: Option<Untold>,
+}
+
+/// A warning that the user did not see.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Untold {
+    /// In seconds since 1970.
+    pub date: i64,
+    pub title: String,
+    /// What the system said.
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +126,40 @@ pub enum Outcome {
     /// A window analyses now.
     WindowIsBusy,
     Failed(String),
+}
+
+impl Outcome {
+    /// For the log, without a name of what is in the place.
+    pub fn word(&self) -> String {
+        match self {
+            Self::Measured(_, None) => "measured".into(),
+            Self::Measured(_, Some(problem)) => format!("measured, {problem}"),
+            Self::Recent => "analysed lately".into(),
+            Self::WindowIsBusy => "a window analyses".into(),
+            Self::Failed(reason) => format!("failed, {reason}"),
+        }
+    }
+}
+
+/// What a place is worth a warning for. Its free space is told even when there
+/// was nothing to measure: an analysis in the window each evening must not hide
+/// that the disk is nearly full.
+pub fn news_of(place: &Path, outcome: &Outcome) -> Option<News> {
+    match outcome {
+        Outcome::Measured(news, _) => Some(news.clone()),
+        Outcome::Recent | Outcome::WindowIsBusy => Some(News {
+            place: place.to_path_buf(),
+            space: disks::space(place),
+            gain: None,
+        }),
+        Outcome::Failed(_) => None,
+    }
+}
+
+/// Reads nothing in `places`, for the same `reason` in all of them.
+pub fn none(places: &[Place], reason: &str) -> Vec<(PathBuf, Outcome)> {
+    let failed = |place: &Place| (place.root.clone(), Outcome::Failed(reason.to_string()));
+    places.iter().map(failed).collect()
 }
 
 /// Measures `places` without the folders of `leave_out`. `data` is the folder of
@@ -249,6 +299,7 @@ pub fn write_down(log: &mut Log, outcomes: &[(PathBuf, Outcome)], date: i64, sta
             })
             .collect(),
     };
+    log.untold.take_if(|untold| date - untold.date > UNTOLD);
     if run.measured == 0 && run.failed.is_empty() {
         log.skipped = Some(date);
     } else {
@@ -293,6 +344,19 @@ mod tests {
 
         // A clock that went back does not stop it for years.
         assert!(measured(measure(&home, &[], &data, NOW - 300 * DAY)));
+    }
+
+    #[test]
+    fn a_place_that_is_skipped_still_tells_its_free_space_and_no_name() {
+        let folder = Folder::new("measure-skipped");
+        let news = news_of(&folder.0, &Outcome::Recent).unwrap();
+        assert_eq!((news.place.as_path(), &news.gain), (&*folder.0, &None));
+        assert!(news.space.is_some_and(|space| space.total > 0));
+        assert!(news_of(&folder.0, &Outcome::Failed(String::new())).is_none());
+
+        let gain = Some((folder.0.join("private name"), 1 << 40));
+        let grown = Outcome::Measured(News { gain, ..news }, None);
+        assert_eq!(grown.word(), "measured");
     }
 
     #[test]

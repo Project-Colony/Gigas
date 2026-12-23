@@ -1,11 +1,12 @@
 //! The small chart of the call-out: the size of a folder at each analysis, with
 //! a handle that goes back in time.
 
+use super::fit::measure;
 use super::focus::Focus;
 use super::look::{Look, mix};
 use super::press::paint;
 use crate::engine::history::Point as Mark;
-use crate::i18n::t_with;
+use crate::i18n::{t, t_with};
 use crate::wording;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::text::{Alignment, Shaping};
@@ -39,6 +40,8 @@ pub struct Chart<'a, Message> {
     pub now: i64,
     /// The analysis on screen. The last one is today.
     pub shown: usize,
+    /// The one that today is compared with.
+    pub compared: Option<usize>,
     /// The handle went to the analysis of this mark.
     pub on_move: Box<dyn Fn(Mark) -> Message + 'a>,
 }
@@ -144,6 +147,36 @@ impl<Message> Chart<'_, Message> {
                 frame.stroke(&line, self.line(color, width));
             }
         }
+    }
+
+    /// What a press does with the mark under the pointer, when it has room.
+    fn hint_of(&self, index: usize, text: String, width: f32) -> String {
+        if index == self.shown {
+            return text;
+        }
+        let is_today = index + 1 == self.marks.len();
+        let hint = t(if is_today { "hint_today" } else { "chart_go" });
+        let whole = format!("{text} ({hint})");
+        let (font, size) = (self.look.typo.regular, self.look.px(12.0));
+        if measure(&whole, font, size, f32::MAX).width <= width {
+            whole
+        } else {
+            text
+        }
+    }
+
+    /// The day that today is compared with: a ring on the curve, and a tick on
+    /// the line of time.
+    fn draw_compared(&self, frame: &mut Frame, point: Point, height: f32) {
+        let look = &self.look;
+        let tick = Path::line(
+            Point::new(point.x, height - look.px(4.0)),
+            Point::new(point.x, height + look.px(6.0)),
+        );
+        frame.stroke(&tick, self.line(look.heading, 2.0));
+        let ring = Path::circle(point, look.px(4.0));
+        frame.fill(&ring, look.ground);
+        frame.stroke(&ring, self.line(look.heading, 1.8));
     }
 
     /// The handle at the bottom of the day on screen, with a line up to the
@@ -304,6 +337,11 @@ impl<Message> Widget<Message, Theme, Renderer> for Chart<'_, Message> {
         let points = self.points(width, height);
         paint(renderer, bounds, |frame| {
             self.draw_curve(frame, &points, height);
+            if let Some(compared) = self.compared.and_then(|index| points.get(index)) {
+                // Whole at both ends of the time.
+                let x = compared.x.clamp(look.px(5.0), width - look.px(5.0));
+                self.draw_compared(frame, Point::new(x, compared.y), height);
+            }
             let mut write = |content: String, x: f32, align_x: Alignment| {
                 frame.fill_text(canvas::Text {
                     content,
@@ -323,6 +361,11 @@ impl<Message> Widget<Message, Theme, Renderer> for Chart<'_, Message> {
                 let day = wording::moment(mark.date, self.now);
                 let size = wording::size(mark.size);
                 let text = t_with("chart_point", &[("day", &day), ("size", &size)]);
+                let text = if state.held {
+                    text
+                } else {
+                    self.hint_of(index, text, width)
+                };
                 write(text, width / 2.0, Alignment::Center);
                 if index != self.shown {
                     let point = points[index];

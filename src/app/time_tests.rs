@@ -20,24 +20,52 @@ use iced::mouse::Button;
 use iced::{Rectangle, Vector};
 use std::sync::Mutex;
 
-/// Where the chart is in the window.
-fn chart(live: &mut Live) -> Rectangle {
+/// A control, and its place in the window.
+type Stop = (Option<Id>, Rectangle);
+
+/// Everything that Tab stops at.
+fn stops(live: &mut Live) -> Vec<Stop> {
     #[derive(Clone, Default)]
-    struct Where(Arc<Mutex<Option<Rectangle>>>);
-    impl Operation<()> for Where {
+    struct Stops(Arc<Mutex<Vec<Stop>>>);
+    impl Operation<()> for Stops {
         fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
             operate(self);
         }
         fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, _: &mut dyn Focusable) {
-            if id == Some(&Id::new(HANDLE_ID)) {
-                *self.0.lock().unwrap() = Some(bounds);
-            }
+            self.0.lock().unwrap().push((id.cloned(), bounds));
         }
     }
-    let place = Where::default();
-    live.operate(Box::new(place.clone()));
-    let bounds = *place.0.lock().unwrap();
-    bounds.expect("the chart is on screen")
+    let all = Stops::default();
+    live.operate(Box::new(all.clone()));
+    let all = all.0.lock().unwrap();
+    all.clone()
+}
+
+/// Where the chart is in the window.
+fn chart_in(live: &mut Live) -> Option<Rectangle> {
+    let mut stops = stops(live).into_iter();
+    let chart = stops.find(|(id, _)| *id == Some(Id::new(HANDLE_ID)));
+    chart.map(|(_, bounds)| bounds)
+}
+
+fn chart(live: &mut Live) -> Rectangle {
+    chart_in(live).expect("the chart is on screen")
+}
+
+/// What a click on these words asks for.
+fn messages_of_a_click(app: &App, words: &str) -> Vec<Message> {
+    let fonts = colony_ui::fonts::BYTES.into_iter().map(Into::into);
+    let mut window = iced_test::simulator::Simulator::with_size(
+        iced::Settings {
+            fonts: fonts.collect(),
+            default_font: colony_ui::ui_font(),
+            ..iced::Settings::default()
+        },
+        app.window,
+        app.view(),
+    );
+    window.click(words).unwrap();
+    window.into_messages().collect()
 }
 
 fn column(app: &App) -> Option<usize> {
@@ -124,6 +152,131 @@ fn the_arrows_move_the_handle_when_they_are_on_it() {
         named(&mut app, Named::End);
         named(&mut app, Named::ArrowRight);
         assert_eq!(chosen_name(view(&app)), "Documents");
+    });
+}
+
+/// The past is behind the handle and nowhere else.
+#[test]
+fn the_handle_is_there_in_every_window() {
+    use colony_ui::preferences::Change as Preference;
+    use colony_ui::{FontSize, TextSize};
+    let sizes = [
+        (1160, 560),
+        (1160, 520),
+        (1160, 500),
+        (1160, 480),
+        (1160, 340),
+        (1160, 320),
+        (960, 540),
+        (900, 560),
+        (760, 1200),
+        (640, 1040),
+        (640, 700),
+        (400, 640),
+        (1920, 1080),
+        (3440, 1440),
+    ];
+    let large = vec![
+        Preference::FontSize(FontSize::Large),
+        Preference::TextSize(TextSize::XLarge),
+    ];
+    with_globals(|| {
+        for changes in [vec![], large, vec![Preference::DyslexiaFont(true)]] {
+            crate::preferences::Prefs::default().apply();
+            for (width, height) in sizes {
+                for travels in [false, true] {
+                    let mut app = demo();
+                    for change in &changes {
+                        send(&mut app, Message::Preference(*change));
+                    }
+                    app.window = Size::new(width as f32, height as f32);
+                    // The notice of a change takes no room, an error does.
+                    app.notice = None;
+                    if travels {
+                        send(&mut app, Message::TravelTo(3));
+                    }
+                    let explained = crate::screens::has_explanation(&app, view(&app));
+                    let name = format!("{width}x{height} {changes:?} past: {travels}");
+                    if !explained {
+                        // Only with the largest text, where a link is there.
+                        assert!(changes.len() > 1 && width < 1000, "{name}");
+                        let label = if travels {
+                            "compare_with_day"
+                        } else {
+                            "go_back"
+                        };
+                        let messages = messages_of_a_click(&app, t(label));
+                        assert_eq!(messages.len(), 1, "{name}");
+                    }
+                    let is_there = chart_in(&mut Live::new(app)).is_some();
+                    assert_eq!(is_there, explained, "{name}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn t_leads_to_the_past_from_everywhere() {
+    with_globals(|| {
+        // Whatever list is in the place of the chart.
+        for list in [
+            Message::ShowCaches,
+            Message::ShowContents,
+            Message::ShowNotRead,
+        ] {
+            let mut app = demo();
+            send(&mut app, list);
+            letter(&mut app, "t", Code::KeyT);
+            assert!(matches!(app.side, Side::About));
+            assert_eq!(column(&app), None, "the arrows of the handle do the rest");
+            chart(&mut Live::new(app));
+        }
+
+        // No chart: the day before, where the arrows and Escape work.
+        let mut tiny = demo();
+        tiny.window = Size::new(360.0, 320.0);
+        let mut two = app_with(demo::report_after(&[(12, 100)]));
+        letter(&mut two, "t", Code::KeyT);
+        letter(&mut tiny, "t", Code::KeyT);
+        assert_eq!((column(&two), column(&tiny)), (Some(0), Some(7)));
+        letter(&mut two, "t", Code::KeyT);
+        assert_eq!(column(&two), Some(0), "once is enough");
+        named(&mut tiny, Named::ArrowLeft);
+        assert_eq!(column(&tiny), Some(6));
+
+        // Nothing to go back to: it says why.
+        let mut first = app_with(report(false));
+        letter(&mut first, "t", Code::KeyT);
+        assert!(first.notice.take().unwrap().text.contains(".cache"));
+        send(&mut first, Message::Show(Stage::LargeFiles));
+        letter(&mut first, "t", Code::KeyT);
+        assert_eq!(first.notice.unwrap().text, t("no_past_of_files"));
+    });
+}
+
+/// What is under the hand does not move away from it.
+#[test]
+fn the_chart_stays_in_its_place_in_the_past() {
+    with_globals(|| {
+        let culprit = || app_with(demo::report_with_culprit());
+        for (mut app, name) in [
+            (demo(), ".cache"),
+            (demo(), "Documents"),
+            (culprit(), ".cache"),
+        ] {
+            let chosen = node(&app, name);
+            send(&mut app, Message::Press(chosen));
+            let mut live = Live::new(app);
+            let today = chart(&mut live);
+            for column in 0..2 {
+                send(&mut live.app, Message::TravelTo(column));
+                let then = chart(&mut live);
+                let (moved, sized) = (then.position() - today.position(), then.size());
+                assert!(moved.x.abs() + moved.y.abs() < 0.01, "{name}: {moved:?}");
+                assert_eq!(sized, today.size(), "{name}, {column}");
+            }
+        }
     });
 }
 
@@ -332,6 +485,34 @@ fn a_folder_left_out_is_not_read_until_it_counts_again() {
     assert!(app.prefs.left_out.is_empty());
 }
 
+/// The one that holds it takes its place on the list, and Ctrl+Z gives it back.
+#[test]
+fn a_folder_left_out_with_another_one_in_it_keeps_the_size_of_both() {
+    with_globals(|| {
+        let mut app = demo();
+        let (cache, builds) = (node(&app, ".cache"), node(&app, ".cache/colony-builds"));
+        let taken = view(&app).tree().node(cache).size;
+        let sweep = |app: &App| {
+            let (slices, _) = view(app).slices();
+            slices
+                .iter()
+                .find(|slice| slice.what == cache)
+                .unwrap()
+                .sweep
+        };
+        let before = sweep(&app);
+        send(&mut app, Message::DoNotCount(builds));
+        let inner = app.prefs.left_out.clone();
+        send(&mut app, Message::DoNotCount(cache));
+        assert_eq!(app.prefs.left_out.len(), 1);
+        assert_eq!(app.prefs.left_out[0].size, taken);
+        assert_eq!(view(&app).left_out()[&cache], taken);
+        assert!((sweep(&app) - before).abs() < 1e-4);
+        send(&mut app, Message::Undo);
+        assert_eq!(app.prefs.left_out, inner);
+    });
+}
+
 /// The list has the real paths, and a link does not start like them.
 #[test]
 #[cfg(unix)]
@@ -384,11 +565,18 @@ fn the_daily_measure_is_asked_once_and_off_without_a_yes() {
         assert_eq!(yes.prefs.daily.places.len(), 1);
         assert_eq!(yes.prefs.daily.places[0].root, Path::new(HOME));
 
-        // The switch turns it off, and on again for the place on screen.
+        // The switch turns it off, and on again for the same places.
+        let films = Place::of(&Request::folder("/mnt/films"));
+        send(&mut yes, Message::MeasureToo(films));
+        let places = yes.prefs.daily.places.clone();
+        assert_eq!(places.len(), 2);
         send(&mut yes, Message::SwitchDaily);
-        assert!(yes.prefs.daily.places.is_empty() && !yes.asks_for_daily());
+        assert!(!yes.prefs.daily.is_on() && !yes.asks_for_daily());
+        assert!(yes.prefs.daily.measured().is_empty());
         send(&mut yes, Message::SwitchDaily);
-        assert_eq!(yes.prefs.daily.places[0].root, Path::new(HOME));
+        assert!(yes.prefs.daily.is_on());
+        assert_eq!(yes.prefs.daily.measured(), places);
+        send(&mut yes, Message::MeasureNoMore(places[1].clone()));
         let place = yes.prefs.daily.places[0].clone();
         send(&mut yes, Message::MeasureToo(place.clone()));
         assert_eq!(yes.prefs.daily.places.len(), 1, "not twice");
@@ -401,25 +589,38 @@ fn the_daily_measure_is_asked_once_and_off_without_a_yes() {
     });
 }
 
+/// The page mixes the controls of the kit with those of the window.
+#[test]
+fn tab_stops_once_at_each_control_of_the_page() {
+    with_globals(|| {
+        for category in 3..=4 {
+            let mut app = demo();
+            app.window = Size::new(1160.0, 900.0);
+            app.daily.timer = Some(TimerState::Active);
+            app.prefs.daily.places = vec![Place::of(&Request::folder(HOME))];
+            app.prefs.left_out_lost = true;
+            send(&mut app, Message::TogglePreferences);
+            send(&mut app, Message::Category(category));
+            let stops = stops(&mut Live::new(app));
+            for (index, (_, place)) in stops.iter().enumerate() {
+                let same = |(_, other): &Stop| other.center() == place.center();
+                assert!(!stops[..index].iter().any(same), "{category}: {place:?}");
+            }
+            assert!(stops.len() > 8, "{category}: {}", stops.len());
+        }
+        let mut app = demo();
+        app.prefs.left_out_lost = true;
+        send(&mut app, Message::LeftOutIsComplete);
+        assert!(!app.prefs.left_out_lost);
+    });
+}
+
 #[test]
 fn the_question_is_answered_in_the_window() {
     with_globals(|| {
         let mut app = app_with(report(false));
         app.daily.timer = Some(TimerState::Missing);
-        let mut window = iced_test::simulator::Simulator::with_size(
-            iced::Settings {
-                fonts: colony_ui::fonts::BYTES
-                    .into_iter()
-                    .map(Into::into)
-                    .collect(),
-                default_font: colony_ui::ui_font(),
-                ..iced::Settings::default()
-            },
-            app.window,
-            app.view(),
-        );
-        window.click(t("daily_yes")).unwrap();
-        let messages: Vec<_> = window.into_messages().collect();
+        let messages = messages_of_a_click(&app, t("daily_yes"));
         assert!(matches!(messages[..], [Message::AnswerDaily(true)]));
     });
 }

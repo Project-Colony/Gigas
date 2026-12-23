@@ -92,9 +92,16 @@ pub fn view<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
         ])
         .collect();
 
+    // The controls of the window know the keyboard, and would be reached twice.
+    let is_own = [PROTECTION, OVER_TIME].contains(&app.category);
+    let content = if is_own {
+        content
+    } else {
+        Reach::new(content, look).into()
+    };
     let content = scroll(
         look,
-        container(Reach::new(content, look)).padding(Padding::ZERO.right(12.0).bottom(24.0)),
+        container(content).padding(Padding::ZERO.right(12.0).bottom(24.0)),
     )
     .id(PAGE)
     .height(Length::Fill);

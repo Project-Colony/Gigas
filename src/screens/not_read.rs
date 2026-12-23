@@ -55,6 +55,7 @@ pub fn view<'a>(
         heights: Heights::Same(others.len() + closed.len(), height),
         offset: app.side_offset,
         view: app.window.height,
+        has_head: false,
     };
     let look = *look;
     let text = |path: &std::path::Path, why: &str, room: f32| {

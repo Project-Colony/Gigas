@@ -174,13 +174,17 @@ pub fn on_day(at: i64, now: i64) -> String {
     }
 }
 
-/// `depuis le 1er décembre`, `since yesterday`.
-pub fn since_day(at: i64, now: i64) -> String {
-    let day = match locale() {
+/// `le 1er décembre`, `1 December`: a day that the sentence is about.
+pub fn that_day(at: i64, now: i64) -> String {
+    match locale() {
         Locale::Fr => on_day(at, now),
         Locale::En => moment(at, now),
-    };
-    t_with("since_day", &[("day", &day)])
+    }
+}
+
+/// `depuis le 1er décembre`, `since yesterday`.
+pub fn since_day(at: i64, now: i64) -> String {
+    t_with("since_day", &[("day", &that_day(at, now))])
 }
 
 /// `1er décembre 2025`, whatever the year is now.

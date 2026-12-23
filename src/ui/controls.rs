@@ -238,6 +238,48 @@ pub fn choice<'a, Message: Clone + 'a>(
     .padding(Padding::from([look.px(5.0), look.px(10.0)]))
 }
 
+/// A line with a switch at its right end, over the empty place that `line` keeps
+/// there.
+pub fn switch<'a, Message: Clone + 'a>(
+    look: &Look,
+    line: impl Into<Element<'a, Message>>,
+    is_on: bool,
+    message: Message,
+) -> Press<'a, Message> {
+    const TRACK: Size = Size::new(34.0, 18.0);
+    let look = *look;
+    Press::new(line, move |frame: &mut Frame, status: Status| {
+        let strength = if status.pressed {
+            0.16
+        } else {
+            0.08 * status.hover
+        };
+        if strength > 0.0 {
+            fill_rounded(frame, 0.0, 6.0, mix(look.ground, look.accent, strength));
+        }
+        let at = Point::new(
+            frame.width() - TRACK.width - 8.0,
+            (frame.height() - TRACK.height) / 2.0,
+        );
+        let radius = TRACK.height / 2.0;
+        let track = Path::rounded_rectangle(at, TRACK, border::radius(radius));
+        let knob = |x: f32| Path::circle(Point::new(at.x + x, at.y + radius), 6.0);
+        if is_on {
+            frame.fill(&track, look.accent);
+            frame.fill(&knob(TRACK.width - radius), contrast_on(look.accent));
+        } else {
+            let edge = Stroke::default().with_color(look.muted).with_width(1.5);
+            frame.stroke(&track, edge);
+            frame.fill(&knob(radius), look.muted);
+        }
+        if status.focused {
+            draw_ring(frame, &look, look.ground, 6.0);
+        }
+    })
+    .on_press(message)
+    .width(Length::Fill)
+}
+
 /// What a tick box says. Some of a group is neither yes nor no.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tick {
@@ -498,19 +540,19 @@ pub fn bar(frame: &mut Frame, look: &Look, at: Rectangle, part: f32, color: Colo
     }
 }
 
-/// A scrollable area with the thin bar of this window.
+/// The thin bar of this window.
+pub fn scrollbar() -> scrollable::Scrollbar {
+    scrollable::Scrollbar::new().width(6.0).scroller_width(6.0)
+}
+
+/// A scrollable area with it.
 pub fn scroll<'a, Message: 'a>(
     look: &Look,
     content: impl Into<Element<'a, Message>>,
 ) -> scrollable::Scrollable<'a, Message> {
     let look = *look;
     scrollable(content)
-        .direction(scrollable::Direction::Vertical(
-            scrollable::Scrollbar::new()
-                .width(6.0)
-                .scroller_width(6.0)
-                .spacing(6.0),
-        ))
+        .direction(scrollable::Direction::Vertical(scrollbar().spacing(6.0)))
         .width(Length::Fill)
         .style(move |theme: &Theme, status| {
             let held = matches!(

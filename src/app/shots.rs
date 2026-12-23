@@ -647,6 +647,8 @@ fn shots_of_the_accessibility() {
 fn shots_of_small_windows() {
     with_globals(|| {
         still(&sized(main_screen(), 900.0, 560.0), "window-900x560");
+        still(&sized(main_screen(), 960.0, 540.0), "window-960x540");
+        still(&sized(main_screen(), 1160.0, 500.0), "window-1160x500");
         still(&sized(main_screen(), 640.0, 700.0), "window-640x700");
         still(&sized(main_screen(), 400.0, 640.0), "window-400x640");
         still(&sized(main_screen(), 1160.0, 340.0), "window-1160x340");
@@ -667,6 +669,12 @@ fn shots_of_small_windows() {
         still(
             &change(sized(main_screen(), 400.0, 640.0), large),
             "window-400x640-text-168",
+        );
+        let app = change(sized(main_screen(), 960.0, 540.0), large);
+        still(&app, "window-960x540-text-168");
+        still(
+            &with(app, [Message::TravelTo(3)]),
+            "window-960x540-text-168-past",
         );
     });
 }
@@ -893,12 +901,21 @@ fn shots_of_the_daily_measure() {
             sized(app, 1160.0, 900.0)
         };
         still(&page(TimerState::Missing, false), "preferences-time-off");
+        let mut lost = page(TimerState::Missing, true);
+        lost.prefs.daily.stopped = true;
+        lost.prefs.left_out_lost = true;
+        still(&lost, "preferences-time-lost");
         still(&page(TimerState::Active, true), "preferences-time");
         let mut broken = page(TimerState::Stopped, true);
         broken.daily.log.last.as_mut().unwrap().failed = vec![Failure {
             place: "/mnt/Jeux".into(),
             reason: Problem::DiskAway.message(),
         }];
+        broken.daily.log.untold = Some(crate::engine::measure::Untold {
+            date: demo::NOW - 42_000,
+            title: "colony-builds a pris 21 Gio".into(),
+            reason: "org.freedesktop.DBus.Error.ServiceUnknown".into(),
+        });
         still(&broken, "preferences-time-broken");
         still(
             &page(TimerState::Unsupported, false),

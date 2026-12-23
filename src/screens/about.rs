@@ -85,11 +85,7 @@ fn chosen<'a>(
     Size { width, height }: Size,
 ) -> Element<'a, Message> {
     let is_past = explorer.travel().is_some();
-    let texts = if is_past {
-        in_the_past(app, explorer, about)
-    } else {
-        today(app, explorer, about, look, width)
-    };
+    let now = today(app, explorer, about, look, width);
     let color = if about.grown && !is_past {
         look.text_in(look.grown)
     } else {
@@ -105,39 +101,62 @@ fn chosen<'a>(
         let line = look.px(size).round() * 1.3 / look.typo.scale;
         (high(text, size, width) / line).round()
     };
-    let (behind, behind_height) = behind(look, texts.behind, width);
-    let paragraph = lines(&format!("{} {}", texts.fact, texts.follows), 15.0);
-    let question = (!is_past && app.asks_for_daily()).then(|| daily_question(app, explorer, look));
+    let is_asked = app.asks_for_daily();
     // The question takes the place of the note, and leaves the button in sight.
-    let note = texts.note.filter(|_| question.is_none());
     let note_room = width - look.px(18.0);
-    let note_height = note.map_or(0.0, |note| high(note, 12.0, note_room) + 9.0);
-    let question_height = question.as_ref().map_or(0.0, |_| {
+    let above = |texts: &Texts| {
+        21.0 * lines(&texts.sentence, 16.0) + behind_height(look, &texts.behind, width)
+    };
+    let below = |texts: &Texts| {
+        let paragraph = lines(&format!("{} {}", texts.fact, texts.follows), 15.0);
+        let note = match texts.note.filter(|_| !is_asked) {
+            Some(note) => high(note, 12.0, note_room) + 9.0,
+            None => 0.0,
+        };
+        let labels: Vec<_> = texts.links.iter().map(|(label, _)| &**label).collect();
+        24.0 * paragraph
+            + note
+            + if texts.button.is_some() { 72.0 } else { 14.0 }
+            + 27.0 * f32::from(lines_of_links(look, &labels, width))
+    };
+    let question_height = if is_asked {
         high(&why_every_day(app, explorer), 12.0, width) + 79.0
-    });
+    } else {
+        0.0
+    };
     let (title, title_height) = title(explorer, about, look, width);
-    let labels: Vec<_> = texts.links.iter().map(|(label, _)| &**label).collect();
-    let link_lines = 27.0 * f32::from(lines_of_links(look, &labels, width));
-    let rest = 19.0
-        + title_height / look.typo.scale
-        + 21.0 * lines(&texts.sentence, 16.0)
-        + behind_height
-        + chart::DATES
-        + 16.0
-        + 24.0 * paragraph
-        + note_height
-        + question_height
-        + if texts.button.is_some() { 72.0 } else { 14.0 }
-        + link_lines;
+
+    // The chart stays where it is on the way to the past, at the same height, or
+    // the handle would leave the hand: there is room for both from the start.
+    let above_now = above(&now);
+    let height_now = above_now + below(&now) + question_height;
+    let height_of = |past: &Texts| above_now.max(above(past)) + below(past);
+    let first = about.points.first().map(|point| point.column);
+    let height_then = first.map_or(0.0, |first| {
+        height_of(&in_the_past(app, explorer, about, first))
+    });
+    let rest = 19.0 + title_height / look.typo.scale + chart::DATES + 16.0;
     // What was measured line by line is a little less than what is laid out.
-    let room = height / look.typo.scale - rest - 4.0;
-    // The handle would leave the hand if the chart went away under it.
-    let has_chart = about.points.len() > 2 && (is_past || room >= *chart::HEIGHT.start());
+    let room = height / look.typo.scale - rest - height_now.max(height_then) - 4.0;
+    // Without room for all, the whole of it scrolls, today and in the past.
+    let scrolls = room < *chart::HEIGHT.start();
+    let (texts, lower, end) = match explorer.travel() {
+        Some(travel) => {
+            let past = in_the_past(app, explorer, about, travel.column);
+            let lower = (above_now - above(&past)).max(0.0);
+            let end = (height_now - height_of(&past)).max(0.0);
+            (past, lower, if scrolls { end } else { 0.0 })
+        }
+        None => (now, 0.0, 0.0),
+    };
+    let behind = behind(look, texts.behind);
+    let question = (is_asked && !is_past).then(|| daily_question(app, explorer, look));
+    let note = texts.note.filter(|_| !is_asked);
 
     let mut content = column![];
-    if has_chart {
+    if about.points.len() > 2 {
         let room = room.clamp(*chart::HEIGHT.start(), *chart::HEIGHT.end());
-        content = content.push(space().height(look.px(13.0)));
+        content = content.push(space().height(look.px(13.0 + lower)));
         content = content.push(curve(app, explorer, about, look, room));
         content = content.push(space().height(look.px(16.0)));
     } else {
@@ -193,7 +212,8 @@ fn chosen<'a>(
         beside_links(look, head),
         behind,
         beside_links(look, content),
-        links(look, links_below)
+        links(look, links_below),
+        space().height(look.px(end)),
     ]
     .into()
 }
@@ -236,6 +256,12 @@ fn today(app: &App, explorer: &Explorer, about: &About, look: &Look, width: f32)
         (!about.caches.is_empty()).then_some(("see_what_can_go", Message::ShowCaches))
     };
     let actions = actions(app, explorer, about).into_iter();
+    let links = actions.map(|(label, message)| (label.to_string(), message));
+    // The sentence names that day.
+    let compared = explorer.is_chosen_day().then(|| {
+        let label = t("compare_as_usual").to_string();
+        (label, Message::CompareWith(None))
+    });
     Texts {
         sentence: change_sentence(app, explorer, about),
         behind: reasons(app, explorer, about, look, width),
@@ -243,21 +269,20 @@ fn today(app: &App, explorer: &Explorer, about: &About, look: &Look, width: f32)
         follows,
         note: is_shell.then(|| t("only_its_content")),
         button: button.map(|(key, message)| (t(key).to_string(), message)),
-        links: actions
-            .map(|(label, message)| (label.to_string(), message))
-            .collect(),
+        links: links.chain(compared).collect(),
     }
 }
 
 /// The same for a day of the past.
-fn in_the_past(app: &App, explorer: &Explorer, about: &About) -> Texts {
-    let (sentence, difference) = past::sentences(app, explorer, about);
-    let column = explorer.travel().map(|travel| travel.column);
-    let is_compared = explorer.baseline().map(|since| since.column) == column;
+fn in_the_past(app: &App, explorer: &Explorer, about: &About, column: usize) -> Texts {
+    let (sentence, difference) = past::sentences(app, explorer, about, column);
+    // Not under the sentence, where today may have no line: the chart would move.
+    let fact = difference.unwrap_or_else(|| t("past_fact").to_string());
+    let is_compared = explorer.baseline().map(|since| since.column) == Some(column);
     Texts {
         sentence,
-        behind: Behind::Words(difference),
-        fact: t("past_fact").to_string(),
+        behind: Behind::Nothing,
+        fact,
         follows: t(if is_compared {
             "past_is_compared"
         } else {
@@ -265,7 +290,7 @@ fn in_the_past(app: &App, explorer: &Explorer, about: &About) -> Texts {
         })
         .to_string(),
         note: None,
-        button: column.filter(|_| !is_compared).map(|column| {
+        button: (!is_compared).then(|| {
             (
                 t("compare_with_day").to_string(),
                 Message::CompareWith(Some(column)),
@@ -328,7 +353,7 @@ fn reasons(app: &App, explorer: &Explorer, about: &About, look: &Look, width: f3
         ways.push((label, false, node));
     }
     if let [then, _] = about.points.as_slice() {
-        let day = wording::on_day(then.date, app.now);
+        let day = wording::that_day(then.date, app.now);
         let size = wording::size(then.size);
         let label = t_with("other_analysis", &[("day", &day), ("size", &size)]);
         ways.push((label, false, Some(Message::TravelTo(then.column))));
@@ -340,28 +365,35 @@ fn reasons(app: &App, explorer: &Explorer, about: &About, look: &Look, width: f3
     }
 }
 
-/// Those lines, and their height in pixels of the design. They are closer than
-/// links are elsewhere, for the chart to keep its place.
-fn behind<'a>(look: &Look, behind: Behind, width: f32) -> (Element<'a, Message>, f32) {
-    const HALF_GAP: f32 = 2.5;
-    let size = look.px(12.0).round();
-    let regular = look.typo.regular;
-    let say = |text: String, color| {
-        container(words(look, text, 12.0, color)).padding([look.px(HALF_GAP), look.px(LINK_SIDE)])
-    };
+/// Half of the gap between those lines. They are closer than links are elsewhere,
+/// for the chart to keep its place.
+const HALF_GAP: f32 = 2.5;
+
+/// The height of those lines, in pixels of the design.
+fn behind_height(look: &Look, behind: &Behind, width: f32) -> f32 {
     match behind {
-        Behind::Nothing => (space().into(), 0.0),
+        Behind::Nothing => 0.0,
         Behind::Words(text) => {
-            let taken = measure(&text, regular, size, width).height;
-            (
-                say(text, look.muted).into(),
-                taken / look.typo.scale + 2.0 * HALF_GAP,
-            )
+            let size = look.px(12.0).round();
+            let taken = measure(text, look.typo.regular, size, width).height;
+            taken / look.typo.scale + 2.0 * HALF_GAP
         }
         Behind::Ways(ways) => {
             let labels: Vec<_> = ways.iter().map(|(text, ..)| text.as_str()).collect();
             let line = 15.6 + 2.0 * HALF_GAP;
-            let height = line * f32::from(lines_of_links(look, &labels, width));
+            line * f32::from(lines_of_links(look, &labels, width))
+        }
+    }
+}
+
+fn behind<'a>(look: &Look, behind: Behind) -> Element<'a, Message> {
+    let say = |text: String, color| {
+        container(words(look, text, 12.0, color)).padding([look.px(HALF_GAP), look.px(LINK_SIDE)])
+    };
+    match behind {
+        Behind::Nothing => space().into(),
+        Behind::Words(text) => say(text, look.muted).into(),
+        Behind::Ways(ways) => {
             let ways = ways.into_iter().map(|(text, grown, message)| {
                 let color = if grown {
                     look.text_in(look.grown)
@@ -375,7 +407,7 @@ fn behind<'a>(look: &Look, behind: Behind, width: f32) -> (Element<'a, Message>,
                     None => say(text, color).into(),
                 }
             });
-            (links(look, ways), height)
+            links(look, ways)
         }
     }
 }
@@ -389,9 +421,11 @@ fn curve<'a>(
 ) -> Element<'a, Message> {
     let marks = about.points.clone();
     let column = explorer.travel().map(|travel| travel.column);
-    let shown = marks.iter().position(|mark| Some(mark.column) == column);
+    let place = |column| marks.iter().position(|mark| Some(mark.column) == column);
+    let shown = place(column);
     Chart {
         look: *look,
+        compared: place(explorer.baseline().map(|since| since.column)),
         shown: shown.unwrap_or(marks.len() - 1),
         marks,
         color: if about.grown {

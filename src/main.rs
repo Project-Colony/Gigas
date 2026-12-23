@@ -79,7 +79,7 @@ fn main() -> ExitCode {
 
 /// Whether a Wayland or X11 session is there, by the names its programs read.
 #[cfg(target_os = "linux")]
-fn has_display() -> bool {
+pub fn has_display() -> bool {
     ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"]
         .iter()
         .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))

@@ -13,15 +13,17 @@ use std::thread;
 use std::time::Duration;
 
 /// How long a service that shows notifications has to answer.
-const ANSWER: Duration = Duration::from_secs(10);
+const ANSWER: Duration = Duration::from_secs(30);
 /// How long the button works.
 const BUTTON: Duration = Duration::from_secs(120);
 
 const OPEN: &str = "open";
 
-/// Shows `warning` and waits for its button, two minutes at most. After that it
-/// is shown without the button, which would do nothing.
-pub fn show(warning: &Warning) -> Result<(), String> {
+/// Shows `warning`, says so with `on_shown`, and waits for its button, two
+/// minutes at most. After that it is shown without the button, which would do
+/// nothing. `can_open`: without a display, no window can open, and there is no
+/// button at all.
+pub fn show(warning: &Warning, can_open: bool, on_shown: &mut dyn FnMut()) -> Result<(), String> {
     let mut notification = Notification::new();
     notification
         .appname(NAME)
@@ -29,9 +31,11 @@ pub fn show(warning: &Warning) -> Result<(), String> {
         .body(&warning.body)
         .timeout(Timeout::Never);
     let plain = notification.clone();
-    // Under these names, a click on the text counts too.
-    notification.action("default", t("warning_open"));
-    notification.action(OPEN, t("warning_open"));
+    if can_open {
+        // Under these names, a click on the text counts too.
+        notification.action("default", t("warning_open"));
+        notification.action(OPEN, t("warning_open"));
+    }
 
     // Both can wait for ever for a service that is stuck.
     let (shown, is_shown) = mpsc::channel();
@@ -42,6 +46,9 @@ pub fn show(warning: &Warning) -> Result<(), String> {
             Err(error) => return shown.send(Err(error.to_string())),
         };
         shown.send(Ok(handle.id()))?;
+        if !can_open {
+            return Ok(());
+        }
         handle.wait_for_action(|action| {
             let _ = pressed.send([OPEN, "default"].contains(&action));
         });
@@ -50,6 +57,7 @@ pub fn show(warning: &Warning) -> Result<(), String> {
     let id = is_shown
         .recv_timeout(ANSWER)
         .map_err(|_| "the notification service does not answer".to_string())??;
+    on_shown();
     match is_pressed.recv_timeout(BUTTON) {
         Ok(true) => open_window(warning).map_err(|error| error.to_string()),
         // It was closed.

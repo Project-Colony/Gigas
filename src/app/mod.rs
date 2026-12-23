@@ -248,6 +248,8 @@ pub enum Message {
     CountAgain(PathBuf),
     /// Off the list in Preferences: the next analysis reads it.
     ForgetLeftOut(PathBuf),
+    /// The list of the folders to leave out was looked at after a loss.
+    LeftOutIsComplete,
     /// From when a folder is orange.
     Growth(Growth),
 
@@ -328,6 +330,8 @@ impl App {
             app.fail(t_with("preferences_load_failed", &[("error", &reason)]));
         } else if app.prefs.protection_lost {
             app.fail(t("protection_lost").to_string());
+        } else if app.prefs.left_out_lost {
+            app.fail(t("left_out_lost").to_string());
         } else if let Some(entry) = app.bad_entry() {
             app.fail(t_with("protection_entry_ignored", &[("entry", entry)]));
         }
@@ -578,6 +582,11 @@ impl App {
             Message::DoNotCount(node) => return self.do_not_count(node),
             Message::CountAgain(path) => return self.count_again(&path),
             Message::ForgetLeftOut(path) => self.forget_left_out(&path),
+            Message::LeftOutIsComplete => {
+                if self.edit(|prefs| prefs.left_out_lost = false) {
+                    self.notice = None;
+                }
+            }
             Message::Growth(growth) => {
                 self.edit(move |prefs| prefs.growth = growth);
                 self.explore_beside(|explorer| explorer.set_growth(growth));

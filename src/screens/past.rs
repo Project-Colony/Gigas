@@ -10,12 +10,12 @@ use crate::i18n::{t, t_with};
 use crate::ui::circle::{Arc, Centre, Circle, Target};
 use crate::ui::controls::{link, one_line, words};
 use crate::ui::ring::{self, Part};
-use crate::ui::rows::{Heights, Rows};
+use crate::ui::rows::{Heights, Rows, SCROLLBAR};
 use crate::ui::{Look, Plan};
 use crate::wording;
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{column, container, row, space};
-use iced::{Element, Length};
+use iced::widget::{Text, column, container, row, space};
+use iced::{Element, Length, Padding};
 
 /// The folder on screen as it was, while a day of the past is shown.
 pub fn of(explorer: &Explorer) -> Option<&Past> {
@@ -121,17 +121,20 @@ pub fn list<'a>(
     let height = super::list::line_height(&look, Stage::List);
     let known: u64 = past.parts.iter().map(|part| part.size).sum();
     let unknown = past.size.saturating_sub(known);
+    let columns = move |name: Element<'a, Message>, change: String, size: Text<'a>| {
+        let change = words(&look, change, 12.0, look.muted).width(look.px(120.0));
+        row![
+            container(name).width(Length::Fill),
+            change.align_x(Horizontal::Right),
+            size.width(look.px(80.0)).align_x(Horizontal::Right),
+            space().width(look.px(14.0)),
+        ]
+        .align_y(Vertical::Center)
+    };
     let line =
         move |name: Element<'a, Message>, change: String, size: u64| -> Element<'a, Message> {
-            let change = words(&look, change, 12.0, look.muted).width(look.px(120.0));
-            let size = words(&look, wording::size(size), 13.0, look.heading).width(look.px(80.0));
-            let line = row![
-                space().width(look.px(14.0)),
-                container(name).width(Length::Fill),
-                change.align_x(Horizontal::Right),
-                size.align_x(Horizontal::Right),
-                space().width(look.px(14.0)),
-            ];
+            let size = words(&look, wording::size(size), 13.0, look.heading);
+            let line = row![space().width(look.px(14.0)), columns(name, change, size)];
             container(line.align_y(Vertical::Center))
                 .center_y(height)
                 .into()
@@ -142,6 +145,7 @@ pub fn list<'a>(
         heights: Heights::Same(past.parts.len() + usize::from(unknown > 0), height),
         offset: app.table_offset,
         view: app.window.height,
+        has_head: true,
     };
     let lines = rows.view(
         &look,
@@ -165,21 +169,29 @@ pub fn list<'a>(
         Message::TableScrolled,
     );
     let day = wording::moment(past.date, app.now);
-    let head = row![
+    let day = words(&look, day, 13.0, look.heading).font(look.typo.bold);
+    let back = row![
         link(&look, t("back_to_today"), Some(Message::BackToToday)),
         space().width(look.px(14.0)),
-        words(&look, day, 13.0, look.heading)
-            .font(look.typo.bold)
-            .width(Length::Fill),
-        words(&look, wording::size(past.size), 13.0, look.heading).font(look.typo.bold),
-        space().width(look.px(20.0)),
+        day,
     ];
-    column![
-        head.align_y(Vertical::Center),
-        container(lines).height(Length::Fill)
-    ]
-    .spacing(look.px(6.0))
-    .into()
+    let back = back.align_y(Vertical::Center);
+    let total = words(&look, wording::size(past.size), 13.0, look.heading).font(look.typo.bold);
+    // The columns have a line of their own where the date leaves them no room.
+    let is_narrow = width < look.px(480.0);
+    let (above, first): (_, Element<'a, Message>) = if is_narrow {
+        (Some(back), space().into())
+    } else {
+        (None, back.into())
+    };
+    let head = columns(first, t("since_then").to_string(), total);
+    let head = container(head).padding(Padding::ZERO.right(SCROLLBAR));
+    column![]
+        .push(above)
+        .push(head)
+        .push(container(lines).height(Length::Fill))
+        .spacing(look.px(6.0))
+        .into()
 }
 
 /// What happened to a part after that day, in a few words.
@@ -199,20 +211,19 @@ fn since_then(explorer: &Explorer, node: Option<NodeId>, then: u64) -> String {
     format!("{sign}{}", wording::size(now.abs_diff(then)))
 }
 
-/// What the chosen folder took on the day on screen, and how that compares with
+/// What the chosen folder took at the analysis `column`, and how that compares with
 /// today.
-pub fn sentences(app: &App, explorer: &Explorer, about: &About) -> (String, String) {
-    let column = explorer.travel().map(|travel| travel.column);
-    let point = about
-        .points
-        .iter()
-        .find(|point| Some(point.column) == column);
+pub fn sentences(
+    app: &App,
+    explorer: &Explorer,
+    about: &About,
+    column: usize,
+) -> (String, Option<String>) {
+    let point = about.points.iter().find(|point| point.column == column);
     let Some(point) = point else {
-        let date = column.map_or(app.now, |column| {
-            explorer.report().history.columns()[column].date
-        });
+        let date = explorer.report().history.columns()[column].date;
         let day = wording::on_day(date, app.now);
-        return (t_with("past_unknown", &[("day", &day)]), String::new());
+        return (t_with("past_unknown", &[("day", &day)]), None);
     };
     let size = wording::size(point.size);
     let day = wording::on_day(point.date, app.now);
@@ -224,5 +235,5 @@ pub fn sentences(app: &App, explorer: &Explorer, about: &About) -> (String, Stri
         std::cmp::Ordering::Less => "past_more",
         std::cmp::Ordering::Equal => "past_same",
     };
-    (took, t_with(key, &[("size", &difference)]))
+    (took, Some(t_with(key, &[("size", &difference)])))
 }

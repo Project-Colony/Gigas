@@ -2,14 +2,15 @@
 //! arrows move in the circle or in the list on screen.
 
 use super::basket::Phase;
-use super::explorer::{CacheLine, Stage, Step};
+use super::explorer::{CacheLine, Explorer, Stage, Step};
 use super::{App, Message, PAGE, SIDE, Screen, Side};
 use crate::engine::scan::Request;
-use crate::i18n::t;
+use crate::i18n::{t, t_with};
 use crate::screens;
 use crate::ui::chart::HANDLE_ID;
 use crate::ui::rows::Heights;
 use crate::ui::{Look, Plan, focus, rows};
+use crate::wording;
 use iced::Task;
 use iced::keyboard::key::{Code, Physical};
 use iced::keyboard::{Event, Key, Modifiers, key::Named};
@@ -207,8 +208,46 @@ impl App {
             "f" => self.update(Message::Show(Stage::LargeFiles)),
             "c" => self.update(Message::ShowCaches),
             "b" => self.update(Message::ShowBin),
-            "t" => focus::on(HANDLE_ID),
+            "t" => self.show_the_past(),
             _ => Task::none(),
+        }
+    }
+
+    /// To the handle of the chart. Two analyses make no chart, and a tiny window has
+    /// no room for one: it goes to the analysis before, where the arrows go on.
+    fn show_the_past(&mut self) -> Task<Message> {
+        if self.is_asking() {
+            return Task::none();
+        }
+        let Screen::Ready(explorer) = &self.screen else {
+            return Task::none();
+        };
+        let Some(about) = explorer.about() else {
+            return Task::none();
+        };
+        let count = about.points.len();
+        if count < 2 {
+            let node = explorer.tree().node(about.node);
+            if !node.is_folder() {
+                return self.tell(t("no_past_of_files").to_string());
+            }
+            let name = wording::visible(explorer.tree().name(about.node));
+            return self.tell(t_with("no_past", &[("name", &name)]));
+        }
+        let has_chart = count > 2 && screens::has_explanation(self, explorer);
+        let is_past = explorer.travel().is_some();
+        // The chart is in the explanation, whatever list is in its place.
+        if matches!(self.side, Side::Caches(_)) {
+            self.explore_beside(Explorer::untick_all);
+        }
+        self.side = Side::About;
+        self.side_offset = 0.0;
+        if has_chart {
+            focus::on(HANDLE_ID)
+        } else if is_past {
+            Task::none()
+        } else {
+            self.update(Message::TravelBy(Step::Previous))
         }
     }
 

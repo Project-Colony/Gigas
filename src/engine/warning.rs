@@ -25,7 +25,9 @@ pub struct Warning {
     pub title: String,
     pub body: String,
     /// What its button opens: a place, and a folder in it.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub place: PathBuf,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub folder: Option<PathBuf>,
 }
 

@@ -11,7 +11,7 @@ use crate::screens::{folder_name, list_line, past, short_path, side_line_height}
 use crate::ui::controls::{
     self, Tick, beside_links, choice, detail, link, one_line, pill, tick, words,
 };
-use crate::ui::rows::{Heights, Rows};
+use crate::ui::rows::{Heights, Rows, SCROLLBAR};
 use crate::ui::{Look, Press};
 use crate::wording;
 use iced::alignment::{Horizontal, Vertical};
@@ -63,6 +63,7 @@ pub fn view<'a>(
             heights: Heights::Same(nodes.len() + usize::from(has_small), height),
             offset: app.table_offset,
             view: app.window.height,
+            has_head: true,
         };
         let look = *look;
         rows.view(
@@ -96,7 +97,8 @@ fn way_up<'a>(app: &App, explorer: &Explorer, look: &Look, width: f32) -> Elemen
         space().width(look.px(14.0)),
         one_line(look, &name, 13.0, look.heading, room, true).width(Length::Fill),
         words(look, wording::size(folder.size), 13.0, look.heading).font(look.typo.bold),
-        space().width(look.px(20.0)),
+        // Above the sizes of the lines.
+        space().width(look.px(14.0) + SCROLLBAR),
     ]
     .align_y(Vertical::Center)
     .into()

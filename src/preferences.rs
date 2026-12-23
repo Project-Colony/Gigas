@@ -35,8 +35,12 @@ pub struct Prefs {
     pub last_folder: Option<PathBuf>,
     #[serde(default, deserialize_with = "lenient")]
     pub growth: Growth,
-    #[serde(default, deserialize_with = "lenient")]
+    #[serde(default, deserialize_with = "those_that_can_be_read")]
     pub left_out: Vec<LeftOut>,
+    /// A part of that list could not be read. Its folders are read again, so the
+    /// daily measure waits until the user has seen it.
+    #[serde(default)]
+    pub left_out_lost: bool,
     #[serde(default, deserialize_with = "lenient")]
     pub daily: Daily,
 }
@@ -73,6 +77,7 @@ pub struct LeftOut {
     #[serde(with = "stored_path")]
     pub path: PathBuf,
     /// What it took when it was last read.
+    #[serde(default, deserialize_with = "lenient")]
     pub size: u64,
 }
 
@@ -84,6 +89,8 @@ pub struct Daily {
     pub asked: bool,
     /// Nothing is measured without one.
     pub places: Vec<Place>,
+    /// The switch is off. The places stay for the day it is on again.
+    pub stopped: bool,
     pub warns: bool,
     /// Less free space than this is told.
     pub least_free: u64,
@@ -97,6 +104,15 @@ impl Daily {
         100 * 1024 * MIB,
         200 * 1024 * MIB,
     ];
+
+    pub fn is_on(&self) -> bool {
+        !self.stopped && !self.places.is_empty()
+    }
+
+    /// The places that are measured now.
+    pub fn measured(&self) -> &[Place] {
+        if self.stopped { &[] } else { &self.places }
+    }
 }
 
 impl Default for Daily {
@@ -104,6 +120,7 @@ impl Default for Daily {
         Self {
             asked: false,
             places: Vec::new(),
+            stopped: false,
             warns: true,
             least_free: Self::FREE[2],
         }
@@ -125,6 +142,7 @@ impl Default for Prefs {
             last_folder: None,
             growth: Growth::default(),
             left_out: Vec::new(),
+            left_out_lost: false,
             daily: Daily::default(),
         }
     }
@@ -197,6 +215,32 @@ where
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
+/// One damaged entry does not take the others with it. [`parse`] says that it is
+/// missing.
+fn those_that_can_be_read<'de, D>(deserializer: D) -> Result<Vec<LeftOut>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let entries = match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Array(entries) => entries,
+        _ => Vec::new(),
+    };
+    let read = entries.into_iter().map(serde_json::from_value);
+    Ok(read.filter_map(Result::ok).collect())
+}
+
+fn parse(json: &str) -> serde_json::Result<Prefs> {
+    let written: serde_json::Value = serde_json::from_str(json)?;
+    let list = written.get("left_out").cloned();
+    let mut prefs: Prefs = serde_json::from_value(written)?;
+    let is_whole = list.is_none_or(|list| {
+        let entries = list.as_array();
+        entries.is_some_and(|entries| entries.len() == prefs.left_out.len())
+    });
+    prefs.left_out_lost |= !is_whole;
+    Ok(prefs)
+}
+
 /// `<config>/Colony/<Program>/preferences/preferences.json`, found without
 /// creating anything. `None` on a system with no configuration folder.
 pub fn file_path() -> Option<PathBuf> {
@@ -210,7 +254,7 @@ pub fn file_path() -> Option<PathBuf> {
 /// file itself is left alone until the user changes something.
 pub fn load(path: &Path) -> Result<Prefs, Problem> {
     match fs::read_to_string(path) {
-        Ok(json) => serde_json::from_str(&json).map_err(|error| {
+        Ok(json) => parse(&json).map_err(|error| {
             tracing::warn!("{}: {error}", path.display());
             Problem::Damaged
         }),
@@ -293,6 +337,7 @@ pub mod tests {
                 root: "/".into(),
                 enter: vec!["/home".into()],
             }],
+            stopped: true,
             warns: false,
             least_free: Daily::FREE[0],
         };
@@ -360,6 +405,36 @@ pub mod tests {
         assert_eq!(prefs.growth, Growth::default());
         // What a later version adds to a part does not undo the rest of it.
         assert!(prefs.daily.asked && prefs.daily.warns);
+    }
+
+    /// The folders would be read again without a word.
+    #[test]
+    fn a_damaged_list_of_folders_to_leave_out_is_told() {
+        let folder = Folder::new("prefs-left-out");
+        let path = folder.0.join("preferences.json");
+        let written = |list: &str| {
+            fs::write(
+                &path,
+                format!(r#"{{"protected": ["~/keep"], "left_out": {list}}}"#),
+            )
+            .unwrap();
+            load(&path).unwrap()
+        };
+        let films = r#"{"path": "/home/ada/Films", "size": 12}"#;
+        assert!(!written(&format!("[{films}]")).left_out_lost);
+        assert!(!written(r#"[{"path": "/a", "size": "big"}]"#).left_out_lost);
+        for (list, kept) in [
+            (format!("[{films}, 7]"), 1),
+            (r#""/home/ada/Films""#.to_string(), 0),
+        ] {
+            let prefs = written(&list);
+            assert!(prefs.left_out_lost, "{list}");
+            assert_eq!(prefs.left_out.len(), kept);
+            assert_eq!(prefs.protected, ["~/keep"]);
+        }
+        // Whatever the next change is, and until the user says so.
+        edit(&path, &[Box::new(|prefs| prefs.language = Language::En)]).unwrap();
+        assert!(load(&path).unwrap().left_out_lost);
     }
 
     /// The file of 0.1.0 has none of the keys that came later.

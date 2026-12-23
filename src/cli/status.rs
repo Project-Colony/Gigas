@@ -34,7 +34,7 @@ fn name_of(timer: TimerState) -> &'static str {
 }
 
 fn is_measured(prefs: &Prefs, history: &History) -> bool {
-    let mut places = prefs.daily.places.iter();
+    let mut places = prefs.daily.measured().iter();
     places.any(|place| place.root == history.root())
 }
 
@@ -66,14 +66,22 @@ fn as_json(histories: &[History], prefs: &Prefs, timer: TimerState, log: &Log) -
             "failed": failed.collect::<Vec<_>>(),
         })
     });
+    let untold = log.untold.as_ref().map(|untold| {
+        json!({
+            "date": date(untold.date),
+            "warning": untold.title,
+            "reason": untold.reason,
+        })
+    });
     json!({
         "version": JSON_VERSION,
         "places": places.collect::<Vec<_>>(),
         "daily_measure": {
-            "places": output::paths(prefs.daily.places.iter().map(|place| place.root.as_path())),
+            "places": output::paths(prefs.daily.measured().iter().map(|place| place.root.as_path())),
             "timer": name_of(timer),
             "last": last,
             "nothing_to_do": log.skipped.map(date),
+            "warning_not_shown": untold,
         },
     })
 }
@@ -112,11 +120,11 @@ fn as_text(histories: &[History], prefs: &Prefs, timer: TimerState, log: &Log) -
 
 /// Whether the daily measure is on, and whether it works.
 pub fn daily_state(prefs: &Prefs, timer: TimerState) -> &'static str {
-    t(match (prefs.daily.places.is_empty(), timer) {
-        (true, _) => "daily_off",
-        (false, TimerState::Active) => "daily_on",
-        (false, TimerState::Unsupported) => "daily_unsupported",
-        (false, _) => "daily_broken",
+    t(match (prefs.daily.is_on(), timer) {
+        (false, _) => "daily_off",
+        (true, TimerState::Active) => "daily_on",
+        (true, TimerState::Unsupported) => "daily_unsupported",
+        (true, _) => "daily_broken",
     })
 }
 
@@ -141,6 +149,18 @@ pub fn last_run(log: &Log, now: i64) -> Vec<String> {
         let (day, time) = at(skipped);
         lines.push(t_with("daily_skipped", &[("day", &day), ("time", &time)]));
     }
+    if let Some(untold) = &log.untold {
+        let (day, time) = at(untold.date);
+        lines.push(t_with(
+            "daily_untold",
+            &[
+                ("day", &day),
+                ("time", &time),
+                ("warning", &untold.title),
+                ("error", &untold.reason),
+            ],
+        ));
+    }
     lines
 }
 
@@ -149,7 +169,7 @@ mod tests {
     use super::*;
     use crate::app::demo::with_globals;
     use crate::engine::history::{Missing, tests::nested};
-    use crate::engine::measure::{Failure, Place, Run};
+    use crate::engine::measure::{Failure, Place, Run, Untold};
     use crate::engine::scan::Request;
 
     #[test]
@@ -174,6 +194,11 @@ mod tests {
                 }),
                 skipped: Some(now),
                 warned: None,
+                untold: Some(Untold {
+                    date: now,
+                    title: "films a pris 21 Gio".into(),
+                    reason: "no bus".into(),
+                }),
             };
             let json = as_json(
                 std::slice::from_ref(&history),
@@ -186,6 +211,23 @@ mod tests {
             assert_eq!(json["places"][0]["measured_daily"], true);
             assert_eq!(json["daily_measure"]["timer"], "active");
             assert_eq!(json["daily_measure"]["last"]["seconds"], 75);
+            assert_eq!(
+                json["daily_measure"]["warning_not_shown"]["reason"],
+                "no bus"
+            );
+
+            // The switch is off, and the place stays on the list.
+            let mut off = prefs.clone();
+            off.daily.stopped = true;
+            let json = as_json(
+                std::slice::from_ref(&history),
+                &off,
+                TimerState::Active,
+                &log,
+            );
+            assert_eq!(json["places"][0]["measured_daily"], false);
+            assert_eq!(json["daily_measure"]["places"], json!([]));
+            assert_eq!(daily_state(&off, TimerState::Missing), t("daily_off"));
 
             let text = as_text(&[history], &prefs, TimerState::Outdated, &log);
             for part in [
@@ -193,6 +235,8 @@ mod tests {
                 "hier",
                 "/mnt/away",
                 "Parti.",
+                "films a pris 21 Gio",
+                "no bus",
                 t("daily_broken"),
             ] {
                 assert!(text.contains(part), "{part} in {text}");
