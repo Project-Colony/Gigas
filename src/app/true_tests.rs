@@ -67,6 +67,7 @@ fn a_stopped_analysis_can_be_looked_at_and_nothing_goes() {
 fn a_stopped_analysis_of_a_known_place_changes_nothing() {
     with_globals(|| {
         let mut app = reading(Some(home()));
+        assert!(matches!(&app.screen, Screen::Reading(reading) if reading.is_known()));
         finish(&mut app, demo::partial_report());
         assert!(!view(&app).is_partial(), "the whole one comes back");
 

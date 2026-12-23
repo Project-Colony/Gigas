@@ -168,6 +168,18 @@ pub struct Reading {
     before: Option<Box<Explorer>>,
 }
 
+impl Reading {
+    /// Whether the analysis before is about the same place, and whole: it comes back
+    /// when this one is stopped.
+    pub fn is_known(&self) -> bool {
+        self.before.as_ref().is_some_and(|before| {
+            // Of the start that the user gave: a link has another path.
+            let known = &before.report().request.root;
+            !before.is_partial() && *known == self.request.root
+        })
+    }
+}
+
 /// What the right side shows.
 #[derive(Debug)]
 pub enum Side {

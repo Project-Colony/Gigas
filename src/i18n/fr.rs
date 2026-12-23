@@ -678,6 +678,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     // The analysis
     ("reading_title", "Analyse en cours…"),
     ("stop_shows", "L’arrêt montre ce qui est déjà lu."),
+    ("stop_keeps", "L’arrêt garde l’analyse d’avant."),
     ("closed_folders_one", "{n} dossier illisible"),
     ("closed_folders_many", "{n} dossiers illisibles"),
     ("failed_title", "Ça n’a pas marché"),

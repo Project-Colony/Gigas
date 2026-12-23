@@ -640,6 +640,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     // The analysis
     ("reading_title", "Analysing…"),
     ("stop_shows", "Stopping shows what was read so far."),
+    ("stop_keeps", "Stopping keeps the analysis of before."),
     ("closed_folders_one", "{n} folder cannot be read"),
     ("closed_folders_many", "{n} folders cannot be read"),
     ("failed_title", "It did not work"),
