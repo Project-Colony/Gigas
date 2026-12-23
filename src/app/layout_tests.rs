@@ -4,6 +4,7 @@ use super::demo::{self, app_with, with_globals};
 use super::live::Live;
 use super::tests::{node, send, view};
 use super::*;
+use crate::i18n::Locale;
 use colony_ui::preferences::Change as Preference;
 use colony_ui::{FontSize, TextSize};
 use iced::advanced::widget::{Id, Operation};
@@ -96,8 +97,15 @@ fn in_every_window(mut check: impl FnMut(&str, &mut Live)) {
         Preference::TextSize(TextSize::XLarge),
     ];
     with_globals(|| {
-        for changes in [&[][..], &large[..], &[Preference::DyslexiaFont(true)][..]] {
-            crate::preferences::Prefs::default().apply();
+        let dyslexia = [Preference::DyslexiaFont(true)];
+        for (changes, locale) in [
+            (&[][..], Locale::Fr),
+            (&[][..], Locale::En),
+            (&large[..], Locale::Fr),
+            (&dyslexia[..], Locale::Fr),
+        ] {
+            Prefs::default().standard.apply();
+            i18n::set_locale(locale);
             let mut app = deep_folder();
             for change in changes {
                 send(&mut app, Message::Preference(*change));
@@ -107,7 +115,10 @@ fn in_every_window(mut check: impl FnMut(&str, &mut Live)) {
             for width in WIDTHS {
                 for height in HEIGHTS {
                     send(&mut live.app, Message::Resized(Size::new(width, height)));
-                    check(&format!("{width}x{height} {changes:?}"), &mut live);
+                    check(
+                        &format!("{width}x{height} {locale:?} {changes:?}"),
+                        &mut live,
+                    );
                 }
             }
         }
@@ -124,7 +135,8 @@ fn nothing_is_written_on_the_circle() {
             return;
         }
         let texts = texts(live);
-        let warning = texts.iter().any(|(text, _)| text.contains("illisible"));
+        let warning = wording::count("closed_folders", 1);
+        let warning = texts.iter().any(|(text, _)| *text == warning);
         assert!(warning, "{name}: the folder that was not read is told");
         assert_eq!(overlap(&texts), None, "{name}");
         let radius = ring::OUTERMOST * plan.unit;

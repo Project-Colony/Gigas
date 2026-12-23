@@ -5,6 +5,7 @@ use super::look::Look;
 use super::ring;
 use crate::i18n::t;
 use crate::ui::controls::{link_height, links_width};
+use crate::wording;
 use iced::{Point, Rectangle, Size};
 use std::ops::RangeInclusive;
 
@@ -89,13 +90,14 @@ impl Plan {
         let lines = link_line(look, actions);
         // The line above them is for a warning about the analysis.
         let up = link_height(look);
+        let warning = links_width(look, &[&wording::count("closed_folders", 99)]);
         let above_them = lines.start() - up..=lines.end() - up;
         let has_room = |unit: f32| {
             let radius = ring::OUTERMOST * unit;
             let taken = margin + LEADER_GAP * unit;
             let room =
                 |lines: &RangeInclusive<f32>| left_of(circle(unit), radius, lines.clone()) - taken;
-            room(&lines) >= views && room(&above_them) >= look.px(150.0)
+            room(&lines) >= views && room(&above_them) >= warning
         };
         let mut unit = width.min(height) / (2.0 * ring::OUTERMOST);
         while unit >= LEAST_UNIT && !has_room(unit) {
