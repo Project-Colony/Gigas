@@ -175,12 +175,12 @@ mod tests {
         marks.sort();
         let nodes = tree.below(tree.root()).map(|id| {
             let node = tree.node(id);
-            // Windows brings the space of a folder itself up to date late in the list
-            // of its parent. That of its files is there all the same.
-            let (size, gain) = if cfg!(windows) && node.is_folder() {
-                (0, 0)
+            // Windows brings the space and the date of a folder itself up to date late
+            // in the list of its parent. Those of its files are right.
+            let (size, gain, modified) = if cfg!(windows) && node.is_folder() {
+                (0, 0, None)
             } else {
-                (node.size, tree.gain(&[id]))
+                (node.size, tree.gain(&[id]), Some(node.modified()))
             };
             format!(
                 "{} {} {} {} {} {:?} {:?} {:x} {}",
@@ -190,12 +190,17 @@ mod tests {
                 node.small_files,
                 node.small_size,
                 node.kind,
-                node.modified(),
+                modified,
                 node.seal,
                 gain,
             )
         });
-        nodes.chain(marks).collect()
+        let mut told: Vec<_> = nodes.chain(marks).collect();
+        if cfg!(windows) {
+            // By size, which is not known to the byte.
+            told.sort();
+        }
+        told
     }
 
     /// The same numbers each time.
