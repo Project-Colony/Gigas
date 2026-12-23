@@ -52,20 +52,23 @@ that has been large for years.
 - Reads one folder again with `Ctrl+R` and leaves the rest of the analysis as it
   was. When you come back to the window, it looks at the folders on screen: one that
   is gone is struck through and leaves the totals, one that changed has a small
-  arrow and can be read again. This look sees what came, went or got another name
-  right in these folders, not further down.
+  arrow and can be read again, and one that came back is read. This look sees what
+  came, went or got another name right in these folders, not further down. When a
+  disk was unmounted, Gigas says so and keeps its analysis as it was.
 - Finds a name with `/` or `Ctrl+F`. The parts that hold it stay lit, the centre
   tells how many there are and their size, and `Enter` goes from one to the next.
   `*` and `?` work; capitals and accents do not matter. Files under 64 KiB are only
   counted, so they have no name to find.
 - Goes up from an analysis to its disk, with the part that was not analysed, then to
   all disks. `Alt+Left` and `Alt+Right`, or the side buttons of a mouse, go through
-  the places you have been.
+  the places you have been. When you analyse another place, the analysis before it
+  stays in memory and a link leads back to it.
 - Says for a whole disk why the files do not add up to the space that is used:
   compression, folders that were not read, deleted files that a program keeps open,
-  with its name, and snapshots. For btrfs it gives the space that is not in a block
-  yet. When less than 2% is left and the metadata blocks are more than 80% full, it
-  explains why programs may get "no space left" early and shows a balance command.
+  with its name, and snapshots, with the command that lists them. For btrfs it gives
+  the space that is not set aside in blocks yet. When less than 2% is left and the
+  metadata blocks are more than 80% full, it explains why the disk may say too early
+  that it is full, and shows a balance command.
 - Keeps the size of every folder of 100 MiB or more after each analysis, and goes
   on keeping it when the folder gets smaller: one analysis a day for 60 days, one
   a week for a year, then one a month.
@@ -104,12 +107,16 @@ that has been large for years.
 - Offers a cargo build folder as a whole, by profile (`debug`, `release`) or its
   `incremental` folders alone. In a Git repository, a build folder or a
   `node_modules` is only offered when Git ignores it and follows no file in it.
-- Shows a command to copy where another program knows better: `uv cache prune`, the
-  Rust versions of rustup except the default one, and on the disk of the system the
-  pacman cache, the journal and the crash reports. Gigas runs none of them.
+- Shows a command to copy where another program knows better: `uv cache prune`,
+  `pnpm store prune`, the Rust versions of rustup except the default one, and on the
+  disk of the system the pacman cache, the journal and the crash reports. Gigas runs
+  none of them. The caches of uv and pnpm have a box to tick only when that program
+  is not installed. A pnpm store never has one when it has a `links` folder: since
+  pnpm 11, what `pnpm add -g` installs runs from there.
 - Gives the folders that Steam numbers the names of their games. A Windows prefix is
-  never offered, since it can hold saves, and an installed game has a button that
-  opens Steam's own removal.
+  not in the list of what can go, since it can hold saves: you can still choose it
+  yourself, and Gigas then asks you to write the name of its folder. An installed game
+  has a button that opens Steam's own removal.
 - Sets things aside before anything moves. Drag a part of the circle or a line of
   the list to the bin, or press `Delete`: the bin then shows how many items wait
   and how much they take. A click on it opens that list, where a cross takes an
