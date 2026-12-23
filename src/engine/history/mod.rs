@@ -16,6 +16,7 @@ pub use past::{Past, PastPart};
 
 use super::scan::{Request, Scan};
 use super::storage::stored_paths;
+use super::trash;
 use super::tree::{Kind, Tree};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -36,6 +37,8 @@ pub struct History {
     folders: Vec<Series>,
     /// Where each folder is in `folders`.
     places: HashMap<PathBuf, usize>,
+    /// Which of them are bins. What goes there is not a growth.
+    bins: Vec<usize>,
 }
 
 /// One analysis.
@@ -125,9 +128,9 @@ pub struct Point {
 pub enum Change {
     /// It takes this much more.
     Grown(u64),
-    /// It is new, or it was under [`RECORDED_SIZE`]: how much it took is not
-    /// known.
-    Appeared,
+    /// It is new, or it was under [`RECORDED_SIZE`], and takes this much. How much
+    /// it took is not known.
+    Appeared(u64),
     /// It takes this much less.
     Shrunk(u64),
     Same,
@@ -146,6 +149,7 @@ impl History {
             columns: Vec::new(),
             folders: Vec::new(),
             places: HashMap::new(),
+            bins: Vec::new(),
         }
     }
 
@@ -163,6 +167,11 @@ impl History {
             .iter()
             .enumerate()
             .map(|(place, series)| (series.path.clone(), place))
+            .collect();
+        let folders = self.folders.iter().enumerate();
+        self.bins = folders
+            .filter(|(_, series)| trash::is_bin(&whole(&self.root, &series.path)))
+            .map(|(place, _)| place)
             .collect();
     }
 
@@ -182,6 +191,9 @@ impl History {
                     .map(|child| (*child, path.join(tree.name(*child)))),
             );
             let place = *self.places.entry(path.clone()).or_insert_with(|| {
+                if trash::is_bin(&whole(&self.root, &path)) {
+                    self.bins.push(self.folders.len());
+                }
                 let sizes = Vec::new();
                 self.folders.push(Series { path, sizes });
                 seen.push(false);
@@ -262,6 +274,15 @@ impl History {
     /// The size of a folder at one analysis. `path` is whole.
     pub fn size_at(&self, path: &Path, column: usize) -> Option<u64> {
         self.series_of(path)?.at(column)
+    }
+
+    /// How much of the folder at `path` was in bins at an analysis. A bin under
+    /// [`RECORDED_SIZE`] counts for nothing.
+    pub fn in_bins(&self, path: &Path, column: usize) -> u64 {
+        let bins = self.bins.iter().map(|place| &self.folders[*place]);
+        bins.filter(|bin| whole(&self.root, &bin.path).starts_with(path))
+            .filter_map(|bin| bin.at(column))
+            .sum()
     }
 
     /// Every folder with its size at two analyses.

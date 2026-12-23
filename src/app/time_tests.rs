@@ -299,7 +299,12 @@ fn the_circle_of_the_past_is_whole() {
         let grey = rest as f64 / past.size as f64 * std::f64::consts::TAU;
         assert!((f64::from(drawn) + grey - std::f64::consts::TAU).abs() < 1e-4);
         // In the order of today.
-        let names: Vec<_> = past.parts.iter().take(4).map(|part| part.name()).collect();
+        let names: Vec<_> = past
+            .parts
+            .iter()
+            .take(4)
+            .map(|part| part.path.file_name().unwrap())
+            .collect();
         assert_eq!(names, [".cache", "Documents", ".local", "Jeux"]);
     }
 }

@@ -19,10 +19,9 @@ pub enum Culprit {
 
 /// What a folder took. All of it for a new one: it was not there, or under
 /// 100 MiB.
-fn gain(tree: &Tree, node: NodeId, change: Option<Change>) -> u64 {
+pub fn gain(change: Option<Change>) -> u64 {
     match change {
-        Some(Change::Grown(gain)) => gain,
-        Some(Change::Appeared) => tree.node(node).size,
+        Some(Change::Grown(gain) | Change::Appeared(gain)) => gain,
         _ => 0,
     }
 }
@@ -33,15 +32,15 @@ pub fn find(
     node: NodeId,
     change: impl Fn(NodeId) -> Option<Change>,
 ) -> Option<Culprit> {
-    let whole = gain(tree, node, change(node));
+    let whole = gain(change(node));
     if whole == 0 {
         return None;
     }
     // A new folder may have held a little less than 100 MiB before: it did not
     // take more than what is around it, as far as anybody knows.
     let gain = |node| match change(node) {
-        Some(Change::Appeared) => tree.node(node).size.min(whole),
-        change => gain(tree, node, change),
+        Some(Change::Appeared(size)) => size.min(whole),
+        change => gain(change),
     };
     let gains_in = |folder: NodeId| {
         let folders = tree.children(folder).iter().copied();
@@ -130,7 +129,7 @@ mod tests {
         let a = tree.children(tree.root())[0];
         let found = find(&tree, tree.root(), |node| {
             Some(if node == a {
-                Change::Appeared
+                Change::Appeared(660 * MIB)
             } else {
                 Change::Grown(550 * MIB)
             })

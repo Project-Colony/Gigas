@@ -58,7 +58,7 @@ pub fn circle<'a>(
         .into_iter()
         .map(|slice| {
             let part = all[slice.what];
-            let name = wording::visible(part.name());
+            let name = folder_name(app, &part.path);
             Arc {
                 hint: if part.node.is_some() {
                     ""
@@ -148,7 +148,7 @@ pub fn list<'a>(
         &look,
         move |index| match past.parts.get(index) {
             Some(part) => {
-                let name = wording::visible(part.name());
+                let name = folder_name(app, &part.path);
                 let color = if part.node.is_some() {
                     look.heading
                 } else {

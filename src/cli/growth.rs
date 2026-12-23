@@ -4,9 +4,11 @@
 use super::output::{self, Said, about, date, sized};
 use super::{End, JSON_VERSION};
 use crate::engine::history::History;
+use crate::engine::trash;
 use crate::i18n::{t, t_with};
 use crate::wording;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// The sizes of a folder on the two dates.
@@ -57,9 +59,13 @@ pub fn run(history: Option<&History>, folder: &Path, since: i64, json: bool) -> 
     let mut uneven = Vec::new();
     let mut lines = Vec::new();
     for (path, then, now) in history.sizes_at(from, before.len()) {
-        if !path.starts_with(folder) {
+        if !path.starts_with(folder) || trash::is_thrown_away(&path) {
             continue;
         }
+        let without_bins = |size: Option<u64>, column| {
+            size.map(|size| size.saturating_sub(history.in_bins(&path, column)))
+        };
+        let (then, now) = (without_bins(then, from), without_bins(now, before.len()));
         if baseline.uneven_for(&path).is_some() {
             uneven.push(path);
         } else if let Some(after) = now {
@@ -76,6 +82,7 @@ pub fn run(history: Option<&History>, folder: &Path, since: i64, json: bool) -> 
         order.then_with(|| a.path.cmp(&b.path))
     });
     let dates = (before[from].date, last.date);
+    let in_bins = history.in_bins(folder, before.len());
     if json {
         let folders = lines.iter().map(|line| {
             let numbers = json!({
@@ -91,16 +98,48 @@ pub fn run(history: Option<&History>, folder: &Path, since: i64, json: bool) -> 
             "from": date(dates.0),
             "to": date(dates.1),
             "folders": folders.collect::<Vec<_>>(),
+            "in_the_bin": in_bins,
             "not_compared": output::paths(uneven.iter().map(AsRef::as_ref)),
         });
         return Said::json(&about(folder, value), End::Done);
     }
+    let lines = that_explain(lines, folder);
     let mut text = as_text(&place, dates, &lines, uneven.len());
+    if in_bins > 0 {
+        let told = t_with("growth_in_bin", &[("size", &output::size(in_bins))]);
+        text = format!("{text}\n{told}");
+    }
     if folder != analysed {
         let analysed = wording::visible(analysed);
         text = format!("{text}\n{}", t_with("growth_from", &[("place", &analysed)]));
     }
     Said::done(text)
+}
+
+/// Without the folders whose change is, for 70% at least, the one of a folder in them:
+/// the same gigabyte is told once. `whole` stays.
+fn that_explain(mut lines: Vec<Line>, whole: &Path) -> Vec<Line> {
+    // The largest gain and the largest loss below each folder.
+    let mut below: HashMap<PathBuf, [u64; 2]> = HashMap::new();
+    for line in &lines {
+        let change = line.change();
+        for above in line.path.ancestors().skip(1) {
+            if !above.starts_with(whole) {
+                break;
+            }
+            let most = &mut below.entry(above.to_path_buf()).or_default()[usize::from(change < 0)];
+            *most = change.unsigned_abs().max(*most);
+        }
+    }
+    lines.retain(|line| {
+        let change = line.change();
+        let below = below
+            .get(&line.path)
+            .map(|most| most[usize::from(change < 0)]);
+        let most = below.unwrap_or(0);
+        line.path == whole || u128::from(most) * 10 < u128::from(change.unsigned_abs()) * 7
+    });
+    lines
 }
 
 fn as_text(place: &str, (from, to): (i64, i64), lines: &[Line], uneven: usize) -> String {
@@ -218,6 +257,57 @@ mod tests {
             assert_eq!(lines[2], new);
             assert_eq!(lines[3], "  -1 Gio  /home/ada", "the whole of it");
             assert_eq!(lines[4], format!("  -4 Gio  {}", shown("b")));
+        });
+    }
+
+    #[test]
+    fn the_same_gain_is_told_once_and_the_bin_apart() {
+        with_globals(|| {
+            let mut history = History::new(&Request::folder("/home/ada"));
+            let build = "code/app/target/debug/deps";
+            let bin = ".local/share/Trash/files/old/debug";
+            for (days, sizes) in [
+                (
+                    8,
+                    vec![(build, GIB), ("films/one", 2 * GIB), ("films/two", 2 * GIB)],
+                ),
+                (
+                    0,
+                    vec![
+                        (build, 5 * GIB),
+                        ("films/one", 3 * GIB),
+                        ("films/two", 3 * GIB),
+                        (bin, 9 * GIB),
+                    ],
+                ),
+            ] {
+                let missing = Missing::default();
+                history.record(&nested(&sizes), NOW - days * DAY, Author::Timer, missing);
+            }
+            let home = Path::new("/home/ada");
+            let said = run(Some(&history), home, NOW - 7 * DAY, false);
+            let lines: Vec<_> = said.output.lines().skip(1).map(str::trim).collect();
+            let line = |change, name: &str| format!("{change}  {}", shown(name));
+            assert_eq!(
+                lines,
+                [
+                    "+6 Gio  /home/ada".to_string(),
+                    line("+4 Gio", build),
+                    // Neither of the two explains it alone.
+                    line("+2 Gio", "films"),
+                    line("+1 Gio", "films/one"),
+                    line("+1 Gio", "films/two"),
+                    "9 Gio sont dans la corbeille, à vider.".to_string(),
+                ],
+                "{}",
+                said.output
+            );
+            let json = json(history, 7);
+            assert_eq!(json["in_the_bin"], 9 * GIB);
+            let folders = json["folders"].as_array().unwrap();
+            let paths = folders.iter().map(|one| one["path"].as_str().unwrap());
+            assert!(!paths.clone().any(|path| path.contains("Trash")));
+            assert!(paths.count() > 6, "every level is there");
         });
     }
 

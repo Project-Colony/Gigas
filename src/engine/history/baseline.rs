@@ -2,6 +2,7 @@
 
 use super::{Author, Change, History, Missing, RECORDED_SIZE};
 use crate::engine::calendar::day;
+use crate::engine::trash;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -92,9 +93,15 @@ impl History {
             .is_some_and(|size| size >= RECORDED_SIZE)
     }
 
-    /// The change of a folder that takes `size` now. `path` is whole. `None` for
-    /// a folder that is too small to have been kept on either date.
+    /// The change of a folder that takes `size` now, without what was thrown away:
+    /// the bins in it do not count. `path` is whole. `None` for a folder that is too
+    /// small to have been kept on either date, and for what is in a bin.
     pub fn change(&self, path: &Path, size: u64, since: &Baseline) -> Option<Change> {
+        if trash::is_thrown_away(path) {
+            return None;
+        }
+        let last = self.columns.len().checked_sub(1)?;
+        let size = size.saturating_sub(self.in_bins(path, last));
         let series = self.series_of(path);
         if series.is_none() && size < RECORDED_SIZE {
             return None;
@@ -102,8 +109,10 @@ impl History {
         if since.uneven_for(path).is_some() {
             return Some(Change::NotCompared);
         }
-        match series.and_then(|series| series.at(since.column)) {
-            Some(0) | None if size >= RECORDED_SIZE => Some(Change::Appeared),
+        let known = series.and_then(|series| series.at(since.column));
+        let known = known.map(|known| known.saturating_sub(self.in_bins(path, since.column)));
+        match known {
+            Some(0) | None if size >= RECORDED_SIZE => Some(Change::Appeared(size)),
             Some(known) if size > known => Some(Change::Grown(size - known)),
             Some(known) if size < known => Some(Change::Shrunk(known - size)),
             Some(_) => Some(Change::Same),

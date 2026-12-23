@@ -7,13 +7,16 @@ use crate::engine::advice::Advice;
 use crate::engine::analysis::Report;
 use crate::engine::bin::{Candidate, Refusal};
 use crate::engine::caches::{self, Cache, CachePart, Rule};
+use crate::engine::calendar;
 use crate::engine::changed::{News, Seen};
 use crate::engine::culprit::{self, Culprit};
 use crate::engine::history::{Baseline, Change, Missing, Past, Point, Why};
 use crate::engine::protection::Protection;
 use crate::engine::rest::Rest;
 use crate::engine::steam::{self, Steam};
+use crate::engine::trash;
 use crate::engine::tree::{Kind, NodeId, Tree};
+use crate::i18n::t;
 use crate::preferences::{Growth, LeftOut, Prefs};
 use crate::ui::ring::{self, Move, Part, Slice};
 use crate::wording;
@@ -77,6 +80,8 @@ pub struct About {
     pub caches: Vec<(Rule, u64)>,
     /// Why it stays where it is.
     pub locked: Option<Refusal>,
+    /// How much of it is in the bin.
+    pub thrown_away: u64,
 }
 
 /// The arrows, from the chosen part.
@@ -143,6 +148,8 @@ pub struct Explorer {
     ticked_gain: u64,
     /// Other disks and subvolumes, seen and not read. Kept for the same reason.
     not_entered: Vec<NodeId>,
+    /// The bins, for the same reason too.
+    bins: Vec<NodeId>,
     filter: Filter,
     large: Vec<NodeId>,
     /// The caches below this folder, grouped by rule.
@@ -198,6 +205,11 @@ impl Explorer {
             .below(folder)
             .filter(|node| tree.node(*node).kind.is_elsewhere())
             .collect();
+        let bins = tree
+            .below(folder)
+            .filter(|node| trash::may_be_bin(tree.name(*node)) && tree.node(*node).is_folder())
+            .filter(|node| trash::is_bin(&tree.path(*node)))
+            .collect();
         let missing = Missing::of(&report.request, &report.scan);
         let mut explorer = Self {
             baseline: report.history.baseline(&missing),
@@ -224,6 +236,7 @@ impl Explorer {
             ticked: HashSet::new(),
             ticked_gain: 0,
             not_entered,
+            bins,
             filter: Filter::default(),
             large: Vec::new(),
             caches_below: folder,
@@ -251,9 +264,13 @@ impl Explorer {
         self.report.scan.is_partial
     }
 
-    /// How a part is called: Steam gives numbers to the folders of its games.
+    /// How a part is called: Steam gives numbers to the folders of its games, and the
+    /// bin has an English name.
     pub fn name_of(&self, node: NodeId) -> String {
         let tree = self.tree();
+        if self.bins.contains(&node) {
+            return t("bin").to_string();
+        }
         let game = match self.game_of(node) {
             Some(steam::About::Shaders(game) | steam::About::Prefix(game)) => Some(game),
             None => tree
@@ -375,13 +392,38 @@ impl Explorer {
     /// say.
     pub fn has_grown(&self, node: NodeId) -> bool {
         let size = self.tree().node(node).size;
-        let gain = match self.change(node) {
-            Some(Change::Grown(gain)) => gain,
-            Some(Change::Appeared) => size,
-            _ => return false,
-        };
-        gain >= self.growth.minimum
+        let gain = culprit::gain(self.change(node));
+        gain > 0
+            && gain >= self.growth.minimum
             && u128::from(gain) * 100 >= u128::from(size) * u128::from(self.growth.percent)
+    }
+
+    /// Whether a part is a bin, or in one.
+    pub fn is_thrown_away(&self, node: NodeId) -> bool {
+        self.bins.iter().any(|bin| self.is_in(node, *bin))
+    }
+
+    /// How much of a part is in bins.
+    fn thrown_away(&self, node: NodeId) -> u64 {
+        let tree = self.tree();
+        let bins = self.bins.iter().filter(|bin| self.is_in(**bin, node));
+        bins.map(|bin| tree.node(*bin).size).sum()
+    }
+
+    /// The sizes of a folder over time, one for each day. The last one is what it
+    /// takes now: something may have gone to the bin since the analysis.
+    fn points(&self, node: NodeId) -> Vec<Point> {
+        let tree = self.tree();
+        if !tree.node(node).is_folder() {
+            return Vec::new();
+        }
+        let history = &self.report.history;
+        let mut points = history.points(&tree.path(node));
+        let last = history.columns().len().checked_sub(1);
+        if let Some(today) = points.last_mut().filter(|one| Some(one.column) == last) {
+            today.size = tree.node(node).size;
+        }
+        one_a_day(points)
     }
 
     /// The day of the past on screen.
@@ -737,11 +779,7 @@ impl Explorer {
         let chosen = slices
             .iter()
             .position(|slice| Some(slice.what) == self.chosen)?;
-        let gain = |slice: &Slice<NodeId>| match self.change(slice.what) {
-            Some(Change::Grown(gain)) => gain,
-            Some(Change::Appeared) => self.tree().node(slice.what).size,
-            _ => 0,
-        };
+        let gain = |slice: &Slice<NodeId>| culprit::gain(self.change(slice.what));
         let inside = slices
             .iter()
             .enumerate()
@@ -804,8 +842,9 @@ impl Explorer {
             // A folder that moved is found as it is, not in what is around it.
             let (moved, gain) = match (&culprit, change) {
                 (Some(Culprit::One(deepest, gain)), _) => (Some(*deepest), gain.cast_signed()),
-                (_, Some(Change::Grown(gain))) => (Some(node), gain.cast_signed()),
-                (_, Some(Change::Appeared)) => (Some(node), tree.node(node).size.cast_signed()),
+                (_, Some(Change::Grown(gain) | Change::Appeared(gain))) => {
+                    (Some(node), gain.cast_signed())
+                }
                 (_, Some(Change::Shrunk(loss))) => (Some(node), -loss.cast_signed()),
                 _ => (None, 0),
             };
@@ -822,13 +861,10 @@ impl Explorer {
                     .as_ref()
                     .filter(|_| change == Some(Change::NotCompared))
                     .and_then(|since| since.uneven_for(&path).cloned()),
-                points: if tree.node(node).is_folder() {
-                    history.points(&path)
-                } else {
-                    Vec::new()
-                },
+                points: self.points(node),
                 caches: caches::totals_below(&self.report.caches, tree, node),
                 locked: self.locked(node),
+                thrown_away: self.thrown_away(node),
             }
         });
     }
@@ -1314,6 +1350,7 @@ impl Explorer {
         self.ticked.retain(|node| !gone.contains(node));
         self.weigh_ticked();
         self.not_entered.retain(|node| !gone.contains(node));
+        self.bins.retain(|node| !gone.contains(node));
         self.large.retain(|node| !gone.contains(node));
         self.left_out.retain(|node, _| !gone.contains(node));
         self.gone.retain(|node, _| !gone.contains(node));
@@ -1375,6 +1412,28 @@ impl CanGo {
                 .ancestors(node)
                 .any(|above| self.nodes.contains(&above))
     }
+}
+
+/// The last size of each day. What was cleaned the same day would be a peak in the
+/// place of the end. Without another day, all of them stay.
+fn one_a_day(points: Vec<Point>) -> Vec<Point> {
+    let day = |point: &Point| calendar::day(point.date);
+    if points.first().map(day) == points.last().map(day) {
+        return points;
+    }
+    let mut days: Vec<Point> = Vec::new();
+    for point in points {
+        match days.last_mut() {
+            Some(last) if day(last) == day(&point) => {
+                *last = Point {
+                    after_a_gap: last.after_a_gap,
+                    ..point
+                };
+            }
+            _ => days.push(point),
+        }
+    }
+    days
 }
 
 fn mark_protected(report: &mut Arc<Report>, protection: &Protection) {

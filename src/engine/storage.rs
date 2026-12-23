@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -21,7 +21,7 @@ impl<'a> Held<'a> {
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder)?;
         }
-        let lock = File::create(beside(path, ".lock"))?;
+        let lock = create_private(&beside(path, ".lock"))?;
         lock.lock()?;
         Ok(Self { path, lock })
     }
@@ -35,10 +35,8 @@ impl<'a> Held<'a> {
         static NUMBER: AtomicU32 = AtomicU32::new(0);
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let temporary = beside(self.path, &format!(".{}-{number}.tmp", std::process::id()));
-        let mut options = File::options();
+        let mut options = private();
         options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let written = (|| {
             let mut file = options.open(&temporary)?;
             file.write_all(content)?;
@@ -51,6 +49,27 @@ impl<'a> Held<'a> {
         }
         written
     }
+}
+
+/// To open files that nobody else can read, once they are created.
+fn private() -> OpenOptions {
+    let mut options = File::options();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+}
+
+/// An empty file that nobody else can read, even one that was there with other
+/// rights.
+pub fn create_private(path: &Path) -> io::Result<File> {
+    let file = private()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    Ok(file)
 }
 
 fn beside(path: &Path, end: &str) -> PathBuf {

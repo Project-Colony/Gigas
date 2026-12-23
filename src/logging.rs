@@ -1,8 +1,8 @@
 //! The log: one file in the data directory, and stderr.
 
 use crate::NAME;
+use crate::engine::storage::create_private;
 use colony_ui::paths;
-use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tracing_subscriber::EnvFilter;
@@ -23,7 +23,7 @@ pub fn init() {
         .with_env_filter(filter())
         .with_ansi(false);
 
-    match paths::data_dir(NAME).and_then(|dir| File::create(dir.join(FILE))) {
+    match paths::data_dir(NAME).and_then(|dir| create_private(&dir.join(FILE))) {
         Ok(file) => builder
             .with_writer(Mutex::new(file).and(std::io::stderr))
             .init(),

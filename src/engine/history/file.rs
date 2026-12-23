@@ -5,7 +5,7 @@ use super::{Author, Column, History, Missing, Series};
 use crate::engine::calendar;
 use crate::engine::problem::Problem;
 use crate::engine::scan::{Request, Scan};
-use crate::engine::storage::{Held, stored_path, stored_paths};
+use crate::engine::storage::{Held, create_private, stored_path, stored_paths};
 use crate::i18n::{t, t_with};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -145,6 +145,7 @@ impl History {
                 .collect(),
             columns,
             places: HashMap::new(),
+            bins: Vec::new(),
         };
         history.index();
         Ok(history)
@@ -294,7 +295,7 @@ const ANALYSING: &str = "analysing.lock";
 /// say it together.
 pub fn say_analysing(folder: &Path) -> io::Result<File> {
     fs::create_dir_all(folder)?;
-    let file = File::create(folder.join(ANALYSING))?;
+    let file = create_private(&folder.join(ANALYSING))?;
     file.lock_shared()?;
     Ok(file)
 }

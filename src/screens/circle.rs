@@ -4,6 +4,7 @@ use super::{copies, find, folder_name, past};
 use crate::app::copies::Ask;
 use crate::app::explorer::Explorer;
 use crate::app::{App, Message, Side};
+use crate::engine::bin::Refusal;
 use crate::engine::tree::Kind;
 use crate::i18n::t;
 use crate::ui::circle::{Arc, Centre, Circle, Hand, Leader, Sign, Target};
@@ -74,7 +75,17 @@ pub fn of_folder<'a>(
             let apart = apart.or_else(|| explorer.gone().get(&node));
             let is_gone = tree.node(node).kind == Kind::Gone;
             let size = wording::amount(apart.copied().unwrap_or(tree.node(node).size));
-            let is_locked = || apart.is_none() && !is_partial && explorer.locked(node).is_some();
+            // A folder whose content can go only says so when it is the one in question.
+            let is_meant = is_chosen
+                || app
+                    .carried
+                    .iter()
+                    .any(|carried| carried.nodes.contains(&node));
+            let is_locked = || {
+                let refusal = explorer.locked(node);
+                let shows = |refusal: Refusal| is_meant || !refusal.spares_the_content();
+                apart.is_none() && !is_partial && refusal.is_some_and(shows)
+            };
             let is_out = lit.as_ref().is_some_and(|lit| !lit.is_about(tree, node));
             Arc {
                 hint: match hint {

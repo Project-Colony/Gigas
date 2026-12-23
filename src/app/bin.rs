@@ -61,6 +61,8 @@ pub struct Emptying {
     number: u64,
     /// The space, or `None` as long as nothing left the bin.
     pub returned: Option<u64>,
+    /// What was in the bins before: their folders are read again after it.
+    was_there: Vec<PathBuf>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -456,13 +458,16 @@ impl App {
     }
 
     fn basket_is_done(&mut self) -> Task<Message> {
+        let mut entries = Vec::new();
         if let Side::Basket(basket) = &self.side {
-            let entries = basket.entries();
-            if !entries.is_empty() && bin::CAN_PUT_BACK {
-                self.undo.push(Undo::Move(entries));
-            }
+            entries = basket.entries();
         }
-        Task::batch([self.read_bin(), self.search_again()])
+        // The bin takes what they took, until it is emptied.
+        let seen = self.read_around(entries.iter().map(|entry| entry.trashed.as_path()));
+        if !entries.is_empty() && bin::CAN_PUT_BACK {
+            self.undo.push(Undo::Move(entries));
+        }
+        Task::batch([self.read_bin(), self.search_again(), seen])
     }
 
     pub(super) fn take_back(&mut self) -> Task<Message> {
@@ -552,9 +557,11 @@ impl App {
             }
             (None, back) => self.tell(wording::count("was_put_back", back.len() as u64)),
         };
-        // They are seen again where they were.
-        let places: Vec<_> = back.into_iter().map(|(_, place)| place).collect();
-        let seen = self.read_around(&places);
+        // They are seen again where they were, and no longer in the bin.
+        let places = back
+            .iter()
+            .flat_map(|(entry, place)| [&entry.trashed, place]);
+        let seen = self.read_around(places.map(PathBuf::as_path));
         Task::batch([told, self.read_bin(), seen])
     }
 
@@ -593,9 +600,11 @@ impl App {
             places.data.clone(),
             Arc::clone(&cancelled),
         );
+        let items = self.bin.items.iter();
         self.emptying = Some(Emptying {
             number,
             returned: None,
+            was_there: items.map(|item| item.entry.trashed.clone()).collect(),
             cancelled,
         });
         Task::run(events, move |event| Message::Emptying(number, event))
@@ -613,7 +622,7 @@ impl App {
             emptying::Event::Returning(returned) => {
                 let is_first = emptying.returned.replace(returned).is_none();
                 if is_first {
-                    self.read_bin()
+                    self.bins_changed()
                 } else {
                     Task::none()
                 }
@@ -640,10 +649,19 @@ impl App {
                 }
                 let size = wording::size(returned);
                 let told = self.tell(t_with("came_back", &[("size", &size)]));
+                let changed = self.bins_changed();
                 self.emptying = None;
-                Task::batch([told, self.read_bin()])
+                Task::batch([told, changed])
             }
         }
+    }
+
+    /// Something left the bins: reads them again, in the analyses too.
+    fn bins_changed(&mut self) -> Task<Message> {
+        let was_there = self.emptying.as_ref().map(|one| one.was_there.clone());
+        let was_there = was_there.unwrap_or_default();
+        let seen = self.read_around(was_there.iter().map(PathBuf::as_path));
+        Task::batch([self.read_bin(), seen])
     }
 
     /// Whether the question before a move, or its result, is on screen.

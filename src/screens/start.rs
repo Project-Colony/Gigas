@@ -18,6 +18,7 @@ use iced::alignment::Vertical;
 use iced::widget::canvas::{Canvas, Frame, Geometry, Program};
 use iced::widget::{column, row, space};
 use iced::{Element, Length, Point, Rectangle, Renderer, Theme, mouse};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// The disks as a circle, or the analysis that runs, or the disk around the
@@ -73,7 +74,13 @@ pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
                 .analysis_at_hand()
                 .map(|explorer| &explorer.report().request);
             circle.arcs = arcs(disks, thinnest);
-            let used = disks.iter().filter_map(|disk| Some(disk.space?.used));
+            // Two parts of one disk without a folder around both are two lines, and
+            // each has the space of the whole.
+            let mut seen = HashSet::new();
+            let used = disks.iter().filter_map(|disk| {
+                let Space { total, used, .. } = disk.space?;
+                seen.insert((&disk.name, total, used)).then_some(used)
+            });
             circle.centre = Centre {
                 label: t("this_computer").to_string(),
                 size: if disks.is_empty() {

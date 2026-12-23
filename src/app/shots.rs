@@ -1351,3 +1351,28 @@ fn shots_of_the_copies() {
 const COPY_DOWNLOADED: &str = "Téléchargements/mariage (1).mkv";
 const COPY_OF_A_GAME: &str = "Téléchargements/textures.bsa";
 const COPY_OF_FILMS: &str = "Vidéos/mariage.mkv";
+
+/// Thrown away, not emptied yet, with a folder that nobody could read.
+#[test]
+fn shots_after_a_cleaning() {
+    with_globals(|| {
+        let app = || app_with(super::demo::report_after_cleaning());
+        let local = node(&app(), ".local");
+        still(&with(app(), [Message::GoTo(local)]), "cleaned");
+        let bin = node(&app(), ".local/share/Trash");
+        still(&with(app(), [Message::GoTo(bin)]), "cleaned-bin");
+        let below = with(app(), [Message::Enter(bin)]);
+        still(&sized(below, 1160.0, 525.0), "cleaned-below");
+        let list = [Message::Enter(bin), Message::Show(Stage::List)];
+        let mut list = with(app(), list);
+        list.other = Some(Box::new(super::demo::explorer(
+            super::demo::partial_report(),
+        )));
+        let list = with(sized(list, 950.0, 1050.0), [Message::ShowContents]);
+        still(&list, "cleaned-list");
+        still(&with(app(), [Message::ShowNotRead]), "cleaned-not-read");
+        let mut told = with(app(), [Message::ShowContents]);
+        drop(told.tell(crate::wording::count("was_put_back", 1)));
+        still(&told, "cleaned-message");
+    });
+}

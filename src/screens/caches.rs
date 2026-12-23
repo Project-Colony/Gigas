@@ -170,6 +170,14 @@ struct Entry {
     command: Option<String>,
 }
 
+/// What the Space key does on a line: the same as its box.
+pub fn on_space(app: &App, explorer: &Explorer, line: &CacheLine) -> Option<Message> {
+    match Entry::new(app, explorer, line).sign {
+        Sign::Box(_, message) => Some(message),
+        Sign::Waits | Sign::Busy | Sign::Command => None,
+    }
+}
+
 impl Entry {
     fn new(app: &App, explorer: &Explorer, line: &CacheLine) -> Self {
         let tree = explorer.tree();

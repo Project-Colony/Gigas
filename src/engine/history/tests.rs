@@ -115,7 +115,7 @@ fn growth_is_told_from_the_analysis_before() {
     assert_eq!(change("grown"), Some(Change::Grown(62 * MIB)));
     assert_eq!(change("same"), Some(Change::Same));
     assert_eq!(change("shrunk"), Some(Change::Shrunk(160 * MIB)));
-    assert_eq!(change("small"), Some(Change::Appeared));
+    assert_eq!(change("small"), Some(Change::Appeared(150 * MIB)));
     assert_eq!(change("tiny"), None);
     assert_eq!(change("gone"), Some(Change::Shrunk(200 * MIB)));
     assert_eq!(sizes(&history, "grown"), [(NOON - DAY, 200), (NOON, 262)]);
@@ -132,8 +132,31 @@ fn growth_is_told_from_the_analysis_before() {
     look(&mut history, &third, NOON + DAY);
     assert_eq!(
         super::tests::change(&history, &third, "gone"),
-        Some(Change::Appeared)
+        Some(Change::Appeared(300 * MIB))
     );
+}
+
+#[test]
+fn what_went_to_the_bin_is_not_a_growth() {
+    let bin = ".local/share/Trash/files/target";
+    let mut history = History::new(&home());
+    let before = tree(&[("cache/build", 1200), (".local/share/mail", 300)]);
+    look(&mut history, &before, NOON - DAY);
+    let after = tree(&[(bin, 1200), (".local/share/mail", 310), ("cache/x", 5)]);
+    look(&mut history, &after, NOON);
+    let change = |name| change(&history, &after, name);
+    assert_eq!(change(bin), None);
+    assert_eq!(change(".local/share/Trash"), None);
+    assert_eq!(change(".local/share"), Some(Change::Grown(10 * MIB)));
+    assert_eq!(change(".local"), Some(Change::Grown(10 * MIB)));
+    assert_eq!(change("cache"), Some(Change::Shrunk(1195 * MIB)));
+    assert_eq!(change(""), Some(Change::Shrunk(1185 * MIB)), "all of it");
+
+    // Emptied, it is no cleaning of the folder around it either.
+    let emptied = tree(&[(".local/share/mail", 310), ("cache/x", 5)]);
+    look(&mut history, &emptied, NOON + DAY);
+    let change = super::tests::change(&history, &emptied, ".local");
+    assert_eq!(change, Some(Change::Same));
 }
 
 #[test]
@@ -375,7 +398,12 @@ fn a_day_of_the_past_adds_up_to_its_total() {
     let told: Vec<_> = past
         .parts
         .iter()
-        .map(|part| (part.name().to_str().unwrap(), part.size / MIB))
+        .map(|part| {
+            (
+                part.path.file_name().unwrap().to_str().unwrap(),
+                part.size / MIB,
+            )
+        })
         .collect();
     assert_eq!(told, [("a", 430), ("b", 500), ("gone", 300)]);
     let is_there: Vec<_> = past.parts.iter().map(|part| part.node.is_some()).collect();
@@ -386,9 +414,13 @@ fn a_day_of_the_past_adds_up_to_its_total() {
     );
     let known: u64 = past.parts.iter().map(|part| part.size).sum();
     assert_eq!((past.size - known) / MIB, 40, "the rest was too small");
-    let inside: Vec<_> = past.parts[0].inside.iter().map(PastPart::name).collect();
+    let inside: Vec<_> = past.parts[0]
+        .inside
+        .iter()
+        .map(|part| part.path.file_name().unwrap())
+        .collect();
     assert_eq!(inside, ["big"]);
-    assert_eq!(past.parts[2].inside[0].name(), "x");
+    assert_eq!(past.parts[2].inside[0].path.file_name().unwrap(), "x");
 
     let a = now.find(&Path::new(HOME).join("a")).unwrap();
     let past = history.past(&now, a, 0).unwrap();

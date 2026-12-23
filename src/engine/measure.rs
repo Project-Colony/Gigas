@@ -4,7 +4,7 @@
 
 use super::culprit::{self, Culprit};
 use super::disks;
-use super::history::{self, Author, Change, History, Trouble};
+use super::history::{self, Author, History, Trouble};
 use super::problem::Problem;
 use super::scan::{self, Request, Scan};
 use super::storage::{Held, stored_path, stored_paths};
@@ -249,11 +249,7 @@ fn largest_gain(scan: &Scan, history: &History, least: u64) -> Option<(NodeId, u
     let missing = last.missing.clone().unwrap_or_default();
     let since = history.compared_with(before.len().checked_sub(1)?, &missing);
     let change = |node: NodeId| history.change(&tree.path(node), tree.node(node).size, &since);
-    let gain = |node: NodeId| match change(node) {
-        Some(Change::Grown(gain)) => gain,
-        Some(Change::Appeared) => tree.node(node).size,
-        _ => 0,
-    };
+    let gain = |node: NodeId| culprit::gain(change(node));
     // Not only from the top: what left at one place hides what came at another.
     let folders = tree.below(tree.root());
     let folders = folders.filter(|node| {
@@ -446,6 +442,31 @@ mod tests {
         assert_eq!(largest(24 * GIB), None);
     }
 
+    #[test]
+    fn a_cleaning_that_waits_in_the_bin_is_no_gain() {
+        use crate::engine::history::{Missing, tests::nested};
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let bin = ".local/share/Trash/files/target/debug/deps";
+        let before = nested(&[("a/target/debug/deps", 30 * GIB), ("b", GIB)]);
+        let after = nested(&[(bin, 30 * GIB), ("b", 3 * GIB)]);
+        let mut history = History::new(&Request::folder("/home/ada"));
+        for (tree, date) in [(&before, NOW - DAY), (&after, NOW)] {
+            history.record(tree, date, Author::Timer, Missing::default());
+        }
+        let scan = Scan {
+            tree: after,
+            unreadable: Default::default(),
+            marks: Vec::new(),
+            is_partial: false,
+        };
+        assert_eq!(largest_gain(&scan, &history, LARGE_GAIN), None);
+        let (node, gain) = largest_gain(&scan, &history, GIB).unwrap();
+        assert_eq!(
+            (scan.tree.path(node), gain),
+            ("/home/ada/b".into(), 2 * GIB)
+        );
+    }
+
     /// Whatever the timer starts cannot reach the code that moves files: these
     /// modules only name each other.
     #[test]
@@ -468,6 +489,7 @@ mod tests {
             ("scan", include_str!("scan.rs")),
             ("schedule", include_str!("schedule.rs")),
             ("storage", include_str!("storage.rs")),
+            ("trash", include_str!("trash.rs")),
             ("tree", include_str!("tree.rs")),
             ("renewal", include_str!("tree/renewal.rs")),
             ("warning", include_str!("warning.rs")),

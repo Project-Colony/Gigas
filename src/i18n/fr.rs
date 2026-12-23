@@ -59,6 +59,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "growth_unknown",
         "Aucune taille de {path} n’est gardée dans les analyses de {place}. Il fait moins de 100\u{a0}Mio, ou il n’a pas été lu.",
     ),
+    ("growth_in_bin", "{size} sont dans la corbeille, à vider."),
     ("growth_from", "D’après les analyses de {place}."),
     ("growth_head", "{path}, du {from} au {to}"),
     (
@@ -86,8 +87,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     // Under the name
     ("analysed_today", "Analysé à {time}"),
     ("analysed", "Analysé\u{a0}: {day} à {time}"),
-    ("not_read_one", "{n} dossier laissé de côté"),
-    ("not_read_many", "{n} dossiers laissés de côté"),
+    ("not_read_one", "{n} dossier pas compté"),
+    ("not_read_many", "{n} dossiers pas comptés"),
     ("home_folder", "Dossier personnel"),
     // The circle
     ("hint_up", "clic\u{a0}: remonter"),
@@ -173,6 +174,9 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("moved_from", "peut-être déplacé depuis {path}"),
     ("moved_to", "peut-être déplacé vers {path}"),
+    ("moved_to_the_bin", "peut-être dans la corbeille"),
+    ("holds_the_bin", "{size} dans la corbeille, à vider"),
+    ("to_be_emptied", "{size} à vider"),
     ("other_analysis", "Voir {day} ({size})"),
     (
         "uneven_left_out",
@@ -294,7 +298,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("enter", "Entrer"),
     ("open_folder", "Explorateur"),
     ("open_its_folder", "Ouvrir son dossier"),
-    ("set_aside", "Vers la corbeille"),
+    ("set_aside", "Mettre en attente"),
     ("take_out", "Retirer de la liste d’attente"),
     ("protect", "Protéger"),
     ("own_list_show", "Voir votre liste"),
@@ -529,10 +533,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "{count} de {size}, identiques à l’octet près.",
     ),
     ("copies_to_list", "Retour à la liste"),
-    ("copies_to_bin", "Vers la corbeille"),
-    ("copies_to_bin_n", "{n} vers la corbeille"),
-    ("copies_bin_short", "Corbeille"),
-    ("copies_bin_short_n", "Corbeille ({n})"),
+    ("copies_to_bin", "Mettre en attente"),
+    ("copies_to_bin_n", "Mettre {n} en attente"),
+    ("copies_bin_short", "En attente"),
+    ("copies_bin_short_n", "En attente ({n})"),
     ("share_short", "Partager"),
     ("size_and_original", "{size}, copie de {path}"),
     (
@@ -596,7 +600,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("copy_stays_repository", "Elle est dans un dépôt Git."),
     ("copy_stays_names", "Ses autres noms gardent la place."),
     // What was left out
-    ("not_read_title", "Laissés de côté"),
+    ("not_read_title", "Pas comptés"),
     (
         "not_read_desc",
         "Ce qui est dans ces dossiers ne compte pas dans le total.",

@@ -258,7 +258,7 @@ fn entry<'a>(
             },
         ),
         Some(Change::Shrunk(loss)) => (format!("-{}", wording::size(loss)), look.muted),
-        Some(Change::Appeared) => (
+        Some(Change::Appeared(_)) => (
             t("new").to_string(),
             if grown {
                 look.text_in(look.grown)

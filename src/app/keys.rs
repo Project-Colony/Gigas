@@ -410,13 +410,7 @@ impl App {
             (Side::Waiting(_), _, Named::Enter) => Some(Message::AskToMove),
             (Side::Caches(line), Screen::Ready(explorer), Named::Space) => {
                 let line = explorer.cache_lines().get(*line);
-                line.and_then(|line| match line {
-                    CacheLine::Group { nodes, .. } => Some(Message::TickAll(nodes.clone())),
-                    CacheLine::Folder(node) | CacheLine::Part(node, _) => {
-                        Some(Message::Tick(*node))
-                    }
-                    CacheLine::Busy(_) | CacheLine::ToOthers | CacheLine::Advice(_) => None,
-                })
+                line.and_then(|line| screens::caches::on_space(self, explorer, line))
             }
             // The parts of a build folder open and close as in a list of files.
             (Side::Caches(line), Screen::Ready(explorer), Named::ArrowRight | Named::ArrowLeft) => {

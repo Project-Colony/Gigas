@@ -36,5 +36,6 @@ pub mod schedule;
 pub mod shared;
 pub mod steam;
 pub mod storage;
+pub mod trash;
 pub mod tree;
 pub mod warning;

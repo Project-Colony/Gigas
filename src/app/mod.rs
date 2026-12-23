@@ -6,6 +6,8 @@ mod again;
 mod again_tests;
 pub mod basket;
 mod bin;
+#[cfg(test)]
+mod bin_tests;
 pub mod copies;
 #[cfg(test)]
 mod copies_tests;
@@ -15,6 +17,8 @@ pub mod explorer;
 pub mod finder;
 mod hand;
 mod keys;
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod live;
 #[cfg(test)]

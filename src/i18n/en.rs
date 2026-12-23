@@ -54,6 +54,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "growth_unknown",
         "No size of {path} is kept in the analyses of {place}. It is under 100 MiB, or it was not read.",
     ),
+    ("growth_in_bin", "{size} are in the bin, to be emptied."),
     ("growth_from", "From the analyses of {place}."),
     ("growth_head", "{path}, from {from} to {to}"),
     ("growth_nothing", "No folder of 100 MiB or more changed."),
@@ -78,8 +79,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     // Under the name
     ("analysed_today", "Analysed at {time}"),
     ("analysed", "Analysed {day} at {time}"),
-    ("not_read_one", "{n} folder left out"),
-    ("not_read_many", "{n} folders left out"),
+    ("not_read_one", "{n} folder not counted"),
+    ("not_read_many", "{n} folders not counted"),
     ("home_folder", "Home folder"),
     // The circle
     ("hint_up", "click: go up"),
@@ -162,6 +163,9 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("culprit_no_detail", "In files or folders under 100 MiB."),
     ("moved_from", "maybe moved from {path}"),
     ("moved_to", "maybe moved to {path}"),
+    ("moved_to_the_bin", "maybe in the bin"),
+    ("holds_the_bin", "{size} in the bin, to be emptied"),
+    ("to_be_emptied", "{size} to be emptied"),
     ("other_analysis", "See {day} ({size})"),
     (
         "uneven_left_out",
@@ -280,7 +284,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("enter", "Go in"),
     ("open_folder", "File manager"),
     ("open_its_folder", "Open its folder"),
-    ("set_aside", "To the bin"),
+    ("set_aside", "Set aside"),
     ("take_out", "Take off the waiting list"),
     ("protect", "Protect"),
     ("own_list_show", "See your list"),
@@ -491,10 +495,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("copies_each", "{count} of {size}, the same to the byte."),
     ("copies_to_list", "Back to the list"),
-    ("copies_to_bin", "To the bin"),
-    ("copies_to_bin_n", "{n} to the bin"),
-    ("copies_bin_short", "Bin"),
-    ("copies_bin_short_n", "Bin ({n})"),
+    ("copies_to_bin", "Set aside"),
+    ("copies_to_bin_n", "Set {n} aside"),
+    ("copies_bin_short", "Aside"),
+    ("copies_bin_short_n", "Aside ({n})"),
     ("share_short", "Share"),
     ("size_and_original", "{size}, copy of {path}"),
     (
@@ -555,7 +559,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("copy_stays_repository", "It is in a Git repository."),
     ("copy_stays_names", "Its other names keep the space."),
     // What was left out
-    ("not_read_title", "Left out"),
+    ("not_read_title", "Not counted"),
     (
         "not_read_desc",
         "Nothing below these folders counts in the total.",

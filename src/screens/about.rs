@@ -4,8 +4,9 @@ use crate::app::explorer::{About, Explorer, Filter, Stage};
 use crate::app::{App, Message};
 use crate::engine::bin::Refusal;
 use crate::engine::culprit::Culprit;
-use crate::engine::history::{Change, Why};
+use crate::engine::history::{Change, RECORDED_SIZE, Why};
 use crate::engine::steam;
+use crate::engine::trash;
 use crate::engine::tree::Kind;
 use crate::i18n::{t, t_with};
 use crate::screens::{caches, find, past, short_path, start_name, with_short_paths};
@@ -109,20 +110,24 @@ fn chosen<'a>(
     let above = |texts: &Texts| {
         21.0 * lines(&texts.sentence, 16.0) + behind_height(look, &texts.behind, width)
     };
-    let below = |texts: &Texts| {
+    let below = |texts: &Texts, gaps: Gaps| {
         let paragraph = lines(&format!("{} {}", texts.fact, texts.follows), 15.0);
         let note = match texts.note.filter(|_| !is_asked) {
-            Some(note) => high(note, 12.0, note_room) + 9.0,
+            Some(note) => high(note, 12.0, note_room) + gaps.note,
             None => 0.0,
         };
         let labels: Vec<_> = texts.links.iter().map(|(label, _)| &**label).collect();
         24.0 * paragraph
             + note
-            + if texts.button.is_some() { 72.0 } else { 14.0 }
+            + if texts.button.is_some() {
+                gaps.button + 47.0 + gaps.links
+            } else {
+                14.0
+            }
             + 27.0 * f32::from(lines_of_links(look, &labels, width))
     };
     let question_height = if is_asked {
-        high(&why_every_day(app, explorer), 12.0, width) + 79.0
+        high(&why_every_day(app, explorer), 12.0, width) + 83.0
     } else {
         0.0
     };
@@ -131,22 +136,32 @@ fn chosen<'a>(
     // The chart stays where it is on the way to the past, at the same height, or
     // the handle would leave the hand: there is room for both from the start.
     let above_now = above(&now);
-    let height_now = above_now + below(&now) + question_height;
-    let height_of = |past: &Texts| above_now.max(above(past)) + below(past);
+    let height_now = |gaps| above_now + below(&now, gaps) + question_height;
+    let height_of = |past: &Texts, gaps| above_now.max(above(past)) + below(past, gaps);
     let first = about.points.first().map(|point| point.column);
-    let height_then = first.map_or(0.0, |first| {
-        height_of(&in_the_past(app, explorer, about, first))
-    });
-    let rest = 19.0 + title_height / look.typo.scale + chart::DATES + 16.0;
-    // What was measured line by line is a little less than what is laid out.
-    let room = height / look.typo.scale - rest - height_now.max(height_then) - 4.0;
+    let then = first.map(|first| in_the_past(app, explorer, about, first));
+    let room = |gaps: Gaps| {
+        let height_then = then.as_ref().map_or(0.0, |then| height_of(then, gaps));
+        let rest = 6.0 + title_height / look.typo.scale + gaps.chart + chart::DATES + gaps.text;
+        // What was measured line by line is a little less than what is laid out.
+        height / look.typo.scale - rest - height_now(gaps).max(height_then) - 4.0
+    };
+    // A low window is closer together before it scrolls.
+    let least = *chart::HEIGHT.start();
+    let gaps = if room(Gaps::WIDE) < least {
+        Gaps::CLOSE
+    } else {
+        Gaps::WIDE
+    };
+    let room = room(gaps);
     // Without room for all, the whole of it scrolls, today and in the past.
-    let scrolls = room < *chart::HEIGHT.start();
+    let scrolls = room < least;
+    let height_now = height_now(gaps);
     let (texts, lower, end) = match explorer.travel() {
         Some(travel) => {
             let past = in_the_past(app, explorer, about, travel.column);
             let lower = (above_now - above(&past)).max(0.0);
-            let end = (height_now - height_of(&past)).max(0.0);
+            let end = (height_now - height_of(&past, gaps)).max(0.0);
             (past, lower, if scrolls { end } else { 0.0 })
         }
         None => (now, 0.0, 0.0),
@@ -157,12 +172,12 @@ fn chosen<'a>(
 
     let mut content = column![];
     if about.points.len() > 2 {
-        let room = room.clamp(*chart::HEIGHT.start(), *chart::HEIGHT.end());
-        content = content.push(space().height(look.px(13.0 + lower)));
+        let room = room.clamp(least, *chart::HEIGHT.end());
+        content = content.push(space().height(look.px(gaps.chart + lower)));
         content = content.push(curve(app, explorer, about, look, room));
-        content = content.push(space().height(look.px(16.0)));
+        content = content.push(space().height(look.px(gaps.text)));
     } else {
-        content = content.push(space().height(look.px(16.0)));
+        content = content.push(space().height(look.px(gaps.text)));
     }
 
     // One paragraph in two colours: the fact, then what follows from it.
@@ -186,17 +201,13 @@ fn chosen<'a>(
             .font(colony_ui::fonts::glyph_font())
             .width(look.px(18.0));
         let note = words(look, note, 12.0, look.faint).width(Length::Fill);
-        content = content.push(space().height(look.px(9.0)));
+        content = content.push(space().height(look.px(gaps.note)));
         content = content.push(row![sign, note].align_y(Vertical::Top));
     }
-    if let Some(question) = question {
-        content = content.push(space().height(look.px(12.0)));
-        content = content.push(question);
-    }
     if let Some((label, message)) = texts.button {
-        content = content.push(space().height(look.px(17.0)));
+        content = content.push(space().height(look.px(gaps.button)));
         content = content.push(pill(look, &label, Some(message)));
-        content = content.push(space().height(look.px(8.0)));
+        content = content.push(space().height(look.px(gaps.links)));
     } else {
         content = content.push(space().height(look.px(14.0)));
     }
@@ -215,9 +226,42 @@ fn chosen<'a>(
         behind,
         beside_links(look, content),
         links(look, links_below),
-        space().height(look.px(end)),
     ]
+    // Last: the main button stays in sight in a low window.
+    .push(question.map(|question| {
+        let question = column![space().height(look.px(16.0)), question];
+        beside_links(look, question)
+    }))
+    .push(space().height(look.px(end)))
     .into()
+}
+
+/// The free lines between the parts of the call-out, in pixels of the design.
+#[derive(Clone, Copy)]
+struct Gaps {
+    chart: f32,
+    text: f32,
+    note: f32,
+    button: f32,
+    links: f32,
+}
+
+impl Gaps {
+    const WIDE: Self = Self {
+        chart: 13.0,
+        text: 16.0,
+        note: 9.0,
+        button: 17.0,
+        links: 8.0,
+    };
+    /// For a low window.
+    const CLOSE: Self = Self {
+        chart: 8.0,
+        text: 9.0,
+        note: 5.0,
+        button: 10.0,
+        links: 3.0,
+    };
 }
 
 /// What the call-out says, from top to bottom.
@@ -259,6 +303,8 @@ fn today(app: &App, explorer: &Explorer, about: &About, look: &Look, width: f32)
         Some(("count_again", Message::CountAgain(path())))
     } else if app.is_read_now(explorer, about.node) {
         None
+    } else if explorer.is_thrown_away(about.node) {
+        Some(("see_the_bin", Message::ShowContents))
     } else if kind == Kind::Gone || explorer.has_changed(about.node) {
         Some(("read_again", Message::ReadAgain(vec![path()])))
     } else if explorer.is_partial() {
@@ -345,13 +391,14 @@ fn reasons(app: &App, explorer: &Explorer, about: &About, look: &Look, width: f3
             let label = with_path(&path, &|path| {
                 t_with("culprit_one", &[("size", &size), ("path", path)])
             });
-            ways.push(way(label, true, *node));
+            ways.push(way(label, about.grown, *node));
         }
         Some(Culprit::Several(several)) => {
-            ways.push((t("culprit_several").to_string(), true, None));
+            ways.push((t("culprit_several").to_string(), about.grown, None));
             ways.extend(several.iter().map(|(node, gain)| {
                 let name = wording::visible(tree.name(*node));
-                way(format!("{name} +{}", wording::size(*gain)), true, *node)
+                let label = format!("{name} +{}", wording::size(*gain));
+                way(label, about.grown, *node)
             }));
         }
         Some(Culprit::NoDetail) if about.grown => {
@@ -359,8 +406,19 @@ fn reasons(app: &App, explorer: &Explorer, about: &About, look: &Look, width: f3
         }
         _ => {}
     }
-    if let Some(other) = &about.moved {
-        let is_loss = matches!(about.change, Some(Change::Shrunk(_)));
+    if about.thrown_away >= RECORDED_SIZE && !explorer.is_thrown_away(about.node) {
+        let size = wording::size(about.thrown_away);
+        let label = t_with("holds_the_bin", &[("size", &size)]);
+        ways.push((label, false, Some(Message::ShowContents)));
+    }
+    let is_loss = matches!(about.change, Some(Change::Shrunk(_)));
+    if let Some(other) = &about.moved
+        && is_loss
+        && trash::is_thrown_away(other)
+    {
+        let see = Some(Message::ShowContents);
+        ways.push((t("moved_to_the_bin").to_string(), false, see));
+    } else if let Some(other) = &about.moved {
         let key = if is_loss { "moved_to" } else { "moved_from" };
         let path = short_path(app, other);
         let label = with_path(&path, &|path| t_with(key, &[("path", path)]));
@@ -560,7 +618,8 @@ fn title<'a>(
 
 /// What happened since the analysis that today is compared with.
 fn change_sentence(app: &App, explorer: &Explorer, about: &About) -> String {
-    let size = wording::size(explorer.tree().node(about.node).size);
+    let node_size = explorer.tree().node(about.node).size;
+    let size = wording::size(node_size);
     if let Some(before) = explorer.gone().get(&about.node) {
         return t_with("is_gone", &[("size", &wording::size(*before))]);
     }
@@ -573,6 +632,10 @@ fn change_sentence(app: &App, explorer: &Explorer, about: &About) -> String {
     if let Some(before) = explorer.left_out().get(&about.node) {
         return t_with("is_left_out", &[("size", &wording::size(*before))]);
     }
+    let path = explorer.tree().path(about.node);
+    if trash::is_bin(&path) {
+        return t_with("to_be_emptied", &[("size", &size)]);
+    }
     let Some(since) = explorer.baseline() else {
         return t_with("takes_first", &[("size", &size)]);
     };
@@ -582,10 +645,14 @@ fn change_sentence(app: &App, explorer: &Explorer, about: &About) -> String {
     } else {
         wording::within(since.date, explorer.report().date)
     };
+    // What came to the bin in it, or left it, is no change of its own.
+    let history = &explorer.report().history;
+    let same_total = history.size_at(&path, since.column) == Some(node_size);
     let (key, size) = match about.change {
+        Some(Change::Same) if !same_total => ("takes", size),
         Some(Change::Grown(gain)) => ("has_grown", wording::size(gain)),
         Some(Change::Shrunk(loss)) => ("has_shrunk", wording::size(loss)),
-        Some(Change::Appeared) => ("has_appeared", size),
+        Some(Change::Appeared(new)) => ("has_appeared", wording::size(new)),
         Some(Change::Same) => ("is_the_same", size),
         Some(Change::NotCompared) | None => ("takes", size),
     };
@@ -618,6 +685,9 @@ fn explanation(app: &App, explorer: &Explorer, about: &About) -> (String, String
     }
     if explorer.has_changed(about.node) {
         return (t("changed_fact").into(), t("changed_after").into());
+    }
+    if explorer.is_thrown_away(about.node) {
+        return (t("in_the_bin").into(), t("moved_after").into());
     }
     match &about.locked {
         Some(Refusal::Building) => {

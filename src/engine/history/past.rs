@@ -3,7 +3,7 @@
 use super::History;
 use crate::engine::tree::{Kind, NodeId, Tree};
 use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// What a folder held then, as far as it was kept.
@@ -23,12 +23,6 @@ pub struct PastPart {
     pub size: u64,
     /// What it held itself. Empty below the second ring.
     pub inside: Vec<Self>,
-}
-
-impl PastPart {
-    pub fn name(&self) -> &OsStr {
-        self.path.file_name().unwrap_or(self.path.as_os_str())
-    }
 }
 
 impl History {

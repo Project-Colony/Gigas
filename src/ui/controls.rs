@@ -590,13 +590,29 @@ pub fn beside_links<'a, Message: 'a>(
         .into()
 }
 
+/// The width of a link with these words.
+fn link_width(look: &Look, label: &str) -> f32 {
+    let size = look.px(12.0).round();
+    let words = measure(label, look.typo.regular, size, f32::MAX).width;
+    words + 2.0 * look.px(LINK_SIDE)
+}
+
+/// The width of [`links`] with these words, on one line.
+pub fn links_width(look: &Look, labels: &[&str]) -> f32 {
+    let widths = labels.iter().map(|label| link_width(look, label));
+    widths.sum::<f32>() + look.px(LINK_GAP) * labels.len().saturating_sub(1) as f32
+}
+
+/// The height of a line of [`links`].
+pub fn link_height(look: &Look) -> f32 {
+    look.px(12.0).round() * 1.3 + 2.0 * look.px(5.0)
+}
+
 /// How many lines [`links`] with these words take in `width`.
 pub fn lines_of_links(look: &Look, labels: &[&str], width: f32) -> u8 {
-    let size = look.px(12.0).round();
     let (mut lines, mut taken) = (1, 0.0);
     for label in labels {
-        let label = measure(label, look.typo.regular, size, f32::MAX).width;
-        let label = label + 2.0 * look.px(LINK_SIDE);
+        let label = link_width(look, label);
         if taken > 0.0 && taken + label > width {
             lines += 1;
             taken = 0.0;

@@ -241,6 +241,25 @@ pub fn report_with_culprit() -> Report {
     report_of(past.into(), &now)
 }
 
+/// After a cleaning of 40 GiB that still waits in the bin, with a folder that cannot
+/// be read.
+pub fn report_after_cleaning() -> Report {
+    let mut now = home(85);
+    let bin = Item(
+        "Trash",
+        400,
+        vec![Item("files", 400, vec![Item::of("target", 400)])],
+    );
+    now[2].1 += 400;
+    now[2].2[0].1 += 400;
+    now[2].2[0].2.push(bin);
+    let past = [(40, home(118)), (30, home(121)), (21, home(125))];
+    let mut report = report_of(past.into(), &now);
+    let closed = PathBuf::from(HOME).join("Documents/secret");
+    report.scan.unreadable = [(closed, Problem::NotAllowed)].into();
+    report
+}
+
 /// With what the design does not have: a build in parts, games of Steam, versions of
 /// Rust.
 pub fn rich_report() -> Report {

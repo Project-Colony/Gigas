@@ -208,14 +208,17 @@ impl App {
         self.read_again(folders, Told::Difference)
     }
 
-    /// Reads the folders around what came back, in every analysis that has them.
-    pub(super) fn read_around(&mut self, places: &[PathBuf]) -> Task<Message> {
+    /// Reads the folders around what came or went, in every analysis that has them.
+    pub(super) fn read_around<'a>(
+        &mut self,
+        places: impl IntoIterator<Item = &'a Path>,
+    ) -> Task<Message> {
+        let around: BTreeSet<_> = places.into_iter().filter_map(Path::parent).collect();
         let mut begins_again = false;
         for explorer in self.analyses_mut() {
             let root = explorer.report().request.root.clone();
-            let around = places.iter().filter_map(|place| place.parent());
-            let around = around.filter(|folder| folder.starts_with(&root));
-            let around = around.map(Path::to_path_buf).collect::<Vec<_>>();
+            let around = around.iter().filter(|folder| folder.starts_with(&root));
+            let around: Vec<_> = around.map(|folder| folder.to_path_buf()).collect();
             if !explorer.is_partial() && !around.is_empty() {
                 explorer.to_read.add(around, Told::Nothing);
                 begins_again = true;

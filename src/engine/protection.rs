@@ -2,6 +2,7 @@
 //! (repositories, vaults) is in [`super::bin`], which reads it.
 
 use super::places::Places;
+use super::trash::is_top_bin;
 use crate::i18n::t;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -296,7 +297,7 @@ impl Protection {
     /// Whether `path` is protected with everything in it: nobody looks in there. A
     /// folder that is only protected itself, such as Documents, is not.
     pub fn keeps_all_of(&self, path: &Path) -> bool {
-        path.components().any(|part| is_bin(part.as_os_str()))
+        path.components().any(|part| is_top_bin(part.as_os_str()))
             || self
                 .rules
                 .iter()
@@ -309,7 +310,7 @@ impl Protection {
         if below(&self.home, path).is_some() {
             return Some(Reason::Home);
         }
-        if path.components().any(|part| is_bin(part.as_os_str())) {
+        if path.components().any(|part| is_top_bin(part.as_os_str())) {
             return Some(Reason::Bin);
         }
         self.rules
@@ -317,13 +318,6 @@ impl Protection {
             .find(|(rule, _)| rule.covers(path) || rule.is_inside(path))
             .map(|(_, reason)| reason.clone())
     }
-}
-
-/// The name of a bin at the root of a disk: `.Trash-1000` and `.Trash` in the
-/// freedesktop rules and on macOS, `$Recycle.Bin` on Windows.
-fn is_bin(name: &OsStr) -> bool {
-    let name = name.as_encoded_bytes();
-    name == b".Trash" || name.starts_with(b".Trash-") || name.eq_ignore_ascii_case(b"$Recycle.Bin")
 }
 
 /// Reads an entry of the user's list: a path that may start with `~` and end

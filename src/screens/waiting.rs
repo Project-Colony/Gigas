@@ -41,15 +41,14 @@ pub fn view<'a>(app: &'a App, look: &Look, width: f32, line: usize) -> Element<'
         &wording::count("ask_to_move", count),
         Some(Message::AskToMove),
     );
-    let size = wording::size(bin_size(app));
+    let see = if app.bin.items.is_empty() {
+        t("see_the_bin").to_string()
+    } else {
+        t_with("see_bin", &[("size", &wording::size(bin_size(app)))])
+    };
     let others = [
         link(&look, t("take_all_out"), Some(Message::TakeAllOut)).into(),
-        link(
-            &look,
-            t_with("see_bin", &[("size", &size)]),
-            Some(Message::ShowContents),
-        )
-        .into(),
+        link(&look, see, Some(Message::ShowContents)).into(),
     ];
     column![
         side_title(&look, t("waiting_title"), width),
