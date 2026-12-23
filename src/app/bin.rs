@@ -72,6 +72,7 @@ impl Drop for Emptying {
 pub enum Undo {
     Move(Vec<Entry>),
     Protect(String),
+    LeaveOut(PathBuf),
 }
 
 pub type PutBackAnswer = (Entry, Result<PathBuf, PutBackError>);
@@ -439,6 +440,10 @@ impl App {
             Some(Undo::Protect(entry)) => {
                 self.notice = None;
                 self.update(Message::RemoveEntry(entry))
+            }
+            Some(Undo::LeaveOut(path)) => {
+                self.notice = None;
+                self.count_again(&path)
             }
             None => self.tell(t("nothing_to_undo").to_string()),
         }

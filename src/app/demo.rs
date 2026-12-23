@@ -7,7 +7,7 @@ use crate::engine::analysis::Report;
 use crate::engine::bin::{Binned, Entry, Guard, Kept};
 use crate::engine::caches::{Cache, Rule};
 use crate::engine::disks::{Disk, Space};
-use crate::engine::history::History;
+use crate::engine::history::{Author, History, Missing};
 use crate::engine::places::Places;
 use crate::engine::protection::Protection;
 use crate::engine::scan::{Request, Scan};
@@ -62,7 +62,9 @@ fn file(name: &'static str, size: u64) -> Item {
 /// The folder of the design. `cache` is how much `.cache` holds, in GiB: it
 /// changes from one analysis to the next.
 fn home(cache: u64) -> Vec<Item> {
-    let builds = cache * 62 / 10;
+    // What the packages take does not change.
+    let (paru, uv) = (374, 280);
+    let builds = cache * 10 - paru - uv - 60;
     vec![
         Item(
             ".cache",
@@ -77,12 +79,8 @@ fn home(cache: u64) -> Vec<Item> {
                         Item("Levoire-target", builds / 5, Vec::new()),
                     ],
                 ),
-                Item(
-                    "paru",
-                    cache * 2,
-                    vec![Item("clone", cache * 2, Vec::new())],
-                ),
-                Item("uv", cache * 15 / 10, Vec::new()),
+                Item("paru", paru, vec![Item("clone", paru, Vec::new())]),
+                Item("uv", uv, Vec::new()),
             ],
         ),
         Item(
@@ -173,9 +171,6 @@ pub fn guard() -> Guard {
 
 /// The analysis of the design, after nine others when it has a past.
 pub fn report(with_past: bool) -> Report {
-    let root = PathBuf::from(HOME);
-    let request = Request::folder(&root);
-    let mut history = History::new(&request);
     // Days before now, and the size of `.cache` then. The last one before now
     // is three weeks old in the design.
     let past = [
@@ -188,13 +183,61 @@ pub fn report(with_past: bool) -> Report {
         (30, 127),
         (21, 125),
     ];
-    if with_past {
-        for (days, cache) in past {
-            history.record(&tree_of(&root, &home(cache)), NOW - days * DAY);
-        }
+    report_after(if with_past { &past } else { &[] })
+}
+
+/// The same after these analyses.
+pub fn report_after(past: &[(i64, u64)]) -> Report {
+    let past = past.iter().map(|(days, cache)| (*days, home(*cache)));
+    report_of(past.collect(), &home(187))
+}
+
+/// After an analysis with folders that are gone now.
+pub fn report_with_gone() -> Report {
+    let mut then = home(90);
+    then.truncate(4);
+    then.push(Item(
+        "Machines virtuelles",
+        900,
+        vec![Item::of("Essais", 700), Item::of("Windows", 200)],
+    ));
+    then.push(Item::of("Ancien projet", 300));
+    report_of(
+        vec![(120, then), (60, home(120)), (21, home(125))],
+        &home(187),
+    )
+}
+
+/// A build that explains most of the growth, and films that changed place.
+pub fn report_with_culprit() -> Report {
+    let mut then = home(125);
+    then.push(Item(
+        "Téléchargements 2025",
+        400,
+        vec![Item::of("films", 400)],
+    ));
+    let mut now = home(125);
+    now[0].1 += 580;
+    now[0].2[0].1 += 580;
+    now[0].2[0].2[0].1 += 580;
+    now[4].1 += 400;
+    now[4].2.push(Item::of("films", 400));
+    let past = [(40, home(118)), (30, home(121)), (21, then)];
+    report_of(past.into(), &now)
+}
+
+/// The analysis of `now`, after those that were made that many days before.
+fn report_of(past: Vec<(i64, Vec<Item>)>, now: &[Item]) -> Report {
+    let root = PathBuf::from(HOME);
+    let request = Request::folder(&root);
+    let mut history = History::new(&request);
+    for (days, items) in past {
+        let missing = Missing::default();
+        let date = NOW - days * DAY;
+        history.record(&tree_of(&root, &items), date, Author::Window, missing);
     }
-    let tree = tree_of(&root, &home(187));
-    history.record(&tree, NOW);
+    let tree = tree_of(&root, now);
+    history.record(&tree, NOW, Author::Window, Missing::default());
 
     let cache = |rule, path: &str| {
         let path = root.join(path);
@@ -229,7 +272,7 @@ pub fn report(with_past: bool) -> Report {
 }
 
 pub fn explorer(report: Report) -> Explorer {
-    Explorer::new(Arc::new(report), guard().protection)
+    Explorer::new(Arc::new(report), guard().protection, &Prefs::default())
 }
 
 pub fn disks() -> Vec<Disk> {

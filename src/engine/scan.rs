@@ -5,6 +5,7 @@
 //! never entered, unless the request names it.
 
 use super::disks;
+use super::places::real;
 use super::problem::Problem;
 use super::tree::{Found, Kind, NodeId, Tree, nanoseconds};
 use dua_core::{Entry, Metadata, Options, Order};
@@ -26,6 +27,8 @@ pub struct Request {
     pub root: PathBuf,
     /// Mount points and subvolumes below `root` to enter all the same.
     pub enter: Vec<PathBuf>,
+    /// Folders below `root` that the user left out: seen and not read.
+    pub leave_out: Vec<PathBuf>,
 }
 
 impl Request {
@@ -33,6 +36,7 @@ impl Request {
         Self {
             root: root.into(),
             enter: Vec::new(),
+            leave_out: Vec::new(),
         }
     }
 
@@ -41,7 +45,34 @@ impl Request {
         Self {
             root: disk.root.clone(),
             enter: disk.parts.clone(),
+            leave_out: Vec::new(),
         }
+    }
+
+    /// The same without the folders of `list` that are below its root. The root
+    /// itself is always read: somebody asked for it by name.
+    pub fn without(self, list: impl IntoIterator<Item = PathBuf>) -> Self {
+        let below = |path: &PathBuf| path.starts_with(&self.root) && *path != self.root;
+        Self {
+            leave_out: list.into_iter().filter(below).collect(),
+            ..self
+        }
+    }
+
+    /// The request with its paths as the system knows them. The user may start
+    /// from a link; below the start, none is followed.
+    pub fn real(self) -> Result<Self, ScanError> {
+        let unreadable = |error: io::Error| ScanError::Root(error.into());
+        let root = real(&self.root).map_err(unreadable)?;
+        if !root.metadata().map_err(unreadable)?.is_dir() {
+            return Err(ScanError::NotAFolder);
+        }
+        let enter = self.enter.iter().filter_map(|path| real(path).ok());
+        Ok(Self {
+            enter: enter.collect(),
+            root,
+            ..self
+        })
     }
 }
 
@@ -155,6 +186,7 @@ pub struct Scan {
 struct Limits {
     mount_points: HashSet<PathBuf>,
     entered: HashSet<PathBuf>,
+    left_out: HashSet<PathBuf>,
     /// The device of the root and of every entered part. Empty where the
     /// system does not number them.
     devices: HashSet<u64>,
@@ -172,6 +204,7 @@ impl Limits {
         Self {
             mount_points,
             entered: request.enter.iter().cloned().collect(),
+            left_out: request.leave_out.iter().cloned().collect(),
             devices,
         }
     }
@@ -179,6 +212,9 @@ impl Limits {
     /// Why a folder is not entered, if it is not.
     fn stop_at(&self, entry: &Entry) -> Option<Kind> {
         let path = entry.path();
+        if self.left_out.contains(&path) {
+            return Some(Kind::LeftOut);
+        }
         if self.entered.contains(&path) {
             return None;
         }
@@ -206,10 +242,20 @@ impl Limits {
 pub fn scan(
     request: &Request,
     cancelled: &AtomicBool,
+    report: impl FnMut(Progress),
+) -> Result<Scan, ScanError> {
+    let threads = thread::available_parallelism().map_or(4, |count| count.get().min(16));
+    scan_with(threads, request, cancelled, report)
+}
+
+/// The same on this many threads.
+pub fn scan_with(
+    threads: usize,
+    request: &Request,
+    cancelled: &AtomicBool,
     mut report: impl FnMut(Progress),
 ) -> Result<Scan, ScanError> {
     let limits = std::sync::Arc::new(Limits::new(request));
-    let threads = thread::available_parallelism().map_or(4, |count| count.get().min(16));
     let descend = {
         let limits = std::sync::Arc::clone(&limits);
         // Without its metadata, a folder gets no node to hold what is in it.
@@ -607,6 +653,37 @@ pub mod tests {
     }
 
     #[test]
+    fn a_folder_that_was_left_out_is_seen_and_not_read() {
+        let folder = Folder::new("scan-left-out");
+        let top = &folder.0;
+        write(&top.join("a/deep/file"), 300_000);
+        write(&top.join("a/file"), 200_000);
+        let list = [top.join("a/deep"), top.clone(), "/elsewhere".into()];
+        let request = Request::folder(top).without(list);
+        assert_eq!(request.leave_out, [top.join("a/deep")]);
+
+        let scan = scan(&request, &AtomicBool::new(false), |_| ()).unwrap();
+        let node = scan.tree.find(&top.join("a/deep")).unwrap();
+        let node = scan.tree.node(node);
+        assert_eq!((node.kind, node.size, node.files), (Kind::LeftOut, 0, 0));
+        assert!((200_000..300_000).contains(&total(&scan)));
+        assert_eq!(scan.tree.find(&top.join("a/deep/file")), None);
+
+        // Leaving it out of an analysis that is there gives the same tree.
+        let mut whole = read(top).tree;
+        let node = whole.find(&top.join("a/deep")).unwrap();
+        whole.leave_out(node);
+        let list = |tree: &Tree| -> Vec<_> {
+            let nodes = tree.below(tree.root());
+            nodes
+                .map(|id| (tree.path(id), tree.node(id)))
+                .map(|(path, node)| (path, node.size, node.files, node.kind))
+                .collect()
+        };
+        assert_eq!(list(&whole), list(&scan.tree));
+    }
+
+    #[test]
     fn a_cancelled_scan_gives_nothing() {
         let folder = Folder::new("scan-cancel");
         write(&folder.0.join("a/file"), 10);
@@ -727,8 +804,8 @@ pub mod tests {
         assert_eq!(shown(&read(root)), (Kind::Mount, 0));
 
         let request = Request {
-            root: root.into(),
             enter: vec!["/dev/pts".into()],
+            ..Request::folder(root)
         };
         let entered = scan(&request, &AtomicBool::new(false), |_| ()).unwrap();
         assert_eq!(shown(&entered).0, Kind::Folder);

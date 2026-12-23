@@ -7,6 +7,7 @@ use super::{App, Message, PAGE, SIDE, Screen, Side};
 use crate::engine::scan::Request;
 use crate::i18n::t;
 use crate::screens;
+use crate::ui::chart::HANDLE_ID;
 use crate::ui::rows::Heights;
 use crate::ui::{Look, Plan, focus, rows};
 use iced::Task;
@@ -101,6 +102,7 @@ impl App {
             Message::CloseSide
         } else {
             match &self.screen {
+                Screen::Ready(explorer) if explorer.travel().is_some() => Message::BackToToday,
                 Screen::Reading(_) => Message::CancelAnalysis,
                 Screen::Failed { .. } => Message::Start,
                 Screen::Ready(explorer) if explorer.stage != Stage::Circle => {
@@ -140,7 +142,7 @@ impl App {
         let Screen::Ready(explorer) = &self.screen else {
             return Task::none();
         };
-        let Some(node) = explorer.chosen() else {
+        let Some(node) = explorer.chosen().filter(|_| explorer.travel().is_none()) else {
             return Task::none();
         };
         let at = screens::place_of(self, explorer, node);
@@ -191,7 +193,7 @@ impl App {
         let digit = DIGITS
             .iter()
             .position(|digit| Physical::Code(*digit) == physical);
-        if let Some(rank) = digit {
+        if let Some(rank) = digit.filter(|_| explorer.travel().is_none()) {
             self.explore(|explorer| explorer.choose_rank(rank));
             return self.follow_table();
         }
@@ -205,6 +207,7 @@ impl App {
             "f" => self.update(Message::Show(Stage::LargeFiles)),
             "c" => self.update(Message::ShowCaches),
             "b" => self.update(Message::ShowBin),
+            "t" => focus::on(HANDLE_ID),
             _ => Task::none(),
         }
     }
@@ -222,6 +225,17 @@ impl App {
             }
             _ => return Task::none(),
         };
+        if explorer.travel().is_some() {
+            // Nothing can be chosen in the past.
+            let step = match key {
+                Named::ArrowLeft => Step::Previous,
+                Named::ArrowRight => Step::Next,
+                Named::Home => Step::Outwards,
+                Named::End => Step::Inwards,
+                _ => return Task::none(),
+            };
+            return self.update(Message::TravelBy(step));
+        }
         let chosen = explorer.chosen();
         let in_circle = explorer.stage == Stage::Circle && self.home_stage() == Stage::Circle;
         let step = match (key, in_circle) {
@@ -321,10 +335,9 @@ impl App {
             {
                 Some(Message::SetTickedAside)
             }
-            (Side::NotRead(line), Screen::Ready(explorer), Named::Enter) => explorer
-                .not_entered()
-                .get(*line)
-                .map(|node| Message::ReadToo(*node)),
+            (Side::NotRead(line), Screen::Ready(explorer), Named::Enter) => {
+                screens::not_read::way_back(explorer, *line)
+            }
             _ => None,
         };
         message.map_or(Task::none(), |message| self.update(message))

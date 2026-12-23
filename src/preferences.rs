@@ -2,8 +2,9 @@
 //! `src/screens/preferences.rs`.
 
 use crate::NAME;
+use crate::engine::measure::Place;
 use crate::engine::problem::Problem;
-use crate::engine::storage::Held;
+use crate::engine::storage::{Held, stored_path};
 use crate::i18n::{self, Locale};
 use colony_ui::paths;
 use colony_ui::preferences::StandardPreferences;
@@ -32,6 +33,81 @@ pub struct Prefs {
     /// The last folder that was picked for an analysis.
     #[serde(default, deserialize_with = "lenient")]
     pub last_folder: Option<PathBuf>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub growth: Growth,
+    #[serde(default, deserialize_with = "lenient")]
+    pub left_out: Vec<LeftOut>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub daily: Daily,
+}
+
+/// From when a folder that grew is told as one: it took both of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Growth {
+    pub minimum: u64,
+    /// Of its size.
+    pub percent: u64,
+}
+
+impl Growth {
+    pub const SIZES: [u64; 5] = [100 * MIB, 256 * MIB, 512 * MIB, 1024 * MIB, 5 * 1024 * MIB];
+    pub const PERCENTS: [u64; 5] = [1, 2, 5, 10, 25];
+}
+
+const MIB: u64 = 1 << 20;
+
+impl Default for Growth {
+    /// A few files more every day are not growth, or everything would be orange.
+    fn default() -> Self {
+        Self {
+            minimum: Self::SIZES[2],
+            percent: Self::PERCENTS[1],
+        }
+    }
+}
+
+/// A folder that no analysis reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftOut {
+    #[serde(with = "stored_path")]
+    pub path: PathBuf,
+    /// What it took when it was last read.
+    pub size: u64,
+}
+
+/// The measure of every day, and what it may tell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Daily {
+    /// The question is asked once.
+    pub asked: bool,
+    /// Nothing is measured without one.
+    pub places: Vec<Place>,
+    pub warns: bool,
+    /// Less free space than this is told.
+    pub least_free: u64,
+}
+
+impl Daily {
+    pub const FREE: [u64; 5] = [
+        10 * 1024 * MIB,
+        20 * 1024 * MIB,
+        50 * 1024 * MIB,
+        100 * 1024 * MIB,
+        200 * 1024 * MIB,
+    ];
+}
+
+impl Default for Daily {
+    fn default() -> Self {
+        Self {
+            asked: false,
+            places: Vec::new(),
+            warns: true,
+            least_free: Self::FREE[2],
+        }
+    }
 }
 
 impl Default for Prefs {
@@ -47,6 +123,9 @@ impl Default for Prefs {
             protected: Vec::new(),
             protection_lost: false,
             last_folder: None,
+            growth: Growth::default(),
+            left_out: Vec::new(),
+            daily: Daily::default(),
         }
     }
 }
@@ -68,6 +147,11 @@ impl Prefs {
     pub fn apply(&self) {
         self.standard.apply();
         i18n::set_locale(self.language.locale());
+    }
+
+    /// The folders that no analysis reads.
+    pub fn left_out_paths(&self) -> impl Iterator<Item = PathBuf> {
+        self.left_out.iter().map(|left_out| left_out.path.clone())
     }
 }
 
@@ -198,6 +282,20 @@ pub mod tests {
         prefs.standard.dyslexia_font = true;
         prefs.protected = vec!["~/.cache/keep-*".to_string()];
         prefs.last_folder = Some(PathBuf::from("/mnt/Games"));
+        prefs.growth.minimum = Growth::SIZES[4];
+        prefs.left_out = vec![LeftOut {
+            path: "/home/ada/Films".into(),
+            size: 12,
+        }];
+        prefs.daily = Daily {
+            asked: true,
+            places: vec![Place {
+                root: "/".into(),
+                enter: vec!["/home".into()],
+            }],
+            warns: false,
+            least_free: Daily::FREE[0],
+        };
         prefs
     }
 
@@ -250,7 +348,7 @@ pub mod tests {
         let path = folder.0.join("preferences.json");
         fs::write(
             &path,
-            r#"{"language": 42, "last_folder": [], "selected_theme": "nord", "font_size": "huge", "unknown": true}"#,
+            r#"{"language": 42, "last_folder": [], "growth": {"minimum": "big"}, "daily": {"asked": true}, "selected_theme": "nord", "font_size": "huge", "unknown": true}"#,
         )
         .unwrap();
 
@@ -259,6 +357,26 @@ pub mod tests {
         assert_eq!(prefs.language, Language::Auto);
         assert_eq!(prefs.standard.selected_theme, "nord");
         assert_eq!(prefs.standard.font_size, FontSize::Default);
+        assert_eq!(prefs.growth, Growth::default());
+        // What a later version adds to a part does not undo the rest of it.
+        assert!(prefs.daily.asked && prefs.daily.warns);
+    }
+
+    /// The file of 0.1.0 has none of the keys that came later.
+    #[test]
+    fn a_file_of_0_1_0_keeps_everything() {
+        let folder = Folder::new("prefs-old");
+        let path = folder.0.join("preferences.json");
+        fs::write(
+            &path,
+            r#"{"language": "fr", "protected": ["~/keep"], "protection_lost": false, "last_folder": "/mnt/Games"}"#,
+        )
+        .unwrap();
+        let prefs = load(&path).unwrap();
+        assert_eq!(prefs.protected, ["~/keep"]);
+        assert_eq!(prefs.last_folder, Some("/mnt/Games".into()));
+        assert_eq!(prefs.growth, Growth::default());
+        assert!(!prefs.daily.asked && prefs.daily.places.is_empty());
     }
 
     /// Without its list, Gigas would offer what the user wanted to keep.

@@ -30,6 +30,7 @@ pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
         popped: None,
         centre: Centre::default(),
         rest: Centre::default(),
+        is_rest_unknown: false,
         leader: None,
         motion: None,
         searching: false,
@@ -44,6 +45,7 @@ pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
                 label: folder_name(app, &reading.request.root),
                 size: wording::amount(reading.progress.size),
                 hint: t("hint_cancel").to_string(),
+                ..Centre::default()
             };
             circle.on_press =
                 Box::new(|target| (target == Target::Centre).then_some(Message::CancelAnalysis));
@@ -60,6 +62,7 @@ pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
                     wording::amount(used.sum())
                 },
                 hint: t("used").to_string(),
+                ..Centre::default()
             };
             circle.on_press = Box::new(move |target| match target {
                 Target::Part(index) => Some(Message::Analyse(Request::disk(disks.get(index)?))),
@@ -107,6 +110,7 @@ fn arcs(disks: &[Disk]) -> Vec<Arc<usize>> {
                 dimmed: false,
                 locked: false,
                 waits: false,
+                hatched: false,
                 slice,
             }
         })

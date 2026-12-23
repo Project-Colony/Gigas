@@ -45,7 +45,7 @@ pub struct Part<What> {
     pub inside: Vec<(What, u64)>,
 }
 
-/// Lays out `parts`, largest first, over a circle worth `total`. Returns the
+/// Lays out `parts`, in their order, over a circle worth `total`. Returns the
 /// slices, the first ring first, and what the thin parts are worth together.
 pub fn lay_out<What>(
     parts: impl IntoIterator<Item = Part<What>>,
@@ -65,18 +65,18 @@ pub fn lay_out<What>(
     for (rank, part) in parts.into_iter().enumerate() {
         let sweep = angle(part.size);
         if sweep < THINNEST {
-            break;
+            continue;
         }
         let mut inner = start;
         for (inner_rank, (what, size)) in part.inside.into_iter().enumerate() {
             let sweep = angle(size);
             if sweep < THINNEST {
-                break;
+                continue;
             }
             second.push(Slice {
                 what,
                 ring: 1,
-                parent: Some(rank),
+                parent: Some(first.len()),
                 start: inner,
                 sweep,
                 rank: inner_rank,
@@ -234,6 +234,20 @@ mod tests {
         assert!((first - start).abs() < 1e-5 && (start + sweep - TAU).abs() < 1e-5);
         assert_eq!((slices[2].parent, slices[2].start), (Some(0), 0.0));
         assert!((slices[3].start - slices[2].sweep).abs() < 1e-5);
+    }
+
+    /// The past is drawn in the order of today, where a thin part can come first.
+    #[test]
+    fn parts_in_another_order_keep_their_own_second_ring() {
+        let parts = [
+            part(1, 1, &[(11, 1)]),
+            part(2, 300, &[(21, 1), (22, 200)]),
+            part(3, 600, &[(31, 600)]),
+        ];
+        let (slices, left) = lay_out(parts, 1000);
+        let told: Vec<_> = slices.iter().map(|one| (one.what, one.parent)).collect();
+        assert_eq!(told, [(2, None), (3, None), (22, Some(0)), (31, Some(1))]);
+        assert_eq!((left, slices[3].start), (100, slices[1].start));
     }
 
     #[test]

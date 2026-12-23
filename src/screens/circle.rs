@@ -1,6 +1,6 @@
 //! The circle of a folder.
 
-use super::folder_name;
+use super::{folder_name, past};
 use crate::app::explorer::Explorer;
 use crate::app::{App, Message, Side};
 use crate::i18n::t;
@@ -15,6 +15,9 @@ pub fn of_folder<'a>(
     look: &Look,
     plan: &Plan,
 ) -> Element<'a, Message> {
+    if let Some(past) = past::of(explorer) {
+        return past::circle(app, explorer, past, look, plan);
+    }
     let tree = explorer.tree();
     let folder = explorer.folder();
     let (slices, rest_size) = explorer.slices();
@@ -26,6 +29,7 @@ pub fn of_folder<'a>(
         label: wording::count("small_parts", explorer.rest(&slices) as u64),
         size: wording::amount(rest_size),
         hint: t("hint_list").to_string(),
+        ..Centre::default()
     };
     // What can go is lit, the rest of the circle steps back.
     let lit = matches!(app.side, Side::Caches(_)).then(|| explorer.holds_caches());
@@ -49,13 +53,16 @@ pub fn of_folder<'a>(
                 (true, true) => t("hint_enter"),
                 (true, false) => "",
             };
+            let left_out = explorer.left_out().get(&slice.what);
+            let size = left_out.copied().unwrap_or(tree.node(slice.what).size);
             Arc {
                 hint: if is_asked { "" } else { hint },
                 name: wording::visible(tree.name(slice.what)),
-                size: wording::amount(tree.node(slice.what).size),
+                size: wording::amount(size),
                 grown,
                 shade,
-                locked: explorer.locked(slice.what).is_some(),
+                hatched: left_out.is_some(),
+                locked: left_out.is_none() && explorer.locked(slice.what).is_some(),
                 waits: !waiting.is_empty() && waits(slice.what),
                 dimmed: lit.as_ref().is_some_and(|lit| !lit.contains(&slice.what)),
                 slice,
@@ -63,17 +70,12 @@ pub fn of_folder<'a>(
         })
         .collect();
 
+    let without = explorer.left_out_in(folder) as u64;
     let has_leader = popped.is_some() && matches!(app.side, Side::About) && !plan.narrow;
-    let leader = has_leader.then(|| Leader {
-        // To the middle of the title and the sentence under it.
-        to: Point::new(
-            plan.side.x - 14.0 * look.zoom.min(1.5),
-            plan.side.y + look.px(42.0),
-        ),
-        grown: explorer
-            .chosen()
-            .is_some_and(|chosen| explorer.has_grown(chosen)),
-    });
+    let grown = explorer
+        .chosen()
+        .is_some_and(|chosen| explorer.has_grown(chosen));
+    let leader = has_leader.then(|| leader(look, plan, grown));
     Circle {
         look: *look,
         at: plan.circle,
@@ -84,9 +86,14 @@ pub fn of_folder<'a>(
         centre: Centre {
             label: folder_name(app, &tree.path(folder)),
             size: wording::amount(tree.node(folder).size),
+            note: match without {
+                0 => String::new(),
+                count => wording::count("without_folders", count),
+            },
             hint: t("hint_up").to_string(),
         },
         rest,
+        is_rest_unknown: false,
         leader,
         motion: explorer.motion(),
         searching: false,
@@ -104,4 +111,15 @@ pub fn of_folder<'a>(
         held: app.menu.as_ref().map(|menu| menu.node),
     }
     .into()
+}
+
+/// The line to the middle of the title and the sentence under it.
+pub fn leader(look: &Look, plan: &Plan, grown: bool) -> Leader {
+    Leader {
+        to: Point::new(
+            plan.side.x - 14.0 * look.zoom.min(1.5),
+            plan.side.y + look.px(42.0),
+        ),
+        grown,
+    }
 }

@@ -4,17 +4,14 @@
 use super::background;
 use super::bin::{Guard, Kept};
 use super::caches::{self, Cache};
-use super::history::History;
-use super::places;
-use super::problem::Problem;
+use super::history::{self, Author, History};
 use super::scan::{self, Progress, Request, Scan, ScanError};
-use super::storage::Held;
 use crate::i18n::{t, t_with};
+use crate::wording;
 use iced::futures::Stream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -33,7 +30,7 @@ pub struct Report {
     pub caches: Vec<Cache>,
     pub kept: Kept,
     pub history: History,
-    /// The sentence to show when the history could not be read or saved.
+    /// The sentence to show when something went wrong with the history.
     pub history_problem: Option<String>,
 }
 
@@ -63,64 +60,23 @@ fn analyse(
     cancelled: &AtomicBool,
     report: impl FnMut(Progress),
 ) -> Result<Report, ScanError> {
-    let request = real(request)?;
+    let request = request.real()?;
+    // The daily measure leaves the disk to the window meanwhile.
+    let _turn = history::say_analysing(history);
     let scan = scan::scan(&request, cancelled, report)?;
     let caches = caches::find(&scan, &guard.places, &guard.protection);
     let kept = Kept::new(&scan, &guard.places);
-    let date = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs().cast_signed());
-
-    let file = History::new(&request).file(history);
-    // From the reading to the writing, so that a second window adds to it.
-    let held = Held::new(&file);
-    let (mut past, mut problem) = match History::load(history, &request) {
-        Ok(past) => (past, None),
-        Err(error) => (History::new(&request), Some(("history_unreadable", error))),
-    };
-    past.record(&scan.tree, date);
-    // A file that cannot be read stays as it is.
-    if problem.is_none()
-        && let Err(error) = held.and_then(|held| past.save(&held))
-    {
-        problem = Some(("history_not_saved", error));
-    }
-
+    let date = wording::now();
+    let by = (date, Author::Window);
+    let (past, trouble) = history::add(history, &request, &scan, by, |_| true);
     Ok(Report {
-        history_problem: problem.map(|(key, error)| {
-            tracing::warn!("history in {}: {error}", file.display());
-            t_with(
-                key,
-                &[
-                    ("path", &file.display().to_string()),
-                    ("error", &Problem::from(&error).message()),
-                ],
-            )
-        }),
+        history: past.unwrap_or_else(|| History::new(&request)),
+        history_problem: trouble.map(|trouble| trouble.message()),
         request,
         date,
         scan,
         caches,
         kept,
-        history: past,
-    })
-}
-
-/// The request with its paths as the system knows them. The user may start
-/// from a link; below the start, none is followed.
-fn real(request: Request) -> Result<Request, ScanError> {
-    let unreadable = |error: std::io::Error| ScanError::Root(error.into());
-    let root = places::real(&request.root).map_err(unreadable)?;
-    if !root.metadata().map_err(unreadable)?.is_dir() {
-        return Err(ScanError::NotAFolder);
-    }
-    Ok(Request {
-        root,
-        enter: request
-            .enter
-            .into_iter()
-            .filter_map(|path| places::real(&path).ok())
-            .collect(),
     })
 }
 
@@ -139,7 +95,7 @@ impl ScanError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::history::Change;
+    use crate::engine::history::{Change, Missing};
     use crate::engine::places::Places;
     use crate::engine::protection::Protection;
     use crate::engine::scan::tests::write;
@@ -181,13 +137,14 @@ mod tests {
         // behind a link.
         let path = second.request.root.join("a");
         let size = tree.node(tree.find(&path).unwrap()).size;
-        let change = second.history.change(&path, size).unwrap();
+        let since = second.history.baseline(&Missing::default()).unwrap();
+        let change = second.history.change(&path, size, &since).unwrap();
         assert!(matches!(change, Change::Grown(by) if by >= 20 * MIB as u64));
         assert_eq!(second.history.points(&path).len(), 2);
     }
 
     #[test]
-    fn a_damaged_history_is_reported_and_kept() {
+    fn a_damaged_history_is_reported_and_put_away() {
         let folder = Folder::new("analysis-damaged");
         let (home, history) = (folder.0.join("home"), folder.0.join("history"));
         write(&home.join("a"), 10);
@@ -200,9 +157,12 @@ mod tests {
             .unwrap();
         fs::write(&file, "{").unwrap();
 
-        let problem = report(&run(&home, &history, false)).history_problem.clone();
-        assert!(problem.unwrap().contains(&file.display().to_string()));
-        assert_eq!(fs::read(&file).unwrap(), b"{");
+        let again = report(&run(&home, &history, false));
+        let problem = again.history_problem.clone().unwrap();
+        let start = file.with_extension("damaged-").display().to_string();
+        assert!(problem.contains(&start), "{problem}");
+        assert_eq!(again.history.columns().len(), 1, "a new one started");
+        assert_ne!(fs::read(&file).unwrap(), b"{");
     }
 
     #[test]
@@ -224,10 +184,12 @@ mod tests {
             file,
             missing,
             ScanError::Cancelled,
-            ScanError::Stopped(Problem::DiskAway),
+            ScanError::Stopped(crate::engine::problem::Problem::DiskAway),
         ] {
             assert!(error.message().contains(' '));
         }
-        assert!(!history.exists());
+        let written = fs::read_dir(&history).unwrap().flatten();
+        let mut names = written.map(|entry| entry.file_name());
+        assert!(names.all(|name| name.to_string_lossy().ends_with(".lock")));
     }
 }

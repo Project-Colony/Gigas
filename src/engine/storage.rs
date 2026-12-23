@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// One of the engine's files, held by this window until it is dropped. A second
 /// window waits, so what was read here is still true when it is written.
@@ -27,11 +28,19 @@ impl<'a> Held<'a> {
 
     /// Writes the whole file without ever leaving a truncated one: the content
     /// goes to a temporary file in the same folder, reaches the disk, then
-    /// replaces the old file in one rename. Only the holder uses that name.
+    /// replaces the old file in one rename. Its name is used once: some network
+    /// disks do not keep the lock. These files hold the names of the user's
+    /// folders, so nobody else can read them.
     pub fn replace(&self, content: &[u8]) -> io::Result<()> {
-        let temporary = beside(self.path, ".tmp");
+        static NUMBER: AtomicU32 = AtomicU32::new(0);
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let temporary = beside(self.path, &format!(".{}-{number}.tmp", std::process::id()));
+        let mut options = File::options();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let written = (|| {
-            let mut file = File::create(&temporary)?;
+            let mut file = options.open(&temporary)?;
             file.write_all(content)?;
             file.sync_all()
         })()
@@ -112,6 +121,26 @@ pub mod stored_path {
     }
 }
 
+/// The same for several paths.
+pub mod stored_paths {
+    use super::{PathBuf, stored_path};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Stored(#[serde(with = "stored_path")] PathBuf);
+
+    pub fn serialize<S: Serializer>(paths: &[PathBuf], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(paths.iter().map(|path| Stored(path.clone())))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<PathBuf>, D::Error> {
+        let paths = Vec::<Stored>::deserialize(deserializer)?;
+        Ok(paths.into_iter().map(|Stored(path)| path).collect())
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -141,6 +170,21 @@ pub mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_file_is_for_its_user_only_and_nothing_is_left_beside_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = Folder::new("storage-mode");
+        let path = folder.0.join("file.json");
+        // As 0.1.0 wrote it.
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        Held::new(&path).unwrap().replace(b"new").unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 2, "with its lock");
     }
 
     #[test]

@@ -46,6 +46,8 @@ pub struct Arc<What> {
     /// It waits next to the bin or is on its way there, alone or with what holds
     /// it.
     pub waits: bool,
+    /// It does not count: its size is the one of before.
+    pub hatched: bool,
     /// What a click on it does.
     pub hint: &'static str,
 }
@@ -55,6 +57,8 @@ pub struct Arc<What> {
 pub struct Centre {
     pub label: String,
     pub size: (String, &'static str),
+    /// Under the unit. Empty when there is nothing to add.
+    pub note: String,
     pub hint: String,
 }
 
@@ -97,6 +101,8 @@ pub struct Circle<'a, What, Message> {
     pub centre: Centre,
     /// What the centre shows while the pointer is on the rest.
     pub rest: Centre,
+    /// Nobody knows what the rest was: it has no tint.
+    pub is_rest_unknown: bool,
     pub leader: Option<Leader>,
     /// A change of folder, with a number that tells it from the one before.
     pub motion: Option<(u64, Move)>,
@@ -256,6 +262,9 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
                 mix(look.ground, above, part)
             }
         };
+        if arc.hatched {
+            fill = look.part(false, 0.07);
+        }
         if arc.dimmed {
             fill = mix(fill, look.ground, 0.72);
         } else if arc.waits {
@@ -299,6 +308,18 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
                 continue;
             };
             fill(frame, &path, self.fill_of(state, index));
+            if self.arcs[index].hatched {
+                self.draw_hatching(frame, at, (inner, outer), (start, sweep));
+                let edge = if self.chosen == Some(index) {
+                    0.85
+                } else {
+                    0.35
+                };
+                let line = Stroke::default()
+                    .with_color(self.look.part(false, edge))
+                    .with_width(1.5 * self.look.zoom.min(1.5));
+                frame.stroke(&path, line);
+            }
             // As empty as its place will be.
             if self.arcs[index].waits && !self.arcs[index].dimmed {
                 frame.stroke(
@@ -318,7 +339,13 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
             let (start, sweep) = place(start, sweep);
             let band = ring::sliding_band(slid);
             if let Some(path) = sector(at, self.unit, band, start, sweep) {
-                fill(frame, &path, self.look.part(false, strength));
+                let look = &self.look;
+                let color = if self.is_rest_unknown {
+                    mix(look.ground, look.heading, strength)
+                } else {
+                    look.part(false, strength)
+                };
+                fill(frame, &path, color);
             }
         }
         if done > 0.6 {
@@ -326,6 +353,43 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
                 self.draw_name(state, frame, at, index);
             }
         }
+    }
+
+    /// Slanted lines from one edge of a slice to the other.
+    fn draw_hatching(
+        &self,
+        frame: &mut Frame,
+        at: Point,
+        (inner, outer): (f32, f32),
+        (start, sweep): (f32, f32),
+    ) {
+        /// Between two lines, in pixels of the design.
+        const STEP: f32 = 9.0;
+        let middle = f32::midpoint(inner, outer);
+        let (step, slant) = (STEP / middle, (outer - inner) / middle);
+        let edge = 2.0 / middle;
+        let (first, last) = (start + edge, start + sweep - edge);
+        let lines = Path::new(|path| {
+            let mut angle = first - slant;
+            while angle < last {
+                // The part of the line that is inside of the slice.
+                let from = ((first - angle) / slant).clamp(0.0, 1.0);
+                let to = ((last - angle) / slant).clamp(0.0, 1.0);
+                if to > from {
+                    let point = |part: f32| {
+                        let distance = inner + (outer - inner) * part;
+                        on_circle(at, self.unit, distance, angle + slant * part)
+                    };
+                    path.move_to(point(from));
+                    path.line_to(point(to));
+                }
+                angle += step;
+            }
+        });
+        let line = Stroke::default()
+            .with_color(self.look.part(false, 0.24))
+            .with_width(1.3 * self.unit.max(0.7));
+        frame.stroke(&lines, line);
     }
 
     /// The name and the size of a part of the first ring, or the name alone, if
@@ -479,6 +543,7 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
                     .map(|arc| Centre {
                         label: arc.name.clone(),
                         size: arc.size.clone(),
+                        note: String::new(),
                         hint: arc.hint.to_string(),
                     })
             }
@@ -494,11 +559,14 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
 
         // A long name is written smaller before it loses letters.
         let label_room = room(52.0 * scale);
-        let label_size = [13.0, 12.0, 11.0, 10.0, 9.0]
-            .map(|size| size * scale)
-            .into_iter()
-            .find(|size| measure(&shown.label, typo.regular, *size, f32::MAX).width <= label_room)
-            .unwrap_or(11.0 * scale);
+        let size_for = |text: &str, sizes: &[f32], room: f32, otherwise: f32| {
+            let mut sizes = sizes.iter().map(|size| size * scale);
+            sizes
+                .find(|size| measure(text, typo.regular, *size, f32::MAX).width <= room)
+                .unwrap_or(otherwise * scale)
+        };
+        let sizes = [13.0, 12.0, 11.0, 10.0, 9.0];
+        let label_size = size_for(&shown.label, &sizes, label_room, 11.0);
         let label = fit(&shown.label, typo.regular, label_size, label_room, 1);
         let over = |color| look.readable_on(color, fill);
         let down = |down: f32| Point::new(at.x, at.y + down * scale);
@@ -511,7 +579,16 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
         let amount = shown.size.0.clone();
         write(frame, amount, down(-6.0), (big, typo.bold, look.on(fill)));
         let unit = shown.size.1.to_string();
-        write(frame, unit, down(29.0), (15.0 * scale, typo.regular, quiet));
+        // A note takes its place between the unit and the hint.
+        let raised = if shown.note.is_empty() { 0.0 } else { 3.0 };
+        let unit_font = (15.0 * scale, typo.regular, quiet);
+        write(frame, unit, down(29.0 - raised), unit_font);
+        if !shown.note.is_empty() {
+            let room = room(49.0 * scale);
+            let size = size_for(&shown.note, &sizes[2..], room, 10.0);
+            let note = fit(&shown.note, typo.regular, size, room, 1);
+            write(frame, note, down(43.5), (size, typo.regular, quiet));
+        }
         let low = 60.0 * scale;
         let small = 11.0 * scale;
         let hint = measure(&shown.hint, typo.regular, small, f32::MAX).width;

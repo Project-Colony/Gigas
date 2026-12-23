@@ -96,6 +96,10 @@ impl App {
         use crate::engine::bin::Refusal;
         use crate::engine::protection::Reason;
         let open = Message::OpenFolder(path.to_path_buf());
+        if explorer.left_out().contains_key(&node) {
+            let again = Message::CountAgain(path.to_path_buf());
+            return vec![(t("count_again"), again), (t("open_folder"), open)];
+        }
         let mut choices = if explorer.tree().node(node).is_folder() {
             vec![(t("enter"), Message::Enter(node)), (t("open_folder"), open)]
         } else {
@@ -113,6 +117,9 @@ impl App {
                 choices.push((t("set_aside"), Message::SetAside(vec![node])));
                 choices.push((t("protect"), Message::Protect(node)));
             }
+        }
+        if explorer.tree().node(node).is_folder() {
+            choices.push((t("do_not_count"), Message::DoNotCount(node)));
         }
         choices
     }

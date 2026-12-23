@@ -4,17 +4,72 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     // Command line
     (
         "usage",
-        "Usage: {bin} [OPTION]\n\n\
-         With no option, {name} opens its window.\n\n\
+        "Usage: {bin} [FOLDER [--show FOLDER]]\n\
+         \x20      {bin} scan FOLDER [--json]\n\
+         \x20      {bin} growth [FOLDER] [--since 7d] [--json]\n\
+         \x20      {bin} status [--json]\n\n\
+         With no argument, {name} opens its window. With a folder, it analyses\n\
+         that folder at once, and --show goes to a folder inside it.\n\n\
+         Commands:\n\
+         \x20 scan      Read a folder and print what it holds\n\
+         \x20 growth    Print what took space, from the analyses that are kept.\n\
+         \x20           Without a folder: the home folder. --since takes a span\n\
+         \x20           (7d, 2w, 3m, 1y) or a day (2026-12-01)\n\
+         \x20 status    Print what is kept and how the daily measure went\n\
+         \x20 measure   What the daily timer runs: adds the places chosen in\n\
+         \x20           Preferences to the history\n\n\
          Options:\n\
+         \x20 --json         Print JSON, with a version number\n\
          \x20 -h, --help     Print this help and exit\n\
-         \x20 -V, --version  Print the version and exit",
+         \x20 -V, --version  Print the version and exit\n\n\
+         No command moves or deletes a file. Exit codes: 0 done, 1 failed,\n\
+         2 wrong use, 3 done without the folders that cannot be read.",
     ),
     ("unknown_argument", "Unknown argument: {arg}"),
     (
         "no_display",
         "{name} opens a window, and there is no display here. Start it from your desktop.",
     ),
+    ("option_needs_value", "{option} needs a value."),
+    (
+        "option_needs_folder",
+        "{option} needs the folder to analyse before it.",
+    ),
+    ("path_not_a_folder", "This is not a folder: {path}"),
+    ("scan_needs_folder", "Name the folder to read: scan FOLDER."),
+    ("scan_unreadable", "Not read: {path}. {reason}"),
+    (
+        "wrong_since",
+        "“{since}” is not a span such as 7d, 2w, 3m or 1y, nor a day such as 2026-12-01.",
+    ),
+    (
+        "growth_no_history",
+        "No analysis of {path} is kept. Analyse it in the window first: commands add nothing to the history.",
+    ),
+    (
+        "growth_one_analysis",
+        "Only one analysis of {path} is kept, so there is nothing to compare yet.",
+    ),
+    ("growth_head", "{path}, from {from} to {to}"),
+    ("growth_nothing", "No folder of 100 MiB or more changed."),
+    (
+        "growth_uneven_one",
+        "{n} folder is not compared: something in it only counted on one of the two days.",
+    ),
+    (
+        "growth_uneven_many",
+        "{n} folders are not compared: something in them only counted on one of the two days.",
+    ),
+    ("status_nothing", "No place has been analysed yet."),
+    (
+        "status_last_window",
+        "Last analysis: {day} at {time}, in the window",
+    ),
+    (
+        "status_last_timer",
+        "Last analysis: {day} at {time}, by the daily measure",
+    ),
+    ("status_free", "{free} free of {total}"),
     // Under the name
     ("analysed_today", "Analysed at {time}"),
     ("analysed", "Analysed {day} at {time}"),
@@ -28,6 +83,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("hint_analyse", "click: analyse"),
     ("hint_list", "click: list"),
     ("hint_cancel", "click: cancel"),
+    ("hint_today", "click: today"),
+    ("without_folders_one", "without {n} folder"),
+    ("without_folders_many", "without {n} folders"),
+    ("not_recorded", "not kept"),
+    ("gone_since", "gone since"),
     ("small_parts_one", "{n} small item"),
     ("small_parts_many", "{n} small items"),
     // The line at the bottom
@@ -35,6 +95,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("show_list", "List"),
     ("show_large", "Large files"),
     ("analyse_again", "Analyse again"),
+    ("compared_no_more", "Forget the comparison ({day})"),
     // The call-out
     ("has_grown", "took {size} {span}"),
     ("has_shrunk", "gave back {size} {span}"),
@@ -46,6 +107,54 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "takes {size}. The next analysis will show what grew.",
     ),
     ("chart_point", "{day}: {size}"),
+    ("since_day", "since {day}"),
+    ("culprit_one", "{size} in {path}"),
+    ("culprit_several", "mostly:"),
+    ("culprit_no_detail", "In files or folders under 100 MiB."),
+    ("moved_from", "maybe moved from {path}"),
+    ("moved_to", "maybe moved to {path}"),
+    ("other_analysis", "{size} {day}"),
+    (
+        "uneven_left_out",
+        "No comparison: {name} only counted on one of the two days.",
+    ),
+    (
+        "uneven_unreadable",
+        "No comparison: {name} could only be read on one of the two days.",
+    ),
+    ("past_took", "took {size} {day}"),
+    ("past_unknown", "has no known size {day}"),
+    ("past_less", "{size} less than today"),
+    ("past_more", "{size} more than today"),
+    ("past_same", "As much as today"),
+    ("past_fact", "You are looking at the past."),
+    ("past_after", "Go back to today to choose or move."),
+    ("past_is_compared", "Today is compared with this day."),
+    ("compare_with_day", "Compare with this day"),
+    ("back_to_today", "Back to today"),
+    ("is_left_out", "left out, {size} before"),
+    ("left_out_fact", "No analysis reads it."),
+    (
+        "left_out_after",
+        "It is not in the totals. The folders around it are not compared with days when it counted.",
+    ),
+    ("do_not_count", "Leave out of the count"),
+    ("count_again", "Count it again"),
+    (
+        "now_left_out",
+        "{name} no longer counts, in this analysis and the next ones.",
+    ),
+    ("daily_ask", "Measure every day?"),
+    (
+        "daily_ask_why",
+        "Once a day, Gigas reads “{place}” in the background and fills the curve.",
+    ),
+    ("daily_yes", "Every day"),
+    ("daily_no", "No, thank you"),
+    (
+        "daily_started",
+        "The first measure comes within a day. To stop it: Preferences, Over time.",
+    ),
     ("inside", "in {folder}"),
     ("changed", "Last change: {ago}."),
     ("changed_short", "changed {ago}"),
@@ -84,7 +193,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("own_list_show", "See your list"),
     (
         "only_its_content",
-        "This folder stays in place. What it holds can go.",
+        "This folder stays. What it holds can go.",
     ),
     ("is_building", "Recent build."),
     ("choose_before", "Choose a part first, then press Delete."),
@@ -373,6 +482,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("today", "today"),
     ("yesterday", "yesterday"),
     ("unknown_date", "unknown date"),
+    ("today_at", "today at {time}"),
+    ("on_day", "on {day}"),
+    ("seconds_one", "{n} second"),
+    ("seconds_many", "{n} seconds"),
+    ("minutes_one", "{n} minute"),
+    ("minutes_many", "{n} minutes"),
     ("days_ago_one", "{n} day ago"),
     ("days_ago_many", "{n} days ago"),
     ("months_ago_one", "{n} month ago"),
@@ -450,6 +565,46 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "history_not_saved",
         "The sizes of this analysis are not saved, so the next one will not show the growth. {error} They go to {path}.",
     ),
+    (
+        "history_restarted",
+        "The past sizes could not be read. The old file is now {path}, and a new history starts with this analysis.",
+    ),
+    (
+        "history_newer",
+        "A later version of Gigas wrote the past sizes. They stay as they are, and this analysis is not added.",
+    ),
+    ("daily_on", "The daily measure is on."),
+    ("daily_off", "The daily measure is off."),
+    (
+        "daily_broken",
+        "The daily measure is on, but its timer is not running.",
+    ),
+    (
+        "daily_unsupported",
+        "The daily measure needs Linux with systemd, which is not here.",
+    ),
+    ("daily_last", "Last measure: {day} at {time}, in {took}."),
+    ("daily_failed", "{path}: {reason}"),
+    (
+        "daily_skipped",
+        "Nothing to do {day} at {time}: a recent analysis was there, or a window was analysing.",
+    ),
+    (
+        "daily_not_yet",
+        "No measure yet. The first one comes within a day.",
+    ),
+    (
+        "daily_timer_failed",
+        "The timer of the daily measure is not in place. The system says: {error}",
+    ),
+    ("warning_grew", "{name} took {size}"),
+    ("warning_full", "{free} left on the disk"),
+    (
+        "warning_low",
+        "{free} are free on this disk, less than your limit of {limit}.",
+    ),
+    ("warning_left", "{free} are free on this disk."),
+    ("warning_open", "Open Gigas"),
     // Known caches
     ("cache_cargo_target", "Rust builds"),
     ("cache_cargo_registry", "Rust packages"),
@@ -558,6 +713,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "Another disk or volume starts at {path}.",
     ),
     (
+        "refusal_left_out",
+        "{path} does not count, so Gigas does not know what it holds. Count it again first.",
+    ),
+    (
         "refusal_unreadable",
         "{path} cannot be read, so Gigas cannot check what it holds.",
     ),
@@ -658,6 +817,48 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("protection_lost_file", "The old file is kept here: {path}"),
     ("protection_complete", "My list is complete"),
+    ("preferences_cat_time", "Over time"),
+    (
+        "time_desc",
+        "What counts as growth, the daily measure, and the folders left out.",
+    ),
+    ("growth_title", "What has grown"),
+    ("growth_size", "Orange from"),
+    (
+        "growth_size_desc",
+        "What the folder took since the day it is compared with.",
+    ),
+    ("growth_percent", "And at least"),
+    ("growth_percent_desc", "As a part of its size."),
+    ("percent", "{n}%"),
+    ("daily_title", "The daily measure"),
+    ("daily_switch", "Measure every day"),
+    (
+        "daily_switch_desc",
+        "Reads the places below once a day, not on battery. It only adds their sizes to the history.",
+    ),
+    ("daily_repair", "Repair"),
+    ("daily_also", "Also measure {path}"),
+    ("warn_switch", "Warn me"),
+    (
+        "warn_switch_desc",
+        "One notification a day at most, for little free space or a folder that took more than 20 GiB since the measure before.",
+    ),
+    ("warn_free", "Little free space"),
+    (
+        "warn_free_desc",
+        "Less than this. On a small disk, less than a fifth of it.",
+    ),
+    ("left_out_title", "Folders left out"),
+    (
+        "left_out_desc",
+        "No analysis reads them. One that you take off this list counts again in the next analysis.",
+    ),
+    (
+        "left_out_none",
+        "None. A right click on a part of the circle leaves it out.",
+    ),
+    ("left_out_entry", "{path} ({size})"),
     ("preferences_section_shortcuts", "Keyboard shortcuts"),
     ("keys_arrows", "Arrows"),
     ("shortcut_arrows", "Move in the circle or the list"),
@@ -699,6 +900,15 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("shortcut_caches", "What can go"),
     ("keys_letters_bin", "B"),
     ("shortcut_bin", "The bin"),
+    ("keys_letters_time", "T"),
+    (
+        "shortcut_time",
+        "The handle of the curve, which goes back in time",
+    ),
+    ("keys_time_arrows", "Arrows, on the curve"),
+    ("shortcut_time_arrows", "Go to the analysis before or after"),
+    ("keys_time_escape", "Esc, in the past"),
+    ("shortcut_time_escape", "Back to today"),
     ("keys_open", "Ctrl+O"),
     (
         "shortcut_open",

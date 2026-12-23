@@ -9,6 +9,8 @@ mod circle;
 pub mod list;
 mod menu;
 pub mod not_read;
+mod over_time;
+mod past;
 pub mod preferences;
 mod start;
 mod waiting;
@@ -408,7 +410,12 @@ impl State {
             "analysed"
         };
         let mut links = vec![(t("analyse_again").to_string(), false, Message::AnalyseAgain)];
-        let unread = report.scan.unreadable.len() + explorer.not_entered().len();
+        if let Some(since) = explorer.baseline().filter(|_| explorer.is_chosen_day()) {
+            let day = wording::moment(since.date, app.now);
+            let text = t_with("compared_no_more", &[("day", &day)]);
+            links.push((text, true, Message::CompareWith(None)));
+        }
+        let unread = not_read::count(explorer);
         if unread > 0 {
             let text = wording::count("not_read", unread as u64);
             links.push((text, true, Message::ShowNotRead));

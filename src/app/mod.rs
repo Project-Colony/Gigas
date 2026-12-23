@@ -14,20 +14,25 @@ mod live;
 mod shots;
 #[cfg(test)]
 mod tests;
+mod time;
+#[cfg(test)]
+mod time_tests;
 pub mod waiting;
 
+use crate::cli::Opening;
 use crate::engine::analysis::{self, Report};
 use crate::engine::background;
 use crate::engine::bin::emptying::{self, Returned};
 use crate::engine::bin::{self as engine_bin, Entry, Guard, Naming, Refusal, Review, contents};
 use crate::engine::disks::{self, Disk};
+use crate::engine::measure::Place;
 use crate::engine::places::Places;
 use crate::engine::problem::Problem;
 use crate::engine::protection::{BadEntry, Protection};
 use crate::engine::scan::{Progress, Request};
 use crate::engine::tree::NodeId;
 use crate::i18n::{self, t, t_with};
-use crate::preferences::{self, Edit, Language, Prefs};
+use crate::preferences::{self, Edit, Growth, Language, Prefs};
 use crate::ui::Look;
 use crate::ui::rows;
 use crate::ui::rows::Heights;
@@ -36,7 +41,7 @@ use basket::{Basket, Phase};
 use bin::{Contents, Emptying, PutBackAnswer, Undo};
 use colony_ui::preferences::Change;
 use colony_ui::theme::active_palette;
-use explorer::{Explorer, Filter, Stage};
+use explorer::{Explorer, Filter, Stage, Step};
 use hand::{Carried, Menu};
 use iced::keyboard;
 use iced::{Element, Event, Point, Size, Subscription, Task, Theme, window};
@@ -45,6 +50,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use time::{Daily, TimerAnswer, TimerWork};
 use waiting::Waiting;
 
 /// The names of the lists that the arrows scroll.
@@ -103,6 +109,9 @@ pub struct App {
     pub menu: Option<Menu>,
     /// What Ctrl+Z takes back, the last one at the end.
     undo: Vec<Undo>,
+    pub daily: Daily,
+    /// The folder that the command line names, until its place is analysed.
+    opening: Option<PathBuf>,
     /// How far the two lists are scrolled.
     pub table_offset: f32,
     pub side_offset: f32,
@@ -225,6 +234,33 @@ pub enum Message {
     Protect(NodeId),
     Undo,
 
+    /// Shows an analysis of the past. The last one is today.
+    TravelTo(usize),
+    /// To the analysis before or after the one on screen.
+    TravelBy(Step),
+    BackToToday,
+    /// Compares today with an analysis, or with the usual one.
+    CompareWith(Option<usize>),
+    /// Goes to a folder further down, and chooses it.
+    GoTo(NodeId),
+    /// Leaves a folder out of this analysis and of those to come.
+    DoNotCount(NodeId),
+    CountAgain(PathBuf),
+    /// Off the list in Preferences: the next analysis reads it.
+    ForgetLeftOut(PathBuf),
+    /// From when a folder is orange.
+    Growth(Growth),
+
+    /// The answer to the question of the call-out.
+    AnswerDaily(bool),
+    SwitchDaily,
+    MeasureToo(Place),
+    MeasureNoMore(Place),
+    RepairTimer,
+    TimerRead(TimerAnswer),
+    SwitchWarnings,
+    LeastFree(u64),
+
     /// Back to the explanation of the chosen part.
     CloseSide,
     /// What can go in the chosen part, or in all that was analysed.
@@ -269,7 +305,7 @@ pub enum Message {
 impl App {
     /// The state at launch, with the saved preferences in effect before the
     /// first frame is drawn.
-    pub fn boot() -> (Self, Task<Message>) {
+    pub fn boot(opening: Option<Opening>) -> (Self, Task<Message>) {
         let prefs_path = preferences::file_path();
         let loaded = prefs_path
             .as_deref()
@@ -296,7 +332,11 @@ impl App {
             app.fail(t_with("protection_entry_ignored", &[("entry", entry)]));
         }
         app.load_returned();
+        app.read_daily_log();
+        let open = opening.map_or(Task::none(), |opening| app.open(opening));
         let start = Task::batch([
+            open,
+            app.follow_timer(),
             Task::run(
                 background::run(|send| send(disks::disks())),
                 Message::DisksListed,
@@ -337,6 +377,8 @@ impl App {
             carried: None,
             menu: None,
             undo: Vec::new(),
+            daily: Daily::default(),
+            opening: None,
             table_offset: 0.0,
             side_offset: 0.0,
             number: 0,
@@ -357,6 +399,7 @@ impl App {
                 self.entry.clear();
                 self.entry_error = None;
                 self.notice = None;
+                self.read_daily_log();
             }
             Message::Category(index) => self.category = index,
             Message::ShowProtection => {
@@ -524,6 +567,34 @@ impl App {
             Message::Protect(node) => return self.protect_part(node),
             Message::Undo => return self.take_back(),
 
+            Message::TravelTo(column) => self.travel(|explorer| explorer.travel_to(column)),
+            Message::TravelBy(step) => self.travel_by(step),
+            Message::BackToToday => self.travel(Explorer::back_to_today),
+            Message::CompareWith(column) => self.compare_with(column),
+            Message::GoTo(node) => {
+                self.explore(|explorer| explorer.go_to(node));
+                return self.follow_table();
+            }
+            Message::DoNotCount(node) => return self.do_not_count(node),
+            Message::CountAgain(path) => return self.count_again(&path),
+            Message::ForgetLeftOut(path) => self.forget_left_out(&path),
+            Message::Growth(growth) => {
+                self.edit(move |prefs| prefs.growth = growth);
+                self.explore_beside(|explorer| explorer.set_growth(growth));
+            }
+            Message::AnswerDaily(yes) => return self.answer_daily(yes),
+            Message::SwitchDaily => return self.switch_daily(),
+            Message::MeasureToo(place) => return self.measure_too(place),
+            Message::MeasureNoMore(place) => return self.measure_no_more(place),
+            Message::RepairTimer => return self.timer(TimerWork::Install),
+            Message::TimerRead(answer) => self.timer_read(answer),
+            Message::SwitchWarnings => {
+                self.edit(|prefs| prefs.daily.warns = !prefs.daily.warns);
+            }
+            Message::LeastFree(size) => {
+                self.edit(move |prefs| prefs.daily.least_free = size);
+            }
+
             Message::CloseSide => self.close_side(),
             Message::ShowCaches => {
                 self.explore(|explorer| {
@@ -659,7 +730,12 @@ impl App {
             return Task::none();
         }
         self.undo.push(Undo::Protect(entry.clone()));
-        let told = self.tell(t_with("now_protected", &[("entry", &entry)]));
+        self.tell_with_undo(t_with("now_protected", &[("entry", &entry)]))
+    }
+
+    /// Tells what was just done, with a way to take it back.
+    fn tell_with_undo(&mut self, text: String) -> Task<Message> {
+        let told = self.tell(text);
         if let Some(notice) = &mut self.notice {
             notice.can_undo = true;
         }
@@ -814,6 +890,7 @@ impl App {
             self.fail(t("no_home").to_string());
             return Task::none();
         };
+        let request = request.without(self.prefs.left_out_paths());
         self.number += 1;
         let number = self.number;
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -873,7 +950,7 @@ impl App {
         if let Some(problem) = &report.history_problem {
             self.fail(problem.clone());
         }
-        let mut explorer = Explorer::new(report, guard.protection);
+        let mut explorer = Explorer::new(report, guard.protection, &self.prefs);
         // The user stays in the view of before.
         if let Screen::Reading(Reading {
             before: Some(before),
@@ -886,9 +963,12 @@ impl App {
                 explorer.enter(folder);
             }
             explorer.show(before.stage);
+            self.follow_comparison(before, &mut explorer);
         }
         self.table_offset = 0.0;
         self.screen = Screen::Ready(Box::new(explorer));
+        let opening = self.opening.take();
+        self.show_opening(opening);
         self.follow_waiting()
     }
 
@@ -919,6 +999,7 @@ impl App {
             return;
         }
         if let Screen::Ready(explorer) = &mut self.screen {
+            explorer.back_to_today();
             change(explorer);
             self.side = Side::About;
             self.side_offset = 0.0;
@@ -934,6 +1015,8 @@ impl App {
 
     fn open_side(&mut self, side: Side) {
         if !self.is_moving() {
+            // The lists are about what is there now.
+            self.explore_beside(Explorer::back_to_today);
             self.side = side;
             self.side_offset = 0.0;
         }

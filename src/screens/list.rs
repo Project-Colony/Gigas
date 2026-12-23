@@ -7,7 +7,7 @@ use crate::engine::history::Change;
 use crate::engine::tree::{Kind, NodeId};
 use crate::i18n::{t, t_with};
 use crate::screens::about::no_file_matches;
-use crate::screens::{folder_name, list_line, short_path, side_line_height};
+use crate::screens::{folder_name, list_line, past, short_path, side_line_height};
 use crate::ui::controls::{
     self, Tick, beside_links, choice, detail, link, one_line, pill, tick, words,
 };
@@ -33,6 +33,9 @@ pub fn view<'a>(
     look: &Look,
     width: f32,
 ) -> Element<'a, Message> {
+    if let Some(past) = past::of(explorer) {
+        return past::list(app, explorer, past, look, width);
+    }
     let large = explorer.stage == Stage::LargeFiles;
     let head = if large {
         beside_links(look, filters(explorer.filter(), look))
@@ -128,6 +131,7 @@ fn icon(kind: Kind) -> &'static str {
     match kind {
         Kind::Folder => "\u{f07b}",
         Kind::Mount | Kind::Subvolume => "\u{f0a0}",
+        Kind::LeftOut => "\u{f070}",
         Kind::File => "\u{f15b}",
         Kind::SharedFile | Kind::CountedElsewhere => "\u{f0c1}",
     }
@@ -144,6 +148,9 @@ fn icon_text<'a>(look: &Look, kind: Kind, grown: bool) -> Element<'a, Message> {
 /// The box to tick, or what is there instead: a lock for what stays, a small
 /// bin for what waits already.
 fn tick_of<'a>(app: &App, explorer: &Explorer, look: &Look, node: NodeId) -> Element<'a, Message> {
+    if explorer.left_out().contains_key(&node) {
+        return space().width(look.px(32.0)).into();
+    }
     if explorer.locked(node).is_some() {
         return controls::lock(look);
     }
@@ -225,10 +232,17 @@ fn entry<'a>(
             },
         ),
         Some(Change::Shrunk(loss)) => (format!("-{}", wording::size(loss)), look.muted),
-        Some(Change::Appeared) => (t("new").to_string(), look.text_in(look.grown)),
-        Some(Change::Same) | None => (String::new(), look.muted),
+        Some(Change::Appeared) => (
+            t("new").to_string(),
+            if grown {
+                look.text_in(look.grown)
+            } else {
+                look.muted
+            },
+        ),
+        Some(Change::Same | Change::NotCompared) | None => (String::new(), look.muted),
     };
-    let size = if matches!(node.kind, Kind::Mount | Kind::Subvolume) {
+    let size = if node.kind.is_elsewhere() || node.kind == Kind::LeftOut {
         t("not_counted").to_string()
     } else {
         wording::size(node.size)

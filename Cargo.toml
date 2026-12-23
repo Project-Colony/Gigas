@@ -46,6 +46,9 @@ rustix = { version = "1.1.6", features = ["fs", "process"] }
 # Which parts of a file are shared with another one. Called from
 # src/engine/shared.rs only.
 fiemap = "0.2.1"
+# The warning of the daily measure, which only Linux has. Called from
+# src/engine/notification.rs only.
+notify-rust = "4.19.0"
 # The paths in the notes of a bin.
 percent-encoding = "2.3.2"
 

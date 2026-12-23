@@ -19,11 +19,8 @@ pub fn file_path() -> Option<PathBuf> {
 /// launch. A desktop launch has no terminal, and a Windows build no console,
 /// so stderr alone would reach nobody. `RUST_LOG` replaces the default filter.
 pub fn init() {
-    // iced and wgpu are chatty at info, so only their warnings are kept.
-    let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(concat!("warn,", env!("CARGO_CRATE_NAME"), "=info")));
     let builder = tracing_subscriber::fmt()
-        .with_env_filter(filter)
+        .with_env_filter(filter())
         .with_ansi(false);
 
     match paths::data_dir(NAME).and_then(|dir| File::create(dir.join(FILE))) {
@@ -35,4 +32,20 @@ pub fn init() {
             tracing::warn!("no log file, stderr only: {error}");
         }
     }
+}
+
+/// Logs to stderr alone. The daily measure does: systemd keeps what it writes,
+/// and the file is about the window.
+pub fn init_without_a_file() {
+    tracing_subscriber::fmt()
+        .with_env_filter(filter())
+        .with_ansi(false)
+        .with_writer(std::io::stderr)
+        .init();
+}
+
+/// iced and wgpu are chatty at info, so only their warnings are kept.
+fn filter() -> EnvFilter {
+    EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new(concat!("warn,", env!("CARGO_CRATE_NAME"), "=info")))
 }

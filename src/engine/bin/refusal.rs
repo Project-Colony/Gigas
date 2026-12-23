@@ -27,6 +27,8 @@ pub enum Refusal {
     Bound(Bound),
     /// Another disk or a subvolume starts here.
     OtherDisk(PathBuf),
+    /// The user left this folder out of the analysis.
+    LeftOut(PathBuf),
     /// This folder cannot be read, so what it holds is not known.
     Unreadable(PathBuf),
     /// It is no longer there.
@@ -91,6 +93,7 @@ impl Refusal {
             }) => with_path("refusal_bound_from", real),
             Self::Bound(Bound { at, .. }) => with_path("refusal_bound", at),
             Self::OtherDisk(path) => with_path("refusal_other_disk", path),
+            Self::LeftOut(path) => with_path("refusal_left_out", path),
             Self::Unreadable(path) => with_path("refusal_unreadable", path),
             Self::Missing => t("refusal_missing").to_string(),
             Self::Changed => t("refusal_changed").to_string(),

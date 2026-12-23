@@ -13,32 +13,32 @@ use iced::{Point, Settings};
 use iced_test::simulator::Simulator;
 use std::path::Path;
 
-fn demo() -> App {
+pub(super) fn demo() -> App {
     app_with(report(true))
 }
 
-fn view(app: &App) -> &Explorer {
+pub(super) fn view(app: &App) -> &Explorer {
     match &app.screen {
         Screen::Ready(explorer) => explorer,
         other => panic!("no analysis on screen: {other:?}"),
     }
 }
 
-fn node(app: &App, path: &str) -> NodeId {
+pub(super) fn node(app: &App, path: &str) -> NodeId {
     view(app).tree().find(&Path::new(HOME).join(path)).unwrap()
 }
 
-fn chosen_name(explorer: &Explorer) -> String {
+pub(super) fn chosen_name(explorer: &Explorer) -> String {
     let name = explorer.tree().name(explorer.chosen().unwrap());
     name.to_string_lossy().into_owned()
 }
 
 /// Does what a message asks, without running the tasks it starts.
-fn send(app: &mut App, message: Message) {
+pub(super) fn send(app: &mut App, message: Message) {
     drop(app.update(message));
 }
 
-fn press(app: &mut App, key: Key, code: Code, modifiers: Modifiers) {
+pub(super) fn press(app: &mut App, key: Key, code: Code, modifiers: Modifiers) {
     send(
         app,
         Message::Key(keyboard::Event::KeyPressed {
@@ -53,12 +53,12 @@ fn press(app: &mut App, key: Key, code: Code, modifiers: Modifiers) {
     );
 }
 
-fn named(app: &mut App, key: Named) {
+pub(super) fn named(app: &mut App, key: Named) {
     // The place of a named key is never looked at.
     press(app, Key::Named(key), Code::F24, Modifiers::empty());
 }
 
-fn letter(app: &mut App, letter: &str, code: Code) {
+pub(super) fn letter(app: &mut App, letter: &str, code: Code) {
     press(app, Key::Character(letter.into()), code, Modifiers::empty());
 }
 
@@ -1227,7 +1227,7 @@ fn a_late_count_of_the_shared_part_is_not_for_this_question() {
     assert!(goes_on.load(Ordering::Relaxed), "nobody waits for it");
 }
 
-mod for_real {
+pub(super) mod for_real {
     //! The whole way, on real folders, with the tasks that the window starts.
 
     use super::*;
@@ -1235,7 +1235,7 @@ mod for_real {
     use iced_test::runtime::{Action, task};
 
     /// Does what `message` asks, and all that follows from it.
-    fn run(app: &mut App, message: Message) {
+    pub fn run(app: &mut App, message: Message) {
         let mut waiting = vec![message];
         while let Some(message) = waiting.pop() {
             if let Some(stream) = task::into_stream(app.update(message)) {
@@ -1249,7 +1249,7 @@ mod for_real {
         }
     }
 
-    fn real_app(folder: &Folder) -> App {
+    pub fn real_app(folder: &Folder) -> App {
         let home = folder.0.canonicalize().unwrap().join("home");
         write(&home.join("project/one"), 300_000);
         write(&home.join("project/deep/two"), 200_000);

@@ -39,9 +39,9 @@ pub struct Bound {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{bound, disk_of, disks, local_tops, mount_points};
+pub use linux::{bound, disk_of, disks, local_tops, mount_points, space};
 #[cfg(not(target_os = "linux"))]
-pub use other::{bound, disks, mount_points};
+pub use other::{bound, disks, mount_points, space};
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -283,7 +283,8 @@ mod linux {
         disks.into_iter().map(|(_, disk)| disk).collect()
     }
 
-    fn space(path: &Path) -> Option<Space> {
+    /// The space of the disk that `path` is on.
+    pub fn space(path: &Path) -> Option<Space> {
         let data = rustix::fs::statvfs(path).ok()?;
         Some(Space {
             total: data.f_blocks * data.f_frsize,
@@ -418,6 +419,15 @@ mod other {
     /// needs a list.
     pub fn mount_points() -> HashSet<PathBuf> {
         HashSet::new()
+    }
+
+    /// The space of the disk that `path` is on.
+    pub fn space(path: &Path) -> Option<Space> {
+        disks()
+            .into_iter()
+            .filter(|disk| path.starts_with(&disk.root))
+            .max_by_key(|disk| disk.root.components().count())?
+            .space
     }
 
     pub fn disks() -> Vec<Disk> {

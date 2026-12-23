@@ -6,17 +6,78 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     // Command line
     (
         "usage",
-        "Utilisation\u{a0}: {bin} [OPTION]\n\n\
-         Sans option, {name} ouvre sa fenêtre.\n\n\
+        "Utilisation\u{a0}: {bin} [DOSSIER [--show DOSSIER]]\n\
+         \x20             {bin} scan DOSSIER [--json]\n\
+         \x20             {bin} growth [DOSSIER] [--since 7d] [--json]\n\
+         \x20             {bin} status [--json]\n\n\
+         Sans argument, {name} ouvre sa fenêtre. Avec un dossier, il analyse ce\n\
+         dossier aussitôt, et --show va à un dossier qu’il contient.\n\n\
+         Commandes\u{a0}:\n\
+         \x20 scan      Lit un dossier et affiche ce qu’il contient\n\
+         \x20 growth    Affiche ce qui a pris de la place, d’après les analyses\n\
+         \x20           gardées. Sans dossier\u{a0}: le dossier personnel. --since prend\n\
+         \x20           une durée (7d, 2w, 3m, 1y) ou un jour (2026-12-01)\n\
+         \x20 status    Affiche ce qui est gardé et où en est la mesure du jour\n\
+         \x20 measure   Ce que lance le minuteur\u{a0}: ajoute à l’historique les\n\
+         \x20           endroits choisis dans Préférences\n\n\
          Options\u{a0}:\n\
+         \x20 --json         Affiche du JSON, avec un numéro de version\n\
          \x20 -h, --help     Affiche cette aide et quitte\n\
-         \x20 -V, --version  Affiche la version et quitte",
+         \x20 -V, --version  Affiche la version et quitte\n\n\
+         Aucune commande ne déplace ni ne supprime un fichier. Codes de sortie\u{a0}:\n\
+         0 fait, 1 échec, 2 mauvais usage, 3 fait sans les dossiers illisibles.",
     ),
     ("unknown_argument", "Argument inconnu\u{a0}: {arg}"),
     (
         "no_display",
         "{name} ouvre une fenêtre, et il n’y a pas d’écran ici. Lancez-le depuis votre bureau.",
     ),
+    ("option_needs_value", "{option} attend une valeur."),
+    (
+        "option_needs_folder",
+        "{option} attend d’abord le dossier à analyser.",
+    ),
+    ("path_not_a_folder", "Ce n’est pas un dossier\u{a0}: {path}"),
+    (
+        "scan_needs_folder",
+        "Donnez le dossier à lire\u{a0}: scan DOSSIER.",
+    ),
+    ("scan_unreadable", "Pas lu\u{a0}: {path}. {reason}"),
+    (
+        "wrong_since",
+        "«\u{a0}{since}\u{a0}» n’est ni une durée comme 7d, 2w, 3m ou 1y, ni un jour comme 2026-12-01.",
+    ),
+    (
+        "growth_no_history",
+        "Aucune analyse de {path} n’est gardée. Analysez-le d’abord dans la fenêtre\u{a0}: les commandes n’ajoutent rien à l’historique.",
+    ),
+    (
+        "growth_one_analysis",
+        "Une seule analyse de {path} est gardée, il n’y a donc encore rien à comparer.",
+    ),
+    ("growth_head", "{path}, du {from} au {to}"),
+    (
+        "growth_nothing",
+        "Aucun dossier de 100\u{a0}Mio ou plus n’a changé.",
+    ),
+    (
+        "growth_uneven_one",
+        "{n} dossier n’est pas comparé\u{a0}: une partie n’a compté qu’à une des deux dates.",
+    ),
+    (
+        "growth_uneven_many",
+        "{n} dossiers ne sont pas comparés\u{a0}: une partie n’a compté qu’à une des deux dates.",
+    ),
+    ("status_nothing", "Aucun endroit n’a encore été analysé."),
+    (
+        "status_last_window",
+        "Dernière analyse\u{a0}: {day} à {time}, dans la fenêtre",
+    ),
+    (
+        "status_last_timer",
+        "Dernière analyse\u{a0}: {day} à {time}, par la mesure de chaque jour",
+    ),
+    ("status_free", "{free} libres sur {total}"),
     // Under the name
     ("analysed_today", "Analysé à {time}"),
     ("analysed", "Analysé\u{a0}: {day} à {time}"),
@@ -30,6 +91,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("hint_analyse", "clic\u{a0}: analyser"),
     ("hint_list", "clic\u{a0}: liste"),
     ("hint_cancel", "clic\u{a0}: annuler"),
+    ("hint_today", "clic\u{a0}: aujourd’hui"),
+    ("without_folders_one", "sans {n} dossier"),
+    ("without_folders_many", "sans {n} dossiers"),
+    ("not_recorded", "non enregistré"),
+    ("gone_since", "disparu depuis"),
     ("small_parts_one", "{n} petit élément"),
     ("small_parts_many", "{n} petits éléments"),
     // The line at the bottom
@@ -37,6 +103,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("show_list", "Liste"),
     ("show_large", "Gros fichiers"),
     ("analyse_again", "Analyser à nouveau"),
+    ("compared_no_more", "Oublier la comparaison ({day})"),
     // The call-out
     ("has_grown", "a pris {size} {span}"),
     ("has_shrunk", "a rendu {size} {span}"),
@@ -48,6 +115,60 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "prend {size}. La prochaine analyse dira ce qui a grossi.",
     ),
     ("chart_point", "{day}\u{a0}: {size}"),
+    ("since_day", "depuis {day}"),
+    ("culprit_one", "{size} dans {path}"),
+    ("culprit_several", "surtout\u{a0}:"),
+    (
+        "culprit_no_detail",
+        "En fichiers ou dossiers de moins de 100\u{a0}Mio.",
+    ),
+    ("moved_from", "peut-être déplacé depuis {path}"),
+    ("moved_to", "peut-être déplacé vers {path}"),
+    ("other_analysis", "{size} {day}"),
+    (
+        "uneven_left_out",
+        "Pas de comparaison\u{a0}: {name} n’a compté qu’à une des deux dates.",
+    ),
+    (
+        "uneven_unreadable",
+        "Pas de comparaison\u{a0}: {name} n’était lisible qu’à une des deux dates.",
+    ),
+    ("past_took", "prenait {size} {day}"),
+    ("past_unknown", "n’a pas de taille connue {day}"),
+    ("past_less", "{size} de moins qu’aujourd’hui"),
+    ("past_more", "{size} de plus qu’aujourd’hui"),
+    ("past_same", "Autant qu’aujourd’hui"),
+    ("past_fact", "Vous regardez le passé."),
+    (
+        "past_after",
+        "Pour choisir ou déplacer, revenez à aujourd’hui.",
+    ),
+    ("past_is_compared", "Aujourd’hui est comparé à ce jour."),
+    ("compare_with_day", "Comparer avec ce jour"),
+    ("back_to_today", "Revenir à aujourd’hui"),
+    ("is_left_out", "laissé de côté, {size} avant"),
+    ("left_out_fact", "Aucune analyse ne le lit."),
+    (
+        "left_out_after",
+        "Il n’est pas dans les totaux. Les dossiers autour ne se comparent pas aux jours où il comptait.",
+    ),
+    ("do_not_count", "Ne plus compter"),
+    ("count_again", "Compter à nouveau"),
+    (
+        "now_left_out",
+        "{name} ne compte plus, dans cette analyse et les suivantes.",
+    ),
+    ("daily_ask", "Mesurer chaque jour\u{a0}?"),
+    (
+        "daily_ask_why",
+        "Une fois par jour, Gigas lit «\u{a0}{place}\u{a0}» en arrière-plan et remplit la courbe.",
+    ),
+    ("daily_yes", "Chaque jour"),
+    ("daily_no", "Non merci"),
+    (
+        "daily_started",
+        "La première mesure vient dans la journée. Pour l’arrêter\u{a0}: Préférences, Suivi.",
+    ),
     ("inside", "dans {folder}"),
     ("changed", "Dernier changement\u{a0}: {ago}."),
     ("changed_short", "changé {ago}"),
@@ -86,7 +207,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("own_list_show", "Voir votre liste"),
     (
         "only_its_content",
-        "Ce dossier reste en place. Ce qu’il contient peut partir.",
+        "Ce dossier reste. Son contenu peut partir.",
     ),
     ("is_building", "Compilation récente."),
     (
@@ -402,6 +523,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("today", "aujourd’hui"),
     ("yesterday", "hier"),
     ("unknown_date", "date inconnue"),
+    ("today_at", "aujourd’hui à {time}"),
+    ("on_day", "le {day}"),
+    ("seconds_one", "{n} seconde"),
+    ("seconds_many", "{n} secondes"),
+    ("minutes_one", "{n} minute"),
+    ("minutes_many", "{n} minutes"),
     ("days_ago_one", "il y a {n} jour"),
     ("days_ago_many", "il y a {n} jours"),
     ("months_ago_one", "il y a {n} mois"),
@@ -503,6 +630,49 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "history_not_saved",
         "Les tailles de cette analyse ne sont pas enregistrées, la prochaine n’affichera donc pas la croissance. {error} Elles vont dans {path}.",
     ),
+    (
+        "history_restarted",
+        "Les tailles passées étaient illisibles. L’ancien fichier s’appelle maintenant {path}, et un nouvel historique commence avec cette analyse.",
+    ),
+    (
+        "history_newer",
+        "Une version plus récente de Gigas a écrit les tailles passées. Elles restent telles quelles, et cette analyse n’est pas ajoutée.",
+    ),
+    ("daily_on", "La mesure de chaque jour est active."),
+    ("daily_off", "La mesure de chaque jour est arrêtée."),
+    (
+        "daily_broken",
+        "La mesure de chaque jour est active, mais son minuteur ne tourne pas.",
+    ),
+    (
+        "daily_unsupported",
+        "La mesure de chaque jour a besoin de Linux avec systemd, absent d’ici.",
+    ),
+    (
+        "daily_last",
+        "Dernière mesure\u{a0}: {day} à {time}, en {took}.",
+    ),
+    ("daily_failed", "{path}\u{a0}: {reason}"),
+    (
+        "daily_skipped",
+        "Rien à faire {day} à {time}\u{a0}: une analyse récente existait, ou une fenêtre analysait.",
+    ),
+    (
+        "daily_not_yet",
+        "Pas encore de mesure. La première vient dans la journée.",
+    ),
+    (
+        "daily_timer_failed",
+        "Le minuteur de la mesure de chaque jour n’est pas en place. Réponse du système\u{a0}: {error}",
+    ),
+    ("warning_grew", "{name} a pris {size}"),
+    ("warning_full", "Il reste {free} sur le disque"),
+    (
+        "warning_low",
+        "Il reste {free} sur ce disque, moins que votre limite de {limit}.",
+    ),
+    ("warning_left", "Il reste {free} sur ce disque."),
+    ("warning_open", "Ouvrir Gigas"),
     // Known caches
     ("cache_cargo_target", "Compilations Rust"),
     ("cache_cargo_registry", "Paquets Rust"),
@@ -623,6 +793,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "Un autre disque ou volume commence à {path}.",
     ),
     (
+        "refusal_left_out",
+        "{path} ne compte pas, Gigas ne sait donc pas ce qu’il contient. Comptez-le d’abord à nouveau.",
+    ),
+    (
         "refusal_unreadable",
         "{path} est illisible, Gigas ne peut donc pas vérifier son contenu.",
     ),
@@ -735,6 +909,48 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "L’ancien fichier est gardé ici\u{a0}: {path}",
     ),
     ("protection_complete", "Ma liste est complète"),
+    ("preferences_cat_time", "Suivi"),
+    (
+        "time_desc",
+        "Ce qui compte comme une hausse, la mesure de chaque jour et les dossiers laissés de côté.",
+    ),
+    ("growth_title", "Ce qui a grossi"),
+    ("growth_size", "Orange à partir de"),
+    (
+        "growth_size_desc",
+        "Ce que le dossier a pris depuis le jour auquel il est comparé.",
+    ),
+    ("growth_percent", "Et au moins"),
+    ("growth_percent_desc", "En proportion de sa taille."),
+    ("percent", "{n}\u{a0}%"),
+    ("daily_title", "La mesure de chaque jour"),
+    ("daily_switch", "Mesurer chaque jour"),
+    (
+        "daily_switch_desc",
+        "Lit les endroits ci-dessous une fois par jour, sauf sur batterie. N’ajoute que leurs tailles à l’historique.",
+    ),
+    ("daily_repair", "Réparer"),
+    ("daily_also", "Mesurer aussi {path}"),
+    ("warn_switch", "Me prévenir"),
+    (
+        "warn_switch_desc",
+        "Une notification par jour au plus, quand la place manque ou qu’un dossier a pris plus de 20\u{a0}Gio depuis la mesure d’avant.",
+    ),
+    ("warn_free", "Place libre"),
+    (
+        "warn_free_desc",
+        "Prévenir en dessous. Sur un petit disque, en dessous d’un cinquième.",
+    ),
+    ("left_out_title", "Dossiers laissés de côté"),
+    (
+        "left_out_desc",
+        "Aucune analyse ne les lit. Un dossier retiré de cette liste compte à nouveau dès l’analyse suivante.",
+    ),
+    (
+        "left_out_none",
+        "Aucun. Un clic droit sur une partie du cercle permet de ne plus la compter.",
+    ),
+    ("left_out_entry", "{path} ({size})"),
     ("preferences_section_shortcuts", "Raccourcis clavier"),
     ("keys_arrows", "Flèches"),
     ("shortcut_arrows", "Se déplacer dans le cercle ou la liste"),
@@ -782,6 +998,18 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("shortcut_caches", "Ce qui peut partir"),
     ("keys_letters_bin", "B"),
     ("shortcut_bin", "La corbeille"),
+    ("keys_letters_time", "T"),
+    (
+        "shortcut_time",
+        "La poignée de la courbe, qui remonte le temps",
+    ),
+    ("keys_time_arrows", "Flèches, sur la courbe"),
+    (
+        "shortcut_time_arrows",
+        "Aller à l’analyse d’avant ou d’après",
+    ),
+    ("keys_time_escape", "Échap, dans le passé"),
+    ("shortcut_time_escape", "Revenir à aujourd’hui"),
     ("keys_open", "Ctrl+O"),
     (
         "shortcut_open",

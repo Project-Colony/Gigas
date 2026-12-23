@@ -35,6 +35,15 @@ pub enum Kind {
     Mount,
     /// A btrfs subvolume, seen and not entered.
     Subvolume,
+    /// A folder that the user does not want to be read.
+    LeftOut,
+}
+
+impl Kind {
+    /// Whether it is another disk, or a part of one, that was not entered.
+    pub fn is_elsewhere(self) -> bool {
+        matches!(self, Self::Mount | Self::Subvolume)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -122,7 +131,7 @@ impl Tree {
             children: 0,
             files: u32::from(!matches!(
                 found.kind,
-                Kind::Folder | Kind::Mount | Kind::Subvolume
+                Kind::Folder | Kind::Mount | Kind::Subvolume | Kind::LeftOut
             )),
             small_files: 0,
             small_size: 0,
@@ -396,14 +405,35 @@ impl Tree {
         let Some(parent) = self.parent(id) else {
             return;
         };
-        let inside = self.inside(&[id]);
-        let removed = self.nodes[id.index()].clone();
-
         let block = self.block(parent);
         if let Some(position) = self.children(parent).iter().position(|child| *child == id) {
             self.children[block][position..].rotate_left(1);
             self.nodes[parent.index()].children -= 1;
         }
+        self.discount(id);
+    }
+
+    /// Forgets what a folder holds, as if it had not been read. It stays in its
+    /// place with a size of zero.
+    pub fn leave_out(&mut self, id: NodeId) {
+        if self.parent(id).is_none() || !self.node(id).is_folder() {
+            return;
+        }
+        self.discount(id);
+        let node = &mut self.nodes[id.index()];
+        node.kind = Kind::LeftOut;
+        node.children = 0;
+        (node.files, node.size) = (0, 0);
+        (node.small_files, node.small_size) = (0, 0);
+        if let Some(parent) = self.parent(id) {
+            self.sort_children(parent);
+        }
+    }
+
+    /// Takes an entry and everything below it out of the totals.
+    fn discount(&mut self, id: NodeId) {
+        let inside = self.inside(&[id]);
+        let removed = self.nodes[id.index()].clone();
         // Sorted once at the end: thousands of files can share a folder.
         let mut changed: HashSet<_> = self.ancestors(id).collect();
         for folder in &changed {

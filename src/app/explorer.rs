@@ -4,13 +4,16 @@
 use crate::engine::analysis::Report;
 use crate::engine::bin::{Candidate, Refusal};
 use crate::engine::caches::{self, Cache, Rule};
-use crate::engine::history::{Change, Point, RECORDED_SIZE};
+use crate::engine::culprit::{self, Culprit};
+use crate::engine::history::{Baseline, Change, Missing, Past, Point, Why};
 use crate::engine::protection::Protection;
 use crate::engine::tree::{Kind, NodeId, Tree};
+use crate::preferences::{Growth, LeftOut, Prefs};
 use crate::ui::ring::{self, Move, Part, Slice};
 use crate::wording;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -57,6 +60,12 @@ pub struct About {
     pub node: NodeId,
     pub change: Option<Change>,
     pub grown: bool,
+    /// What is behind the growth.
+    pub culprit: Option<Culprit>,
+    /// Where it may have been before, or where it may have gone.
+    pub moved: Option<PathBuf>,
+    /// Why it is not compared.
+    pub uneven: Option<(PathBuf, Why)>,
     pub points: Vec<Point>,
     /// The caches in it, for each rule, largest first.
     pub caches: Vec<(Rule, u64)>,
@@ -75,10 +84,30 @@ pub enum Step {
     Inwards,
 }
 
+/// A day of the past that is shown in the place of today.
+#[derive(Debug)]
+pub struct Travel {
+    pub column: usize,
+    /// The folder on screen, as it was. `None` when its size was not kept.
+    pub past: Option<Past>,
+}
+
 #[derive(Debug)]
 pub struct Explorer {
     report: Arc<Report>,
     protection: Protection,
+    growth: Growth,
+    /// What today is compared with.
+    baseline: Option<Baseline>,
+    /// The user chose that day.
+    is_chosen_day: bool,
+    /// What the analysis on screen does not count.
+    missing: Missing,
+    travel: Option<Travel>,
+    /// The folders that were left out, and what they took before.
+    left_out: HashMap<NodeId, u64>,
+    /// The room that they still have in the circle, in each folder around them.
+    kept_room: HashMap<NodeId, u64>,
     pub stage: Stage,
     folder: NodeId,
     chosen: Option<NodeId>,
@@ -103,6 +132,8 @@ pub struct Explorer {
     /// What cannot go, among the parts that were drawn. The answer takes a look
     /// at the disk, which no frame waits for twice.
     locks: RefCell<HashMap<NodeId, Option<Refusal>>>,
+    /// The changes that were worked out, for the same reason.
+    changes: RefCell<HashMap<NodeId, Option<Change>>>,
 }
 
 /// A line of the list of what can go. The folder of a group of one has no line
@@ -120,16 +151,24 @@ pub enum CacheLine {
 }
 
 impl Explorer {
-    pub fn new(mut report: Arc<Report>, protection: Protection) -> Self {
+    pub fn new(mut report: Arc<Report>, protection: Protection, prefs: &Prefs) -> Self {
         // The user's list may have changed during the analysis.
         mark_protected(&mut report, &protection);
         let tree = &report.scan.tree;
         let folder = tree.root();
         let not_entered = tree
             .below(folder)
-            .filter(|node| matches!(tree.node(*node).kind, Kind::Mount | Kind::Subvolume))
+            .filter(|node| tree.node(*node).kind.is_elsewhere())
             .collect();
+        let missing = Missing::of(&report.request, &report.scan);
         let mut explorer = Self {
+            baseline: report.history.baseline(&missing),
+            is_chosen_day: false,
+            missing,
+            travel: None,
+            growth: prefs.growth,
+            left_out: HashMap::new(),
+            kept_room: HashMap::new(),
             report,
             protection,
             stage: Stage::Circle,
@@ -146,7 +185,9 @@ impl Explorer {
             groups: Vec::new(),
             motion: None,
             locks: RefCell::default(),
+            changes: RefCell::default(),
         };
+        explorer.find_left_out(&prefs.left_out);
         explorer.choose_first();
         explorer
     }
@@ -183,24 +224,146 @@ impl Explorer {
         self.motion
     }
 
-    /// What happened to a folder since the analysis before. `None` for a file:
-    /// the history only has folders.
-    pub fn change(&self, node: NodeId) -> Option<Change> {
-        let tree = self.tree();
-        let data = tree.node(node);
-        data.is_folder()
-            .then(|| self.report.history.change(&tree.path(node), data.size))?
+    /// What today is compared with. `None` for a first analysis.
+    pub fn baseline(&self) -> Option<&Baseline> {
+        self.baseline.as_ref()
     }
 
-    /// Whether it is drawn as one that has grown. A few files more every day
-    /// are not growth, or everything would be orange.
+    /// Whether the user chose the day that today is compared with.
+    pub fn is_chosen_day(&self) -> bool {
+        self.is_chosen_day
+    }
+
+    /// Compares today with an analysis of the user's choice, or with the usual
+    /// one again.
+    pub fn compare_with(&mut self, column: Option<usize>) {
+        let history = &self.report.history;
+        self.is_chosen_day = column.is_some();
+        self.baseline = match column {
+            Some(column) => Some(history.compared_with(column, &self.missing)),
+            None => history.baseline(&self.missing),
+        };
+        self.travel = None;
+        self.changes.borrow_mut().clear();
+        self.refresh();
+    }
+
+    pub fn set_growth(&mut self, growth: Growth) {
+        self.growth = growth;
+        self.refresh();
+    }
+
+    /// What happened to a folder since then. `None` for a file: the history only
+    /// has folders.
+    pub fn change(&self, node: NodeId) -> Option<Change> {
+        if let Some(known) = self.changes.borrow().get(&node) {
+            return *known;
+        }
+        let tree = self.tree();
+        let data = tree.node(node);
+        let change = self
+            .baseline
+            .as_ref()
+            .filter(|_| data.is_folder())
+            .and_then(|since| {
+                let history = &self.report.history;
+                history.change(&tree.path(node), data.size, since)
+            });
+        self.changes.borrow_mut().insert(node, change);
+        change
+    }
+
+    /// Whether it is drawn as one that has grown, as far as the user's limits
+    /// say.
     pub fn has_grown(&self, node: NodeId) -> bool {
-        match self.change(node) {
-            Some(Change::Grown(gain)) => {
-                gain >= RECORDED_SIZE && gain >= self.tree().node(node).size / 50
+        let size = self.tree().node(node).size;
+        let gain = match self.change(node) {
+            Some(Change::Grown(gain)) => gain,
+            Some(Change::Appeared) => size,
+            _ => return false,
+        };
+        gain >= self.growth.minimum
+            && u128::from(gain) * 100 >= u128::from(size) * u128::from(self.growth.percent)
+    }
+
+    /// The day of the past on screen.
+    pub fn travel(&self) -> Option<&Travel> {
+        self.travel.as_ref()
+    }
+
+    /// Shows the folder as it was at an analysis. The last one is today.
+    pub fn travel_to(&mut self, column: usize) {
+        let history = &self.report.history;
+        self.travel = (column + 1 < history.columns().len()).then(|| Travel {
+            column,
+            past: history.past(self.tree(), self.folder, column),
+        });
+        self.untick_all();
+    }
+
+    pub fn back_to_today(&mut self) {
+        self.travel = None;
+    }
+
+    /// Goes to the analysis before or after the one on screen, among those that
+    /// know the chosen folder.
+    pub fn travel_by(&mut self, step: Step) {
+        let Some(about) = &self.about else {
+            return;
+        };
+        let points = &about.points;
+        let Some(last) = points.len().checked_sub(1) else {
+            return;
+        };
+        let shown = self.travel.as_ref().map(|travel| travel.column);
+        let place = points.iter().position(|point| Some(point.column) == shown);
+        let place = place.unwrap_or(last);
+        let next = match step {
+            Step::Previous => place.saturating_sub(1),
+            Step::Next => (place + 1).min(last),
+            Step::Outwards => 0,
+            Step::Inwards => last,
+        };
+        self.travel_to(points[next].column);
+    }
+
+    /// The folders that were left out, with what they took when they were last
+    /// read.
+    pub fn left_out(&self) -> &HashMap<NodeId, u64> {
+        &self.left_out
+    }
+
+    /// How many of them are in `folder`.
+    pub fn left_out_in(&self, folder: NodeId) -> usize {
+        let nodes = self.left_out.keys();
+        nodes.filter(|node| self.is_in(**node, folder)).count()
+    }
+
+    /// Stops counting a folder, without reading anything again.
+    pub fn leave_out(&mut self, node: NodeId) {
+        let path = self.tree().path(node);
+        let size = self.tree().node(node).size;
+        self.without(node, |report| report.scan.tree.leave_out(node));
+        self.missing.left_out.push(path.clone());
+        self.find_left_out(&[LeftOut { path, size }]);
+        let column = self.baseline.as_ref().map(|since| since.column);
+        self.compare_with(column.filter(|_| self.is_chosen_day));
+        self.choose(Some(node));
+    }
+
+    fn find_left_out(&mut self, list: &[LeftOut]) {
+        let tree = &self.report.scan.tree;
+        for LeftOut { path, size } in list {
+            let node = tree.find(path);
+            if let Some(node) = node.filter(|node| tree.node(*node).kind == Kind::LeftOut) {
+                self.left_out.insert(node, *size);
             }
-            Some(Change::Appeared) => true,
-            _ => false,
+        }
+        self.kept_room.clear();
+        for (node, size) in &self.left_out {
+            for around in std::iter::once(*node).chain(tree.ancestors(*node)) {
+                *self.kept_room.entry(around).or_default() += size;
+            }
         }
     }
 
@@ -218,7 +381,7 @@ impl Explorer {
     fn look_at_lock(&self, node: NodeId) -> Option<Refusal> {
         let tree = self.tree();
         let path = tree.path(node);
-        if matches!(tree.node(node).kind, Kind::Mount | Kind::Subvolume) {
+        if tree.node(node).kind.is_elsewhere() {
             return Some(Refusal::OtherDisk(path));
         }
         if let Some(reason) = self.protection.reason(&path) {
@@ -226,6 +389,10 @@ impl Explorer {
         }
         if let Some(refusal) = self.report.kept.refusal(tree, node) {
             return Some(refusal.clone());
+        }
+        // Before the move, everything in it is read, and it would not be the same.
+        if let Some(left_out) = self.left_out.keys().find(|other| self.is_in(**other, node)) {
+            return Some(Refusal::LeftOut(tree.path(*left_out)));
         }
         if path.components().any(|part| part.as_os_str() == ".git") {
             return Some(Refusal::GitStore);
@@ -242,19 +409,32 @@ impl Explorer {
 
     /// The slices of the circle, and the size of what is too thin for one.
     pub fn slices(&self) -> (Vec<Slice<NodeId>>, u64) {
-        let tree = self.tree();
-        let inside = |folder: NodeId| {
-            tree.children(folder)
-                .iter()
-                .map(|child| (*child, tree.node(*child).size))
-        };
-        let parts = inside(self.folder).map(|(what, size)| Part {
+        /// More of them would be too thin.
+        const MOST: usize = 400;
+        let parts = self.parts_of(self.folder).take(MOST);
+        let parts = parts.map(|(what, size)| Part {
             what,
             size,
-            // The layout stops at the first thin one, and they are sorted.
-            inside: inside(what).take(400).collect(),
+            inside: self.parts_of(what).take(MOST).collect(),
         });
-        ring::lay_out(parts, tree.node(self.folder).size)
+        ring::lay_out(parts, self.room_of(self.folder))
+    }
+
+    /// The size that a part is drawn with: what was left out keeps its place.
+    fn room_of(&self, node: NodeId) -> u64 {
+        self.tree().node(node).size + self.kept_room.get(&node).unwrap_or(&0)
+    }
+
+    /// What is in a folder, largest first.
+    fn parts_of(&self, folder: NodeId) -> impl Iterator<Item = (NodeId, u64)> {
+        let mut children = std::borrow::Cow::Borrowed(self.tree().children(folder));
+        if self.kept_room.contains_key(&folder) {
+            children
+                .to_mut()
+                .sort_by_key(|node| std::cmp::Reverse(self.room_of(*node)));
+        }
+        let nodes = (0..children.len()).map(move |index| children[index]);
+        nodes.map(|node| (node, self.room_of(node)))
     }
 
     /// The slice that explains the chosen one: what grew the most in it, or
@@ -299,19 +479,54 @@ impl Explorer {
     /// Works out again what is said about the chosen part.
     fn refresh(&mut self) {
         self.about = self.chosen.map(|node| {
-            let change = self.change(node);
-            let grown = self.has_grown(node);
             let tree = &self.report.scan.tree;
+            let history = &self.report.history;
             let path = tree.path(node);
+            let change = self.change(node);
+            let culprit = culprit::find(tree, node, |node| self.change(node));
+            // A folder that moved is found as it is, not in what is around it.
+            let (moved, gain) = match (&culprit, change) {
+                (Some(Culprit::One(deepest, gain)), _) => (Some(*deepest), gain.cast_signed()),
+                (_, Some(Change::Grown(gain))) => (Some(node), gain.cast_signed()),
+                (_, Some(Change::Appeared)) => (Some(node), tree.node(node).size.cast_signed()),
+                (_, Some(Change::Shrunk(loss))) => (Some(node), -loss.cast_signed()),
+                _ => (None, 0),
+            };
+            let is_large = gain.unsigned_abs() >= self.growth.minimum;
+            let moved = moved.filter(|_| is_large).zip(self.baseline.as_ref());
             About {
                 node,
                 change,
-                grown,
-                points: self.report.history.points(&path),
+                grown: self.has_grown(node),
+                culprit,
+                moved: moved.and_then(|(node, since)| history.moved(&tree.path(node), gain, since)),
+                uneven: self
+                    .baseline
+                    .as_ref()
+                    .filter(|_| change == Some(Change::NotCompared))
+                    .and_then(|since| since.uneven_for(&path).cloned()),
+                points: if tree.node(node).is_folder() {
+                    history.points(&path)
+                } else {
+                    Vec::new()
+                },
                 caches: caches::totals_below(&self.report.caches, tree, node),
                 locked: self.locked(node),
             }
         });
+    }
+
+    /// Goes to a part wherever it is, and chooses it.
+    pub fn go_to(&mut self, node: NodeId) {
+        let Some(folder) = self.tree().parent(node) else {
+            return;
+        };
+        if folder != self.folder {
+            let down = self.is_in(folder, self.folder);
+            let place = if down { self.place_of(folder) } else { None };
+            self.go(folder, |start, sweep| Move::Into { start, sweep }, place);
+        }
+        self.choose(Some(node));
     }
 
     /// Opens a folder in the circle or the list.
@@ -339,6 +554,7 @@ impl Explorer {
 
     fn go(&mut self, folder: NodeId, motion: impl Fn(f32, f32) -> Move, place: Option<(f32, f32)>) {
         self.folder = folder;
+        self.travel = None;
         self.untick_all();
         let number = self.motion.map_or(0, |(number, _)| number) + 1;
         self.motion = place.map(|(start, sweep)| (number, motion(start, sweep)));
@@ -356,6 +572,7 @@ impl Explorer {
             return;
         }
         self.stage = stage;
+        self.travel = None;
         self.untick_all();
         if stage == Stage::LargeFiles {
             self.list_large();
@@ -526,7 +743,9 @@ impl Explorer {
 
     fn caches_that_can_go(&self) -> impl Iterator<Item = &Cache> {
         let caches = self.report.caches.iter();
-        caches.filter(|cache| cache.protected.is_none() && !cache.busy)
+        caches
+            .filter(|cache| cache.protected.is_none() && !cache.busy)
+            .filter(|cache| !self.kept_room.contains_key(&cache.node))
     }
 
     /// The caches of the listed folder that a build was writing in, largest
@@ -599,28 +818,38 @@ impl Explorer {
 
     /// Takes out what went to the bin.
     pub fn remove(&mut self, node: NodeId) {
-        let gone: HashSet<NodeId> = self.tree().below(node).collect();
         let parent = self.tree().parent(node);
-
-        self.locks.borrow_mut().clear();
-        let report = Arc::make_mut(&mut self.report);
-        report.caches.retain(|cache| !gone.contains(&cache.node));
-        report.scan.tree.remove(node);
-
-        self.ticked.retain(|node| !gone.contains(node));
-        self.weigh_ticked();
-        self.not_entered.retain(|node| !gone.contains(node));
-        self.large.retain(|node| !gone.contains(node));
-        if gone.contains(&self.folder)
+        self.without(node, |report| report.scan.tree.remove(node));
+        let tree = &self.report.scan.tree;
+        let is_gone = |one: NodeId| one == node || tree.ancestors(one).any(|above| above == node);
+        if is_gone(self.folder)
             && let Some(parent) = parent
         {
             self.folder = parent;
             self.motion = None;
         }
         match self.chosen {
-            Some(chosen) if gone.contains(&chosen) => self.choose_first(),
+            Some(chosen) if is_gone(chosen) => self.choose_first(),
             _ => self.refresh(),
         }
+    }
+
+    /// Takes everything below a part out of the lists, and changes the tree.
+    fn without(&mut self, node: NodeId, change: impl FnOnce(&mut Report)) {
+        let gone: HashSet<NodeId> = self.tree().below(node).collect();
+        self.travel = None;
+        self.locks.borrow_mut().clear();
+        self.changes.borrow_mut().clear();
+        let report = Arc::make_mut(&mut self.report);
+        report.caches.retain(|cache| !gone.contains(&cache.node));
+        change(report);
+
+        self.ticked.retain(|node| !gone.contains(node));
+        self.weigh_ticked();
+        self.not_entered.retain(|node| !gone.contains(node));
+        self.large.retain(|node| !gone.contains(node));
+        self.left_out.retain(|node, _| !gone.contains(node));
+        self.find_left_out(&[]);
     }
 
     /// The user's list of protected folders changed.

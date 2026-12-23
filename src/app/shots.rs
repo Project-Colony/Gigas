@@ -765,3 +765,169 @@ fn shots_of_preferences_and_english() {
         still(&app(), "english-start");
     });
 }
+
+/// A past of a few analyses only, `.cache` taking this many GiB at each one.
+fn with_past(sizes: &[(i64, u64)]) -> App {
+    app_with(demo::report_after(sizes))
+}
+
+fn in_the_past(column: usize) -> App {
+    with(main_screen(), [Message::TravelTo(column)])
+}
+
+#[test]
+fn shots_of_the_past() {
+    with_globals(|| {
+        let past = in_the_past(3);
+        still(&past, "past");
+        hovered(&past, "past-hover-rest", 380.0, 95.0);
+        hovered(&past, "past-hover-chart", 1000.0, 190.0);
+        let mut window = Window::new(&past);
+        window.operate(crate::ui::focus::on(crate::ui::chart::HANDLE_ID));
+        window.save("past-focus");
+        still(
+            &with(in_the_past(3), [Message::CompareWith(Some(3))]),
+            "compared",
+        );
+        let documents = node(&main_screen(), "Documents");
+        let same = [Message::Press(documents), Message::TravelTo(0)];
+        still(&with(main_screen(), same), "past-documents");
+        let list = [Message::Show(Stage::List), Message::TravelTo(2)];
+        still(&with(main_screen(), list), "past-list");
+        still(&with_past(&[(12, 100)]), "two-analyses");
+        let other = [Message::TravelTo(0)];
+        still(&with(with_past(&[(12, 100)]), other), "two-analyses-past");
+        // Folders that were there and are gone, and some that were too small.
+        let gone = demo::report_with_gone();
+        still(&with(app_with(gone), [Message::TravelTo(0)]), "past-gone");
+        still(&sized(in_the_past(3), 400.0, 640.0), "past-400x640");
+        still(&sized(in_the_past(3), 760.0, 1200.0), "past-760x1200");
+        still(&sized(in_the_past(3), 1920.0, 1080.0), "past-1920x1080");
+        let enya = Change::Theme {
+            family: "stellar_blade",
+            variant: "enya",
+        };
+        still(&change(in_the_past(3), [enya]), "past-light");
+        crate::preferences::Prefs::default().apply();
+        let large = [
+            Change::FontSize(FontSize::Large),
+            Change::TextSize(TextSize::XLarge),
+        ];
+        still(&change(in_the_past(3), large), "past-text-168");
+        crate::preferences::Prefs::default().apply();
+        set_locale(Locale::En);
+        still(&in_the_past(3), "past-english");
+    });
+}
+
+#[test]
+fn shots_of_what_does_not_count() {
+    with_globals(|| {
+        let app = main_screen();
+        let parts = [".cache/colony-builds", "Jeux"].map(|path| node(&app, path));
+        let out = || {
+            let mut app = with(main_screen(), parts.map(Message::DoNotCount));
+            app.notice = None;
+            app
+        };
+        still(&out(), "left-out-chosen");
+        let cache = Message::Press(node(&app, ".cache"));
+        still(&with(out(), [cache]), "left-out-around");
+        still(&with(out(), [Message::Show(Stage::List)]), "left-out-list");
+        still(&with(out(), [Message::ShowNotRead]), "left-out-names");
+        let told = with(main_screen(), [Message::DoNotCount(parts[1])]);
+        still(&told, "left-out-told");
+        let menu = Message::OpenMenu(parts[1], Point::new(260.0, 200.0));
+        still(&with(main_screen(), [menu]), "menu-of-a-folder");
+        let enya = Change::Theme {
+            family: "stellar_blade",
+            variant: "enya",
+        };
+        still(&change(out(), [enya]), "left-out-light");
+    });
+}
+
+#[test]
+fn shots_of_the_daily_measure() {
+    use crate::engine::measure::{Failure, Place, Run};
+    use crate::engine::schedule::TimerState;
+    with_globals(|| {
+        let asked = |report| {
+            let mut app = app_with(report);
+            app.daily.timer = Some(TimerState::Missing);
+            app
+        };
+        still(&asked(report(false)), "daily-question");
+        still(&asked(report(true)), "daily-question-later");
+        still(
+            &sized(asked(report(false)), 400.0, 640.0),
+            "daily-question-400x640",
+        );
+        set_locale(Locale::En);
+        still(&asked(report(false)), "daily-question-english");
+        set_locale(Locale::Fr);
+
+        let page = |timer, on: bool| {
+            let mut app = asked(report(true));
+            app.daily.timer = Some(timer);
+            if on {
+                app.prefs.daily.places = vec![
+                    Place::of(&Request::folder(HOME)),
+                    Place::of(&Request::folder("/mnt/Jeux")),
+                ];
+                app.prefs.left_out = vec![crate::preferences::LeftOut {
+                    path: PathBuf::from(HOME).join(".cache/colony-builds"),
+                    size: 116 * demo::GIB,
+                }];
+                app.daily.log.last = Some(Run {
+                    date: demo::NOW - 43_000,
+                    seconds: 14,
+                    measured: 1,
+                    failed: Vec::new(),
+                });
+            }
+            let open = [Message::TogglePreferences, Message::Category(4)];
+            let log = app.daily.log.clone();
+            let mut app = with(app, open);
+            app.daily.log = log;
+            sized(app, 1160.0, 900.0)
+        };
+        still(&page(TimerState::Missing, false), "preferences-time-off");
+        still(&page(TimerState::Active, true), "preferences-time");
+        let mut broken = page(TimerState::Stopped, true);
+        broken.daily.log.last.as_mut().unwrap().failed = vec![Failure {
+            place: "/mnt/Jeux".into(),
+            reason: Problem::DiskAway.message(),
+        }];
+        still(&broken, "preferences-time-broken");
+        still(
+            &page(TimerState::Unsupported, false),
+            "preferences-time-unsupported",
+        );
+        still(
+            &sized(page(TimerState::Active, true), 420.0, 640.0),
+            "preferences-time-narrow",
+        );
+    });
+}
+
+/// One folder that explains the growth, one that moved, and one that is not
+/// compared.
+#[test]
+fn shots_of_the_culprit() {
+    with_globals(|| {
+        still(&app_with(demo::report_with_culprit()), "culprit");
+        let app = app_with(demo::report_with_culprit());
+        let videos = Message::Press(node(&app, "Vidéos"));
+        still(&with(app, [videos]), "culprit-moved");
+        let app = app_with(demo::report_with_culprit());
+        let large = [
+            Change::FontSize(FontSize::Large),
+            Change::TextSize(TextSize::XLarge),
+        ];
+        still(&change(app, large), "culprit-text-168");
+        crate::preferences::Prefs::default().apply();
+        let small = sized(app_with(demo::report_with_culprit()), 400.0, 640.0);
+        still(&small, "culprit-400x640");
+    });
+}

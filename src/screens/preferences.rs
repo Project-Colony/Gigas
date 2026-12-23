@@ -1,7 +1,7 @@
 //! The Preferences page: the categories of the Colony kit, then what is never
 //! thrown away.
 
-use super::name;
+use super::{name, over_time};
 use crate::app::{App, Message, PAGE};
 use crate::i18n::{t, t_with};
 use crate::logging;
@@ -24,12 +24,13 @@ const SHORTCUTS_SECTION: &str = "shortcuts";
 
 /// The place of Protection in the list of categories.
 pub const PROTECTION: usize = STANDARD_CATEGORIES.len();
+const OVER_TIME: usize = PROTECTION + 1;
 
 /// The field for the list of protected folders.
 pub const ENTRY: &str = "entry";
 
 /// The shortcuts, as pairs of string keys: what to press, what happens.
-const SHORTCUTS: [(&str, &str); 21] = [
+const SHORTCUTS: [(&str, &str); 24] = [
     ("keys_arrows", "shortcut_arrows"),
     ("keys_pages", "shortcut_pages"),
     ("keys_ends", "shortcut_ends"),
@@ -47,6 +48,9 @@ const SHORTCUTS: [(&str, &str); 21] = [
     ("keys_letters_large", "shortcut_large"),
     ("keys_letters_caches", "shortcut_caches"),
     ("keys_letters_bin", "shortcut_bin"),
+    ("keys_letters_time", "shortcut_time"),
+    ("keys_time_arrows", "shortcut_time_arrows"),
+    ("keys_time_escape", "shortcut_time_escape"),
     ("keys_open", "shortcut_open"),
     ("keys_again", "shortcut_again"),
     ("keys_preferences", "shortcut_preferences"),
@@ -54,7 +58,7 @@ const SHORTCUTS: [(&str, &str); 21] = [
 ];
 
 /// General (with Language), Appearance and Accessibility from the Colony kit,
-/// then Protection and About.
+/// then Protection, Over time and About.
 pub fn view<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
     // The page has the sizes of the kit, whatever the window.
     let typo = typography();
@@ -74,12 +78,18 @@ pub fn view<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
         1 => kit.appearance().into(),
         2 => kit.accessibility().into(),
         PROTECTION => protection(app, &typo, look),
+        // The controls of the window at the size of this page.
+        OVER_TIME => over_time::view(app, &typo, &look.with_text(typo)),
         _ => about(app, &typo).into(),
     };
     let labels: Vec<&'static str> = STANDARD_CATEGORIES
         .iter()
         .map(|key| t(key))
-        .chain([t("preferences_cat_protection"), t(ABOUT_CATEGORY)])
+        .chain([
+            t("preferences_cat_protection"),
+            t("preferences_cat_time"),
+            t(ABOUT_CATEGORY),
+        ])
         .collect();
 
     let content = scroll(

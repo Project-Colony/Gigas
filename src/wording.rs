@@ -1,5 +1,6 @@
 //! Sizes, numbers and dates, written the way each language writes them.
 
+use crate::engine::calendar::date;
 use crate::i18n::{Locale, locale, t, t_with};
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -130,12 +131,6 @@ pub fn seconds(date: SystemTime) -> i64 {
     }
 }
 
-/// `None` for a date that no calendar has, from a damaged file.
-fn date(at: i64) -> Option<Date> {
-    let at = Timestamp::from_second(at).ok()?;
-    Some(at.to_zoned_datetime(TimeZone::system()).date())
-}
-
 fn days_between(from: Date, to: Date) -> i64 {
     to.duration_since(from).as_hours().div_euclid(24)
 }
@@ -156,6 +151,36 @@ pub fn day(at: i64, now: i64) -> String {
     } else {
         whole_day(at)
     }
+}
+
+/// The same with the time when it is today: several analyses can be of one day.
+pub fn moment(at: i64, now: i64) -> String {
+    let day = day(at, now);
+    if day == t("today") {
+        t_with("today_at", &[("time", &clock(at))])
+    } else {
+        day
+    }
+}
+
+/// `le 1er décembre`, `hier`: when something was, in a sentence.
+pub fn on_day(at: i64, now: i64) -> String {
+    let moment = moment(at, now);
+    match date(at).zip(date(now)) {
+        Some((date, today)) if !(0..=1).contains(&days_between(date, today)) => {
+            t_with("on_day", &[("day", &moment)])
+        }
+        _ => moment,
+    }
+}
+
+/// `depuis le 1er décembre`, `since yesterday`.
+pub fn since_day(at: i64, now: i64) -> String {
+    let day = match locale() {
+        Locale::Fr => on_day(at, now),
+        Locale::En => moment(at, now),
+    };
+    t_with("since_day", &[("day", &day)])
 }
 
 /// `1er décembre 2025`, whatever the year is now.
@@ -206,6 +231,14 @@ pub fn within(from: i64, to: i64) -> String {
         129_600..1_123_200 => count_in_words("within_days", rounded(DAY)),
         1_123_200..5_184_000 => count_in_words("within_weeks", rounded(7 * DAY)),
         _ => count_in_words("within_months", rounded(30 * DAY)),
+    }
+}
+
+/// How long something lasted: `14 secondes`.
+pub fn lasted(seconds: u64) -> String {
+    match seconds {
+        ..100 => count("seconds", seconds),
+        _ => count("minutes", (seconds + 30) / 60),
     }
 }
 
@@ -280,6 +313,11 @@ mod tests {
             let now = 1_797_940_800;
             assert_eq!(day(now, now), "aujourd’hui");
             assert_eq!(day(now - DAY, now), "hier");
+            assert_eq!(on_day(now - DAY, now), "hier");
+            assert_eq!(on_day(now - 21 * DAY, now), "le 1er décembre");
+            assert!(on_day(now - 60, now).starts_with("aujourd’hui à "));
+            assert_eq!(lasted(1), "1 seconde");
+            assert_eq!(lasted(150), "3 minutes");
             assert_eq!(day(now - 21 * DAY, now), "1er décembre");
             assert_eq!(day(now - 365 * DAY, now), "22 décembre 2025");
             assert_eq!(whole_day(now - 21 * DAY), "1er décembre 2026");
