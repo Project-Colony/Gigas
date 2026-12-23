@@ -1,7 +1,7 @@
 //! Files with the same content, from the choice of the folders to the bin.
 
 use super::copies::{Ask, Copies, Page};
-use super::demo::{self, GIB, HOME, app_with, with_globals};
+use super::demo::{self, GIB, HOME, app_with, guard, with_globals};
 use super::live::Live;
 use super::tests::for_real::{accepted, real_app, run};
 use super::tests::{letter, named, node, send, view};
@@ -86,6 +86,18 @@ fn the_folders_are_chosen_by_the_user_and_never_a_whole_disk() {
             names.iter().filter(|name| **name == path("Vidéos")).count(),
             1
         );
+        let own = guard().places.personal;
+        let sizes = |is_own: bool| {
+            let tree = view(&app).tree();
+            let places = places
+                .iter()
+                .filter(|one| own.contains(&one.path) == is_own);
+            places
+                .map(|one| tree.node(one.node).size)
+                .collect::<Vec<_>>()
+        };
+        assert!(sizes(true).is_sorted_by(|a, b| a >= b), "largest first");
+        assert!(sizes(false).is_sorted_by(|a, b| a >= b));
         // Enter searches, and nothing is chosen.
         named(&mut app, Named::Enter);
         assert!(view(&app).copies.search().is_none());

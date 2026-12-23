@@ -346,8 +346,8 @@ impl App {
         self.copies_mut()?.results.as_mut()
     }
 
-    /// The folders to choose from: the one on screen, those of the user, those that
-    /// were chosen, then what the circle shows. Never a whole disk or the whole home
+    /// The folders to choose from: the one on screen, those of the user and those that
+    /// were chosen, then what the circle shows, each time the largest first. Never a whole disk or the whole home
     /// folder, where programs have thousands of files that are the same.
     pub fn places_to_search(&self, explorer: &Explorer) -> Vec<Place> {
         let tree = explorer.tree();
@@ -358,12 +358,12 @@ impl App {
             .chain(chosen)
             .filter_map(|path| tree.find(path))
             .filter(is_a_folder);
-        let known: Vec<_> = known.collect();
+        let on_screen = tree.children(explorer.folder()).iter().copied();
+        let on_screen = explorer.chosen().into_iter().chain(on_screen);
         let mut seen = HashSet::new();
         std::iter::once(explorer.folder())
-            .chain(known)
-            .chain(explorer.chosen().filter(is_a_folder))
-            .chain(tree.children(explorer.folder()).iter().copied())
+            .chain(explorer.by_size(known))
+            .chain(explorer.by_size(on_screen))
             .filter(is_a_folder)
             .filter(|node| seen.insert(*node))
             .map(|node| (node, tree.path(node)))

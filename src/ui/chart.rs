@@ -54,8 +54,8 @@ struct State {
 }
 
 impl<Message> Chart<'_, Message> {
-    /// Where each mark is. The lowest one stays above the edge, so that a
-    /// small folder does not look empty.
+    /// Where each mark is. The lowest one stays above the edge, so that a small folder
+    /// does not look empty, and the highest one has room for the ring around it.
     fn points(&self, width: f32, height: f32) -> Vec<Point> {
         let sizes = || self.marks.iter().map(|mark| mark.size as f32);
         let (least, most) = (
@@ -64,6 +64,7 @@ impl<Message> Chart<'_, Message> {
         );
         let (first, last) = (self.marks[0].date, self.marks[self.marks.len() - 1].date);
         let (time, range) = ((last - first).max(1) as f32, most - least);
+        let (top, bottom) = (self.look.px(6.0), height * 0.83);
         self.marks
             .iter()
             .map(|mark| {
@@ -74,7 +75,7 @@ impl<Message> Chart<'_, Message> {
                 };
                 Point::new(
                     (mark.date - first) as f32 / time * width,
-                    height * (0.83 - 0.8 * part),
+                    bottom - (bottom - top) * part,
                 )
             })
             .collect()

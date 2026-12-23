@@ -171,6 +171,26 @@ pub mod tests {
         assert!(made.unwrap().success());
     }
 
+    #[test]
+    #[cfg(unix)]
+    fn nobody_else_reads_these_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = Folder::new("storage-rights");
+        let rights = |name: &str| {
+            let data = fs::metadata(folder.0.join(name)).unwrap();
+            data.permissions().mode() & 0o777
+        };
+        // As 0.1.0 made it.
+        fs::write(folder.0.join("old.log"), "x").unwrap();
+        fs::set_permissions(folder.0.join("old.log"), PermissionsExt::from_mode(0o644)).unwrap();
+        create_private(&folder.0.join("old.log")).unwrap();
+        let file = folder.0.join("file.json");
+        Held::new(&file).unwrap().replace(b"{}").unwrap();
+        for name in ["old.log", "file.json", "file.json.lock"] {
+            assert_eq!(rights(name), 0o600, "{name}");
+        }
+    }
+
     /// Two windows that save at the same time.
     #[test]
     fn a_file_is_always_one_of_the_versions_written() {

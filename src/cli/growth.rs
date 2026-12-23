@@ -3,7 +3,7 @@
 
 use super::output::{self, Said, about, date, sized};
 use super::{End, JSON_VERSION};
-use crate::engine::history::History;
+use crate::engine::history::{History, RECORDED_SIZE};
 use crate::engine::trash;
 use crate::i18n::{t, t_with};
 use crate::wording;
@@ -76,7 +76,9 @@ pub fn run(history: Option<&History>, folder: &Path, since: i64, json: bool) -> 
             });
         }
     }
-    lines.retain(|line| line.change() != 0);
+    // Once the bin is out of it, what is left can be small on both dates.
+    let is_large = |line: &Line| line.before.unwrap_or(0).max(line.after) >= RECORDED_SIZE;
+    lines.retain(|line| line.change() != 0 && is_large(line));
     lines.sort_by(|a, b| {
         let order = b.change().cmp(&a.change());
         order.then_with(|| a.path.cmp(&b.path))
