@@ -49,6 +49,16 @@ impl Waiting {
             .find(|waiting| path.starts_with(waiting))
     }
 
+    /// The copy that waits because a file stays that is `path`, or in it.
+    pub fn copy_that_needs(&self, path: &Path) -> Option<&Path> {
+        let mut copies = self.items.iter().map(|item| &item.candidate);
+        let copy = copies.find(|copy| {
+            let original = copy.copy_of.as_ref();
+            original.is_some_and(|original| original.path.starts_with(path))
+        });
+        copy.map(|copy| copy.path.as_path())
+    }
+
     pub fn take_out(&mut self, path: &Path) {
         self.items.retain(|item| item.candidate.path != path);
     }
@@ -66,7 +76,10 @@ impl Waiting {
             .into_iter()
             .filter_map(|item| {
                 if item.candidate.path.starts_with(root) {
-                    find(&item.candidate.path)
+                    let mut found = find(&item.candidate.path)?;
+                    // The analysis does not know why it goes.
+                    found.candidate.copy_of = item.candidate.copy_of;
+                    Some(found)
                 } else {
                     Some(Item { node: None, ..item })
                 }

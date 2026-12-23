@@ -6,6 +6,9 @@ mod again;
 mod again_tests;
 pub mod basket;
 mod bin;
+pub mod copies;
+#[cfg(test)]
+mod copies_tests;
 #[cfg(test)]
 pub mod demo;
 pub mod explorer;
@@ -33,6 +36,7 @@ use crate::engine::background;
 use crate::engine::bin::emptying::{self, Returned};
 use crate::engine::bin::{self as engine_bin, Entry, Guard, Naming, Refusal, Review, contents};
 use crate::engine::changed::News;
+use crate::engine::copies::{search, share};
 use crate::engine::disks::{self, Disk};
 use crate::engine::find::Found;
 use crate::engine::live::LivePart;
@@ -203,6 +207,8 @@ pub enum Side {
     /// Why the files of a disk do not add up to what it uses.
     Rest,
     Basket(Basket),
+    /// Files with the same content.
+    Copies(usize),
     /// What waits next to the bin.
     Waiting(usize),
     Bin(usize),
@@ -394,6 +400,10 @@ pub enum Message {
     CopyCommand(String),
     /// The folders that could not be read, one path per line.
     CopyNotRead,
+    /// About files with the same content.
+    Copies(copies::Ask),
+    CopiesSearched(u64, Option<search::Event>),
+    CopiesShared(u64, Option<share::Event>),
     Emptying(u64, emptying::Event),
 }
 
@@ -693,7 +703,8 @@ impl App {
                         explorer.choose(Some(node));
                     }
                 });
-                return self.follow_table();
+                let copies = self.follow_part_in_copies(node);
+                return Task::batch([self.follow_table(), copies]);
             }
             Message::Enter(node) => {
                 self.explore(|explorer| explorer.enter(node));
@@ -788,6 +799,10 @@ impl App {
                 self.edit(move |prefs| prefs.daily.least_free = size);
             }
 
+            // One thing at a time.
+            Message::CloseSide if matches!(self.side, Side::Copies(_)) && self.has_open_group() => {
+                return self.close_group();
+            }
             Message::CloseSide => self.close_side(),
             Message::ShowCaches => {
                 self.explore(|explorer| {
@@ -893,6 +908,9 @@ impl App {
                     return self.copy(lines.join("\n"), "list_copied");
                 }
             }
+            Message::Copies(ask) => return self.ask_copies(ask),
+            Message::CopiesSearched(number, event) => return self.copies_searched(number, event),
+            Message::CopiesShared(number, event) => return self.copies_shared(number, event),
             Message::Emptying(number, event) => return self.emptied(number, event),
         }
         Task::none()
@@ -1223,6 +1241,7 @@ impl App {
             Some(mut before) if before.report().request.root == explorer.report().request.root => {
                 explorer.to_read = std::mem::take(&mut before.to_read).without(&done);
                 explorer.resume(&before);
+                explorer.take_copies_of(&mut before);
                 self.follow_comparison(&before, &mut explorer);
             }
             Some(before) => {
@@ -1276,8 +1295,11 @@ impl App {
         if let Screen::Ready(explorer) = &mut self.screen {
             explorer.back_to_today();
             change(explorer);
-            self.side = Side::About;
-            self.side_offset = 0.0;
+            // Folders are chosen for this one in the circle.
+            if !matches!(self.side, Side::Copies(_)) {
+                self.side = Side::About;
+                self.side_offset = 0.0;
+            }
         }
     }
 
@@ -1300,9 +1322,11 @@ impl App {
     /// The line that the arrows are on, in the list on the right.
     fn side_line(&mut self) -> Option<&mut usize> {
         match &mut self.side {
-            Side::Caches(line) | Side::NotRead(line) | Side::Waiting(line) | Side::Bin(line) => {
-                Some(line)
-            }
+            Side::Caches(line)
+            | Side::NotRead(line)
+            | Side::Copies(line)
+            | Side::Waiting(line)
+            | Side::Bin(line) => Some(line),
             Side::About | Side::Rest | Side::Basket(_) => None,
         }
     }

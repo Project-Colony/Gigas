@@ -42,6 +42,12 @@ pub enum Refusal {
     Swapped,
     /// It no longer has the files that prove it is a cache.
     NotACache,
+    /// It was to go because this file has the same content, which is not true any more.
+    NotACopy(PathBuf),
+    /// This file was to stay in its place, and is gone or changed.
+    NoOriginal(PathBuf),
+    /// It is, or holds, the file that stays in the place of this copy.
+    KeptFor(PathBuf),
     /// This program uses it.
     InUse(String),
     /// A build wrote in it during the analysis.
@@ -101,6 +107,9 @@ impl Refusal {
             Self::Missing => t("refusal_missing").to_string(),
             Self::Changed => t("refusal_changed").to_string(),
             Self::Swapped => t("refusal_swapped").to_string(),
+            Self::NotACopy(path) => with_path("refusal_not_a_copy", path),
+            Self::NoOriginal(path) => with_path("refusal_no_original", path),
+            Self::KeptFor(path) => with_path("refusal_kept_for", path),
             Self::NotACache => t("refusal_not_a_cache").to_string(),
             Self::Building => t("refusal_building").to_string(),
             Self::InUse(program) => t_with("refusal_in_use", &[("program", program)]),
@@ -213,6 +222,9 @@ mod tests {
             Refusal::Partial,
             Refusal::Changed,
             Refusal::NotACache,
+            Refusal::NotACopy(path.clone()),
+            Refusal::NoOriginal(path.clone()),
+            Refusal::KeptFor(path.clone()),
             Refusal::InUse("cargo".into()),
             Refusal::Building,
             Refusal::NotAllowed,

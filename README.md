@@ -21,11 +21,13 @@ system's bin, and Gigas can put it back.
 > tests are started by hand. On Linux the program has also been run whole in a
 > sandbox, on a small invented home folder: the analysis, a drag to the bin, the
 > question, the move, and putting back, also what another program had thrown
-> away, finding a name and reading a folder again. There the processor drew the window; pictures of the screens were also
-> drawn on an NVIDIA card. Not tried yet: a home folder in daily use, the daily
-> timer and its notification on a real session, the window that picks a folder,
-> opening the file manager, Steam or the system's bin, a removable disk, moving
-> items on NTFS or exFAT disks.
+> away, finding a name, reading a folder again, and three copies of a 200 MB file
+> that shared their space on btrfs with the same checksums afterwards. There the
+> processor drew the window; pictures of the screens were also drawn on an NVIDIA
+> card. Not tried yet: a home folder in daily use, the daily timer and its
+> notification on a real session, the window that picks a folder, opening the file
+> manager, Steam or the system's bin, a removable disk, moving items on NTFS or
+> exFAT disks, sharing the space on XFS.
 
 ![The circle of a home folder, with the .cache folder in orange](assets/screenshots/circle.png)
 
@@ -117,6 +119,22 @@ that has been large for years.
   not in the list of what can go, since it can hold saves: you can still choose it
   yourself, and Gigas then asks you to write the name of its folder. An installed game
   has a button that opens Steam's own removal.
+- Finds files with the same content, in the folders you tick (`D`). It never takes
+  the whole home folder or a whole disk, where programs keep thousands of files that
+  are the same. It compares the length of the files of 1 MiB and more (you can raise
+  this), then their first and last 64 KiB, then every byte through a BLAKE3 hash.
+  Protected folders, known caches, `.git`, `node_modules` and Windows prefixes are not
+  read. The search goes on when you look at something else. A line across the circle
+  ties the parts that hold the same file.
+- Shares the space of identical files on btrfs and XFS under Linux. The kernel compares
+  the bytes itself and makes the files use the same blocks: each file stays in its
+  place, with its content and its date. Files that already share their blocks are shown
+  as such. On ext4 and other formats this cannot be done, and Gigas says so.
+- Can also send a copy to the bin. One file of the group always stays: Gigas proposes the
+  oldest one that is not in your downloads, and you can choose another. The copy waits
+  next to the bin like everything else, and right before the move both files are
+  compared again byte by byte. The files of Steam, of a program or of a Git repository
+  cannot be chosen.
 - Sets things aside before anything moves. Drag a part of the circle or a line of
   the list to the bin, or press `Delete`: the bin then shows how many items wait
   and how much they take. A click on it opens that list, where a cross takes an
@@ -185,6 +203,10 @@ damaged, nothing goes to the bin until you confirm that list.
 - Only the administrator can read the compressed size of a file on btrfs, or list
   its snapshots. Gigas never asks for that password, so it names these causes
   without their size.
+- The search for identical files looks at the files that the analysis saw. Read a
+  folder again (`Ctrl+R`) when something new came into it. A folder counts as the one of
+  a program when a library (`.dll`, `.so`, `.dylib`) is in it or in a folder around it.
+- Blocks that a snapshot also uses stay taken after sharing.
 - What is below a path of more than 4,096 characters on Linux cannot be read. It
   is listed as left out and does not count.
 
@@ -201,6 +223,7 @@ damaged, nothing goes to the bin until you confirm that list.
 | `Menu`, `Shift+F10` | what can be done with the chosen part, as a right click |
 | `Ctrl+Z` | put back what moved last, or take back "Protect" |
 | `L`, `F`, `C`, `B` | list or circle, large files, what can go, the bin |
+| `D` | files with the same content: the folders to look into, then what was found |
 | `T`, then the arrows | the handle of the chart: go back in time |
 | `F5` | analyse again |
 | `Ctrl+R` | read the chosen folder again, or the one on screen |

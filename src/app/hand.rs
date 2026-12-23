@@ -2,6 +2,7 @@
 //! opens on it. Both keep the part they started with, whatever is under the
 //! pointer later.
 
+use super::copies::Ask;
 use super::explorer::Explorer;
 use super::{App, Message, Screen};
 use crate::engine::tree::NodeId;
@@ -129,6 +130,10 @@ impl App {
         }
         let again = Message::ReadAgain(vec![path.to_path_buf()]);
         choices.push((t("read_again"), again));
+        if self.can_look_for_copies(explorer, node, path) {
+            let look = Ask::LookIn(path.to_path_buf());
+            choices.push((t("copies_in"), Message::Copies(look)));
+        }
         if explorer.tree().node(node).is_folder() {
             choices.push((t("do_not_count"), Message::DoNotCount(node)));
         }

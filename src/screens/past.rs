@@ -101,6 +101,7 @@ pub fn circle<'a>(
         }),
         hand: None,
         held: None,
+        ties: Vec::new(),
     }
     .into()
 }

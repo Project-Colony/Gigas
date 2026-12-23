@@ -58,6 +58,8 @@ pub struct Arc<What> {
     pub striped: bool,
     /// It is being read again.
     pub reading: bool,
+    /// The chosen line is about what it holds.
+    pub tied: bool,
     /// What a click on it does.
     pub hint: &'static str,
 }
@@ -78,6 +80,7 @@ impl<What> Arc<What> {
             gone: false,
             striped: false,
             reading: false,
+            tied: false,
             hint: "",
         }
     }
@@ -112,10 +115,25 @@ pub struct Centre {
     pub hint: String,
 }
 
+/// A line from one part to another, across the centre: they hold the same.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tie {
+    /// The angle of each end.
+    pub ends: [f32; 2],
+    /// What a click is about.
+    pub number: u32,
+    /// The one that is told about on the right.
+    pub chosen: bool,
+    /// What the centre says while the pointer is on it.
+    pub centre: Centre,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target<What> {
     Centre,
     Part(What),
+    /// Lines with this number.
+    Tie(u32),
     /// What is too thin to be drawn, all together.
     Rest,
     /// What the disk uses and no file explains.
@@ -171,6 +189,8 @@ pub struct Circle<'a, What, Message> {
     pub hand: Option<Hand<'a, What, Message>>,
     /// The part whose menu is open: it stays lit under it.
     pub held: Option<What>,
+    /// The chosen ones last: they are drawn over the others.
+    pub ties: Vec<Tie>,
 }
 
 #[derive(Debug)]
@@ -312,6 +332,9 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
         let offset = at? - state.centre();
         let distance = offset.x.hypot(offset.y) / self.unit;
         if distance <= ring::CENTRE {
+            if let Some(number) = self.tie_at((offset.x / self.unit, offset.y / self.unit)) {
+                return Some(Target::Tie(number));
+            }
             return Some(Target::Centre);
         }
         let angle = ring::angle_of(offset.x, offset.y);
@@ -328,6 +351,17 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
             true if is_in(hidden) => Some(Target::Hidden),
             _ => None,
         }
+    }
+
+    /// The line under the pointer, or close to it.
+    fn tie_at(&self, at: (f32, f32)) -> Option<u32> {
+        /// In pixels of the design.
+        const NEAR: f32 = 4.0;
+        let distance = |tie: &Tie| ring::distance_to(&ring::across(tie.ends[0], tie.ends[1]), at);
+        let near = self.ties.iter().map(|tie| (distance(tie), tie.number));
+        let near = near.filter(|(distance, _)| *distance <= NEAR);
+        near.min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, number)| number)
     }
 
     fn rests(&self) -> (Option<ring::Arc>, Option<ring::Arc>) {
@@ -448,8 +482,9 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
                 let color = mix(fill, self.look.ground, 0.34);
                 self.draw_hatching(frame, at, (inner, outer), (start, sweep), color);
             }
-            // As empty as its place will be.
-            if self.arcs[index].waits && !self.arcs[index].dimmed {
+            // As empty as its place will be, or lit by the line that ends below it.
+            let is_empty = self.arcs[index].waits && !self.arcs[index].dimmed;
+            if is_empty || self.arcs[index].tied {
                 frame.stroke(
                     &path,
                     Stroke::default()
@@ -734,6 +769,8 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
             );
         }
 
+        self.draw_ties(state, frame, at);
+
         // Under the pointer, a part says its name here: nothing hides the
         // circle.
         let hovered = match state.hover {
@@ -749,6 +786,11 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
                     })
             }
             Some(Target::Rest) => Some(self.rest.clone()),
+            Some(Target::Tie(number)) => {
+                let mut ties = self.ties.iter();
+                let tie = ties.find(|tie| tie.number == number);
+                tie.map(|tie| tie.centre.clone())
+            }
             Some(Target::Hidden) => self.hidden.as_ref().map(|(.., centre)| centre.clone()),
             _ => None,
         };
@@ -773,6 +815,18 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
         let over = |color| look.readable_on(color, fill);
         let down = |down: f32| Point::new(at.x, at.y + down * scale);
         let quiet = over(look.muted);
+        // The lines go around, but for a long name: they would cut its letters.
+        if !self.ties.is_empty() {
+            let wide = |text: &str, font, size| measure(text, font, size, f32::MAX).width;
+            let (label, amount) = (
+                wide(&label, typo.regular, label_size),
+                wide(&shown.size.0, typo.bold, 46.0 * scale),
+            );
+            let size = Size::new(label.max(amount) + 16.0 * scale, 100.0 * scale);
+            let corner = Point::new(at.x - size.width / 2.0, at.y - 57.0 * scale);
+            let round = iced::border::radius(12.0 * scale);
+            frame.fill(&Path::rounded_rectangle(corner, size, round), fill);
+        }
         write(frame, label, down(-44.5), (label_size, typo.regular, quiet));
         // "1 023,4" is the longest: it shrinks rather than touch the ring.
         let big = 46.0 * scale;
@@ -794,7 +848,15 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
         let low = 60.0 * scale;
         let small = 11.0 * scale;
         let hint = measure(&shown.hint, typo.regular, small, f32::MAX).width;
-        if hint <= room(low + small * 0.6) {
+        // Where lines cross, it waits for the pointer.
+        let is_wanted = self.ties.is_empty() || state.hover == Some(Target::Centre);
+        if is_wanted && hint <= room(low + small * 0.6) {
+            if !self.ties.is_empty() {
+                let size = Size::new(hint + 10.0 * scale, small * 1.5);
+                let corner = down(60.0) - iced::Vector::new(size.width / 2.0, size.height / 2.0);
+                let round = iced::border::radius(4.0 * scale);
+                frame.fill(&Path::rounded_rectangle(corner, size, round), fill);
+            }
             let faint = over(look.faint);
             write(
                 frame,
@@ -802,6 +864,49 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
                 down(60.0),
                 (small, typo.regular, faint),
             );
+        }
+    }
+
+    /// From the parts that hold a file to those that hold the same.
+    fn draw_ties(&self, state: &State<What>, frame: &mut Frame, at: Point) {
+        if state.done(state.moved_at, MOVE) < 1.0 {
+            return;
+        }
+        let look = &self.look;
+        let has_chosen = self.ties.iter().any(|tie| tie.chosen);
+        for tie in &self.ties {
+            let is_strong = tie.chosen || state.hover == Some(Target::Tie(tie.number));
+            let points = ring::across(tie.ends[0], tie.ends[1]);
+            let place = |(x, y): (f32, f32)| Point::new(at.x + x * self.unit, at.y + y * self.unit);
+            let line = Path::new(|path| {
+                path.move_to(place(points[0]));
+                points[1..]
+                    .iter()
+                    .for_each(|point| path.line_to(place(*point)));
+            });
+            let color = if is_strong {
+                look.accent
+            } else {
+                // Behind the chosen one, they only say that there are others.
+                let strength = if has_chosen { 0.3 } else { 0.55 };
+                mix(look.surface, look.tint_strong(), strength)
+            };
+            let width = if is_strong { 2.6 } else { 1.2 } * self.unit.max(0.7);
+            let line_of = |color, width| Stroke {
+                line_cap: LineCap::Round,
+                line_join: canvas::LineJoin::Round,
+                ..Stroke::default().with_color(color).with_width(width)
+            };
+            if is_strong {
+                // Apart from the parts and the lines that it crosses.
+                frame.stroke(&line, line_of(look.surface, width * 2.4));
+            }
+            frame.stroke(&line, line_of(color, width));
+            for end in [points[0], points[points.len() - 1]].map(place) {
+                let radius = if is_strong { 4.6 } else { 2.0 } * self.unit.max(0.7);
+                frame.fill(&Path::circle(end, radius * 1.6), look.surface);
+                frame.fill(&Path::circle(end, radius), color);
+            }
         }
     }
 

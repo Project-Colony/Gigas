@@ -5,6 +5,8 @@
 
 use super::again::ToRead;
 use super::basket::{Shared, State};
+use super::copies::{Ask, Copies};
+use super::copies_tests::{found as copies_found, on_the_line_of};
 use super::demo::{self, HOME, app, app_with, report, with_globals};
 use super::explorer::{Explorer, Filter, Stage, Step};
 use super::{App, Message, Notice, Reading, Screen, Side, live};
@@ -13,6 +15,8 @@ use crate::engine::analysis;
 use crate::engine::bin::emptying::Returned;
 use crate::engine::bin::{Caution, Ignored, Refusal, Review};
 use crate::engine::changed::News;
+use crate::engine::copies::search::{self as copies_search, Step as Part};
+use crate::engine::copies::share as copies_share;
 use crate::engine::find::{Pattern, search};
 use crate::engine::git::Work;
 use crate::engine::problem::Problem;
@@ -1196,3 +1200,137 @@ fn shots_of_every_width() {
         still(&with(main_screen(), page), "preferences-drawing");
     });
 }
+
+fn ask(app: App, asks: impl IntoIterator<Item = Ask>) -> App {
+    with(app, asks.into_iter().map(Message::Copies))
+}
+
+#[test]
+fn shots_of_the_copies() {
+    with_globals(|| {
+        let folders = || ask(app_with(demo::report_with_copies()), [Ask::Open]);
+        still(&folders(), "copies-folders");
+        let chosen =
+            ["Documents", "Vidéos"].map(|name| Ask::Folder(PathBuf::from(HOME).join(name)));
+        still(&ask(folders(), chosen.clone()), "copies-folders-chosen");
+        still(
+            &sized(ask(folders(), chosen.clone()), 400.0, 640.0),
+            "copies-folders-400x640",
+        );
+
+        let progress = |step, done, total| copies_search::Progress { step, done, total };
+        for (name, progress) in [
+            ("copies-lengths", progress(Part::Lengths, 41_200, 0)),
+            (
+                "copies-searching",
+                progress(Part::Contents, 14 * demo::GIB, 38 * demo::GIB),
+            ),
+        ] {
+            let mut app = ask(folders(), chosen.clone());
+            if let Screen::Ready(explorer) = &mut app.screen {
+                let folders = explorer.copies.folders.clone();
+                explorer.copies = Copies::searching(progress);
+                explorer.copies.folders = folders;
+            }
+            still(&app, name);
+            still(&with(app, [Message::CloseSide]), &format!("{name}-closed"));
+        }
+
+        still(&copies_found("btrfs"), "copies");
+        let app = copies_found("btrfs");
+        let line = on_the_line_of(&app, 3);
+        hovered(&app, "copies-hover-line", line.x, line.y);
+        still(&copies_found("ext4"), "copies-ext4");
+        let ticked = [0, 1, 4].map(Ask::TickGroup);
+        still(&ask(copies_found("btrfs"), ticked.clone()), "copies-ticked");
+        still(
+            &sized(ask(copies_found("btrfs"), ticked.clone()), 400.0, 640.0),
+            "copies-400x640",
+        );
+        still(
+            &sized(ask(copies_found("btrfs"), ticked), 2560.0, 1440.0),
+            "copies-2560x1440",
+        );
+
+        let group = |format: &str, number| ask(copies_found(format), [Ask::OpenGroup(number)]);
+        still(&group("btrfs", 0), "copies-group");
+        still(&group("btrfs", 1), "copies-pair");
+        still(&group("ext4", 1), "copies-pair-ext4");
+        still(&group("btrfs", 6), "copies-pair-shared");
+        still(&group("btrfs", 4), "copies-pair-of-a-program");
+        let leave = |path: &str| Ask::Tick(PathBuf::from(HOME).join(path));
+        let leaving = || {
+            let two = [COPY_DOWNLOADED, COPY_OF_FILMS].map(leave);
+            ask(group("btrfs", 0), two)
+        };
+        still(&leaving(), "copies-group-ticked");
+        still(&sized(leaving(), 400.0, 640.0), "copies-group-400x640");
+        still(&group("btrfs", 2), "copies-group-of-five");
+        let waiting = ask(leaving(), [Ask::SetAside]);
+        still(&waiting, "copies-wait");
+        let list = with(waiting, [Message::ShowBin]);
+        still(&list, "copies-waiting-list");
+        let mut asked = with(list, [Message::AskToMove]);
+        if let Side::Basket(basket) = &mut asked.side {
+            let number = basket.number;
+            let answers =
+                (0..2).map(|index| Message::Reviewed(number, index, Ok(Review::default())));
+            asked = with(asked, answers.collect::<Vec<_>>());
+        }
+        still(&asked, "copies-confirmation");
+        let mut sharing = ask(copies_found("btrfs"), [Ask::TickGroup(0), Ask::Share]);
+        let number = sharing.number;
+        let half = copies_share::Event::Progress {
+            done: 5 * demo::GIB,
+            total: 12 * demo::GIB,
+        };
+        sharing = with(sharing, [Message::CopiesShared(number, Some(half))]);
+        still(&sharing, "copies-sharing");
+        let done = copies_share::Shared {
+            group: 0,
+            troubles: Vec::new(),
+            blocks: explorer(&sharing).copies.results().unwrap().found.groups[0]
+                .twins
+                .iter()
+                .map(|twin| (twin.path.clone(), 0))
+                .collect(),
+        };
+        let done = Message::CopiesShared(number, Some(copies_share::Event::Group(done)));
+        let done = with(sharing, [done, Message::CopiesShared(number, None)]);
+        still(&done, "copies-shared");
+
+        let very_large = [
+            Change::FontSize(FontSize::Large),
+            Change::TextSize(TextSize::XLarge),
+        ];
+        still(
+            &change(copies_found("btrfs"), very_large),
+            "copies-text-168",
+        );
+        still(&change(leaving(), very_large), "copies-group-text-168");
+        still(
+            &change(ask(folders(), chosen.clone()), very_large),
+            "copies-folders-text-168",
+        );
+    });
+    with_globals(|| {
+        let light = Change::Theme {
+            family: "stellar_blade",
+            variant: "enya",
+        };
+        still(&change(copies_found("btrfs"), [light]), "copies-light");
+        let pair = ask(copies_found("btrfs"), [Ask::OpenGroup(1)]);
+        still(&change(pair, [light]), "copies-pair-light");
+    });
+    with_globals(|| {
+        set_locale(Locale::En);
+        still(&copies_found("btrfs"), "copies-english");
+        let pair = ask(copies_found("btrfs"), [Ask::OpenGroup(1)]);
+        still(&pair, "copies-pair-english");
+        let folders = ask(app_with(demo::report_with_copies()), [Ask::Open]);
+        still(&folders, "copies-folders-english");
+    });
+}
+
+const COPY_DOWNLOADED: &str = "Téléchargements/mariage (1).mkv";
+const COPY_OF_FILMS: &str = "Vidéos/mariage.mkv";

@@ -394,6 +394,189 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("caches_kept_one", "{n} dossier protégé"),
     ("caches_kept_many", "{n} dossiers protégés"),
     ("caches_kept_size", "{count} hors de la liste, {size}."),
+    // Files with the same content
+    ("copies", "Doublons"),
+    ("copies_at", "Doublons\u{a0}: {n}\u{a0}%"),
+    ("copies_running", "Doublons\u{a0}: en cours"),
+    ("copies_found", "Doublons ({n})"),
+    ("copies_in", "Chercher des doublons ici"),
+    ("copies_title", "Fichiers identiques"),
+    (
+        "copies_how",
+        "Cochez les dossiers où chercher. Un clic sur une partie du cercle mène à sa ligne. C’est le contenu entier qui est comparé, jamais le nom.",
+    ),
+    ("copies_no_folder", "Aucun dossier n’est coché."),
+    ("count_and_size", "{count}, {size}"),
+    ("copies_search", "Chercher"),
+    ("copies_back", "Revenir aux résultats"),
+    (
+        "copies_not_there",
+        "Gigas ne regarde pas dans les dossiers protégés, les caches connus, les dépôts .git et les préfixes Windows.",
+    ),
+    ("copies_place_inside", "avec le dossier qui le contient"),
+    ("copies_place_locked", "protégé, Gigas n’y cherche pas"),
+    (
+        "copies_place_cache",
+        "un cache connu, Gigas n’y cherche pas",
+    ),
+    ("copies_place_git", "un dépôt Git range ses copies lui-même"),
+    ("copies_among", "Dans {folders}, dès {size}."),
+    ("copies_lengths", "Tri par longueur"),
+    ("files_seen_one", "{n} fichier vu"),
+    ("files_seen_many", "{n} fichiers vus"),
+    ("copies_edges", "Comparaison du début et de la fin"),
+    ("copies_edges_done", "{done} fichiers sur {total}"),
+    ("copies_contents", "Comparaison du contenu entier"),
+    ("copies_contents_done", "{done} lus sur {total}"),
+    (
+        "copies_goes_on",
+        "La recherche continue si vous fermez cette liste. L’arrêter montre ce qui est déjà sûr.",
+    ),
+    (
+        "copies_stopped",
+        "La recherche de doublons s’est arrêtée avant de trouver quelque chose de sûr.",
+    ),
+    (
+        "copies_ready_one",
+        "Recherche terminée\u{a0}: {n} fichier en double.",
+    ),
+    (
+        "copies_ready_many",
+        "Recherche terminée\u{a0}: {n} fichiers en double.",
+    ),
+    ("files_compared_one", "{n} fichier comparé."),
+    ("files_compared_many", "{n} fichiers comparés."),
+    ("copies_again", "Autre recherche"),
+    (
+        "copies_partial",
+        "Recherche arrêtée avant la fin\u{a0}: il peut en manquer.",
+    ),
+    ("copies_unreadable_one", "{n} fichier n’a pas pu être lu."),
+    (
+        "copies_unreadable_many",
+        "{n} fichiers n’ont pas pu être lus.",
+    ),
+    ("copies_none", "Aucun doublon"),
+    (
+        "copies_nothing",
+        "Aucun fichier de {size} ou plus n’a son contenu ailleurs dans ces dossiers.",
+    ),
+    ("copies_groups_one", "{n} fichier en double"),
+    ("copies_groups_many", "{n} fichiers en double"),
+    ("copies_take", "Les copies en trop prennent {size}."),
+    ("copies_double", "En trop"),
+    ("same_files_one", "{n} copie"),
+    ("same_files_many", "{n} copies"),
+    ("copies_shared", "partagé"),
+    (
+        "copies_open_one",
+        "Ouvrez une ligne pour choisir la copie à garder.",
+    ),
+    ("tick_all", "Tout cocher"),
+    ("share", "Partager la place"),
+    (
+        "share_how",
+        "Partager la place ne supprime rien\u{a0}: les copies utilisent les mêmes blocs du disque et restent des fichiers séparés.",
+    ),
+    (
+        "share_gives",
+        "Partager rend jusqu’à {size} et ne supprime rien\u{a0}: ces fichiers utiliseront les mêmes blocs du disque.",
+    ),
+    (
+        "share_is_done",
+        "Ces fichiers utilisent déjà les mêmes blocs\u{a0}: en supprimer un ne rend rien.",
+    ),
+    (
+        "share_all_done",
+        "Toutes ces copies partagent déjà leur place.",
+    ),
+    ("share_at", "{done} comparés sur {total}"),
+    (
+        "share_returned",
+        "{size} partagés. La place revient d’ici une minute, sauf ce qu’un instantané du disque garde.",
+    ),
+    (
+        "share_done",
+        "Jusqu’à {size} reviennent. Aucun fichier n’a bougé.",
+    ),
+    (
+        "share_stopped",
+        "Partage arrêté. Les fichiers sont intacts.",
+    ),
+    (
+        "share_nothing",
+        "Rien n’a pu être partagé. La raison est sous chaque fichier.",
+    ),
+    ("share_changed", "Il a changé depuis la recherche."),
+    (
+        "share_not_supported",
+        "Ce disque ne peut pas partager la place de ces deux fichiers.",
+    ),
+    (
+        "share_not_here",
+        "Gigas ne sait partager la place que sous Linux, sur btrfs et XFS.",
+    ),
+    (
+        "share_no_format",
+        "Ces fichiers sont sur un disque {format}, qui ne sait pas partager la place entre deux fichiers. btrfs et XFS le peuvent.",
+    ),
+    (
+        "share_other_disk",
+        "Ces fichiers sont sur des disques différents\u{a0}: ils ne peuvent pas partager leur place.",
+    ),
+    (
+        "copies_each",
+        "{count} de {size}, identiques à l’octet près.",
+    ),
+    ("copies_to_list", "Retour à la liste"),
+    ("copies_to_bin", "Vers la corbeille"),
+    ("copies_to_bin_n", "{n} vers la corbeille"),
+    ("copies_bin_short", "Corbeille"),
+    ("copies_bin_short_n", "Corbeille ({n})"),
+    ("share_short", "Partager"),
+    ("size_and_original", "{size}, copie de {path}"),
+    (
+        "copies_free",
+        "À la corbeille, elles rendent {size} au plus. Gigas compare encore une fois avant de déplacer.",
+    ),
+    (
+        "copies_tick",
+        "Ou cochez les copies dont vous n’avez plus besoin. Celle qui porte l’étoile reste.",
+    ),
+    (
+        "copies_none_goes",
+        "Aucune des autres copies ne peut aller à la corbeille.",
+    ),
+    ("copies_oldest", "C’est la plus ancienne."),
+    ("copies_kept", "À garder"),
+    ("copies_keep", "Garder celle-ci"),
+    (
+        "copies_shares_it",
+        "Elle utilise déjà les blocs de celle à garder.",
+    ),
+    ("waits_here", "Elle attend à côté de la corbeille."),
+    (
+        "copies_wait_one",
+        "{n} copie attend à côté de la corbeille. Rien n’a bougé.",
+    ),
+    (
+        "copies_wait_many",
+        "{n} copies attendent à côté de la corbeille. Rien n’a bougé.",
+    ),
+    (
+        "copies_kept_waits",
+        "La copie à garder attend elle-même à côté de la corbeille, avec {path}. Retirez-la d’abord de la liste.",
+    ),
+    (
+        "copy_stays_steam",
+        "Elle est à Steam, qui la téléchargerait à nouveau.",
+    ),
+    (
+        "copy_stays_program",
+        "Un programme en a besoin à cet endroit.",
+    ),
+    ("copy_stays_repository", "Elle est dans un dépôt Git."),
+    ("copy_stays_names", "Ses autres noms gardent la place."),
     // What was left out
     ("not_read_title", "Laissés de côté"),
     (
@@ -559,6 +742,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "ignored_by_git",
         "Git ignore ceci, aucun serveur ne l’a donc\u{a0}: {names}",
+    ),
+    (
+        "copy_of",
+        "Copie de {path}, qui reste. Les deux sont comparées une dernière fois juste avant.",
     ),
     ("and_more_one", "et {n} autre"),
     ("and_more_many", "et {n} autres"),
@@ -1074,6 +1261,18 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "refusal_swapped",
         "Autre chose a pris sa place pendant le déplacement. C’est dans la corbeille, d’où vous pouvez le remettre.",
+    ),
+    (
+        "refusal_not_a_copy",
+        "Son contenu n’est plus celui de {path}.",
+    ),
+    (
+        "refusal_no_original",
+        "La copie à garder, {path}, a changé ou n’est plus là.",
+    ),
+    (
+        "refusal_kept_for",
+        "C’est la copie gardée à la place de {path}, ou le dossier qui la contient.",
     ),
     (
         "refusal_not_a_cache",

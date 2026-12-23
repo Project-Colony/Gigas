@@ -42,6 +42,7 @@ pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
         on_press: Box::new(|_: Target<usize>| None),
         hand: None,
         held: None,
+        ties: Vec::new(),
     };
     let thinnest = ring::thinnest(plan.unit);
     let around = app.disk_above().zip(app.analysis_at_hand());
@@ -205,7 +206,7 @@ fn around_an_analysis<'a>(
     circle.on_press = Box::new(move |target| match target {
         Target::Centre => Some(Message::Up),
         Target::Part(NOT_ANALYSED) => Some(Message::Analyse(Request::disk(disk))),
-        Target::Part(FREE) | Target::Rest | Target::Hidden => None,
+        Target::Part(FREE) | Target::Rest | Target::Hidden | Target::Tie(_) => None,
         Target::Part(_) => Some(Message::GoDown),
     });
 }

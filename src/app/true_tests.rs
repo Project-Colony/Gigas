@@ -581,6 +581,7 @@ fn nothing_is_drawn_while_nothing_happens() {
             ),
             ("disk", with(on_a_disk(), vec![Message::Up])),
             ("gone", gone),
+            ("copies", super::copies_tests::found("btrfs")),
         ];
         for (name, app) in screens {
             let mut live = Live::new(app);

@@ -175,6 +175,11 @@ fn line<'a>(
     .spacing(look.px(2.0))
     .padding(Padding::ZERO.top(top))
     .width(Length::Fill);
+    let is_going = matches!(item.state, State::Waiting | State::Accepted(_));
+    if let Some(original) = item.candidate.copy_of.as_ref().filter(|_| is_going) {
+        let text = t_with("copy_of", &[("path", &short_path(app, &original.path))]);
+        texts = texts.push(words(look, text, 12.0, look.muted));
+    }
     if let State::Accepted(review) = &item.state {
         texts = texts.push(ignored(app, look, item, &review.ignored));
         for warning in review.warnings() {

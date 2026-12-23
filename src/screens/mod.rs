@@ -6,6 +6,7 @@ mod basket;
 pub mod bin;
 pub mod caches;
 mod circle;
+pub mod copies;
 mod find;
 pub mod list;
 mod menu;
@@ -18,6 +19,7 @@ mod start;
 mod waiting;
 
 use crate::NAME;
+use crate::app::copies::Ask;
 use crate::app::explorer::{About, Explorer, Stage, Step};
 use crate::app::{App, Message, Notice, Screen, Side};
 use crate::engine::bin::contents::SEES_ALL;
@@ -459,6 +461,9 @@ fn side<'a>(app: &'a App, look: &Look, plan: &Plan, size: Size) -> Element<'a, M
         (Side::NotRead(line), Screen::Ready(explorer)) => {
             not_read::view(app, explorer, look, width, *line)
         }
+        (Side::Copies(line), Screen::Ready(explorer)) => {
+            copies::view(app, explorer, look, size, *line)
+        }
         (Side::Basket(basket), _) => basket::view(app, basket, look, size),
         _ => start::view(app, look, width, plan.circle_fits),
     }
@@ -509,6 +514,10 @@ impl State {
             links.push((t("find_close").to_string(), false, Message::CloseFinder));
         } else if explorer.travel().is_none() {
             links.push((t("find").to_string(), false, Message::OpenFinder));
+        }
+        if explorer.travel().is_none() && !explorer.is_partial() {
+            let open = Message::Copies(Ask::Open);
+            links.push((copies::link_text(explorer), false, open));
         }
         if explorer.rest().is_some() {
             links.push((t("rest_title").to_string(), false, Message::ShowRest));

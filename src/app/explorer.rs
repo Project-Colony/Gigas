@@ -2,6 +2,7 @@
 //! nothing that touches the user's files.
 
 use super::again::ToRead;
+use super::copies::Copies;
 use crate::engine::advice::Advice;
 use crate::engine::analysis::Report;
 use crate::engine::bin::{Candidate, Refusal};
@@ -18,7 +19,7 @@ use crate::ui::ring::{self, Move, Part, Slice};
 use crate::wording;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -118,6 +119,8 @@ pub struct Explorer {
     /// The disks that were not there at the last look.
     away: Vec<PathBuf>,
     pub to_read: ToRead,
+    /// The search for files with the same content, and what it gave.
+    pub copies: Copies,
     /// The room that what does not count still has in the circle, in each folder
     /// around it.
     kept_room: HashMap<NodeId, u64>,
@@ -207,6 +210,7 @@ impl Explorer {
             changed: HashSet::new(),
             away: Vec::new(),
             to_read: ToRead::default(),
+            copies: Copies::default(),
             kept_room: HashMap::new(),
             thinnest: ring::thinnest(1.0),
             opened: HashSet::new(),
@@ -664,6 +668,19 @@ impl Explorer {
             |cache: &Cache| cache.node == node || cache.parts.iter().any(|part| part.node == node);
         let is_building = caches.iter().any(|cache| cache.busy && holds(cache));
         is_building.then_some(Refusal::Building)
+    }
+
+    /// Whether a folder is locked with everything in it.
+    pub fn is_kept_whole(&self, node: NodeId, path: &Path) -> bool {
+        let mut whole = self.report.kept.whole();
+        self.protection.keeps_all_of(path) || whole.any(|folder| self.is_in(node, folder))
+    }
+
+    /// Whether a folder is a known cache, or in one.
+    pub fn is_in_a_cache(&self, node: NodeId) -> bool {
+        let caches = self.report.caches.iter().map(|cache| cache.node);
+        let advised = self.report.advice.iter().map(|advice| advice.node);
+        caches.chain(advised).any(|cache| self.is_in(node, cache))
     }
 
     /// Whether `node` is `above` or somewhere in it.
@@ -1301,6 +1318,7 @@ impl Explorer {
         self.left_out.retain(|node, _| !gone.contains(node));
         self.gone.retain(|node, _| !gone.contains(node));
         self.changed.retain(|node| !gone.contains(node));
+        self.copies.forget(&self.report.scan.tree, &gone);
         self.find_left_out(&[]);
         self.group_caches();
     }

@@ -6,6 +6,7 @@ use crate::app::{App, Message, SIDE};
 use crate::i18n::{t, t_with};
 use crate::ui::Look;
 use crate::ui::controls::{cross, detail, link, links, one_line, pill, words};
+use crate::ui::fit::fit_in;
 use crate::ui::rows::{Heights, Rows};
 use crate::wording;
 use iced::alignment::Vertical;
@@ -82,6 +83,18 @@ fn entry<'a>(
         ],
     );
     let room = width - look.px(12.0 + 14.0 + 40.0);
+    let about = match &item.candidate.copy_of {
+        Some(original) => {
+            let size = wording::size(item.candidate.size);
+            let path = short_path(app, &original.path);
+            let letters = look.px(11.0).round();
+            let lines = look.detail_lines;
+            fit_in(&path, look.typo.regular, letters, room, lines, |path| {
+                t_with("size_and_original", &[("size", &size), ("path", path)])
+            })
+        }
+        None => about,
+    };
     let content = row![
         space().width(look.px(12.0)),
         column![

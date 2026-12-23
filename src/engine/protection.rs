@@ -293,6 +293,16 @@ impl Protection {
         parse(entry, home).map(|_| ())
     }
 
+    /// Whether `path` is protected with everything in it: nobody looks in there. A
+    /// folder that is only protected itself, such as Documents, is not.
+    pub fn keeps_all_of(&self, path: &Path) -> bool {
+        path.components().any(|part| is_bin(part.as_os_str()))
+            || self
+                .rules
+                .iter()
+                .any(|(rule, _)| !rule.itself_only && rule.covers(path))
+    }
+
     /// Why `path` cannot go to the bin, if a rule protects it, something it
     /// holds or a folder it is in.
     pub fn reason(&self, path: &Path) -> Option<Reason> {

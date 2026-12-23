@@ -195,6 +195,45 @@ pub fn hit<'a, What: 'a>(
     })
 }
 
+/// The way of a line from one angle of the first ring to another, through the disk in
+/// the middle, as points from its centre. It takes the short side, around what is
+/// written in the centre.
+pub fn across(from: f32, to: f32) -> Vec<(f32, f32)> {
+    const STEPS: u8 = 40;
+    /// Right inside of the ring, where no name is written.
+    const RIM: f32 = RINGS[0].0 + 2.0;
+    /// Between two opposite parts, right outside of the texts.
+    const DEEPEST: f32 = 60.0;
+    let turn = turn(from, to);
+    // Neighbours are tied close to them, and each distance has a depth of its own.
+    let depth = (RIM - DEEPEST) * (turn.abs() / PI).powf(0.45);
+    let points = (0..=STEPS).map(|step| {
+        let part = f32::from(step) / f32::from(STEPS);
+        // It leaves and arrives straight.
+        let along = part * part * (3.0 - 2.0 * part);
+        let distance = RIM - depth * (part * PI).sin().max(0.0).powf(0.7);
+        let (x, y) = direction(from + turn * along);
+        (x * distance, y * distance)
+    });
+    points.collect()
+}
+
+/// How far a point is from a line made of points.
+pub fn distance_to(line: &[(f32, f32)], (x, y): (f32, f32)) -> f32 {
+    let to_part = |part: &[(f32, f32)]| {
+        let ((ax, ay), (bx, by)) = (part[0], part[1]);
+        let (dx, dy) = (bx - ax, by - ay);
+        let length = dx * dx + dy * dy;
+        let along = if length > 0.0 {
+            (((x - ax) * dx + (y - ay) * dy) / length).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (x - ax - along * dx).hypot(y - ay - along * dy)
+    };
+    line.windows(2).map(to_part).fold(f32::INFINITY, f32::min)
+}
+
 /// Where a slice comes from when the circle opens on one of its parts, or
 /// closes on the folder above.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -265,6 +304,27 @@ mod tests {
         assert!((first - start).abs() < 1e-5 && (start + sweep - TAU).abs() < 1e-5);
         assert_eq!((slices[2].parent, slices[2].start), (Some(0), 0.0));
         assert!((slices[3].start - slices[2].sweep).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_line_goes_from_one_part_to_the_other_through_the_centre() {
+        let far = |(x, y): &(f32, f32)| x.hypot(*y);
+        let nearest = |line: &[(f32, f32)]| line.iter().map(far).fold(f32::INFINITY, f32::min);
+        let line = across(0.5, 3.4);
+        for (point, angle) in [(line[0], 0.5), (line[line.len() - 1], 3.4)] {
+            assert!((angle_of(point.0, point.1) - angle).abs() < 0.001);
+            // In the first ring, below the names.
+            assert!((RINGS[0].0..RINGS[0].0 + 15.0).contains(&far(&point)));
+        }
+        // Around the texts of the centre, and well inside of the disk.
+        assert!((55.0..75.0).contains(&nearest(&line)));
+        for point in &line {
+            assert!(distance_to(&line, *point) < 0.01);
+        }
+        // Neighbours are tied by a small bend, near them.
+        let short = across(0.5, 0.7);
+        assert!(nearest(&short) > nearest(&line) + 15.0);
+        assert!(distance_to(&short, (0.0, 0.0)) > CENTRE / 2.0);
     }
 
     /// The past is drawn in the order of today, where a thin part can come first.

@@ -1,6 +1,7 @@
 //! The circle of a folder.
 
-use super::{find, folder_name, past};
+use super::{copies, find, folder_name, past};
+use crate::app::copies::Ask;
 use crate::app::explorer::Explorer;
 use crate::app::{App, Message, Side};
 use crate::engine::tree::Kind;
@@ -48,6 +49,13 @@ pub fn of_folder<'a>(
     let is_read = |node| {
         read_now.contains(&node) || tree.ancestors(node).any(|above| read_now.contains(&above))
     };
+    // Files with the same content take the circle while they are told about.
+    let is_about_copies = matches!(app.side, Side::Copies(_));
+    let (ties, tied) = if is_about_copies {
+        copies::ties(app, explorer, &slices)
+    } else {
+        Default::default()
+    };
     let mut calm = 0;
     let arcs: Vec<_> = slices
         .into_iter()
@@ -86,9 +94,12 @@ pub fn of_folder<'a>(
                 .flatten()
                 .collect(),
                 waits: !waiting.is_empty() && waits(node),
-                dimmed: is_out || find::is_dimmed(app, explorer, node),
+                dimmed: is_out
+                    || find::is_dimmed(app, explorer, node)
+                    || is_about_copies && copies::is_dimmed(explorer, node),
                 striped: lit.as_ref().is_some_and(|lit| lit.is_most_of(tree, node)),
                 reading: is_read(node),
+                tied: tied.contains(&node),
                 ..Arc::new(slice, explorer.name_of(node), size)
             }
         })
@@ -112,8 +123,12 @@ pub fn of_folder<'a>(
         arcs,
         chosen,
         popped,
-        centre: app.finder.as_ref().map_or_else(
-            || Centre {
+        centre: if let Some(finder) = &app.finder {
+            find::centre(finder)
+        } else if let Some(centre) = copies::centre(explorer).filter(|_| is_about_copies) {
+            centre
+        } else {
+            Centre {
                 label: folder_name(app, &tree.path(folder)),
                 size: wording::amount(tree.node(folder).size),
                 note: match without {
@@ -122,9 +137,8 @@ pub fn of_folder<'a>(
                     count => wording::count("without_folders", count),
                 },
                 hint: t("hint_up").to_string(),
-            },
-            find::centre,
-        ),
+            }
+        },
         rest,
         hidden: (hidden > 0.0).then(|| {
             let centre = Centre {
@@ -147,6 +161,7 @@ pub fn of_folder<'a>(
             Target::Centre => Some(Message::Up),
             Target::Part(node) => Some(Message::Press(node)),
             Target::Rest => Some(Message::ShowSmall),
+            Target::Tie(number) => Some(Message::Copies(Ask::Point(number))),
             Target::Hidden => Some(Message::ShowRest),
         }),
         hand: (!is_asked && !is_partial).then(|| Hand {
@@ -155,6 +170,7 @@ pub fn of_folder<'a>(
             on_menu: Box::new(Message::OpenMenu),
         }),
         held: app.menu.as_ref().map(|menu| menu.node),
+        ties,
     }
     .into()
 }

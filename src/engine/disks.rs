@@ -39,7 +39,7 @@ pub struct Bound {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{bound, disk_of, disks, local_tops, mount_points, space};
+pub use linux::{Mounts, bound, disk_of, disks, local_tops, mount_points, space};
 #[cfg(not(target_os = "linux"))]
 pub use other::{bound, disks, mount_points, space};
 
@@ -166,12 +166,53 @@ mod linux {
     }
 
     fn shared_disk(mounts: &[Mount], path: &Path) -> Option<String> {
-        let (_, mount) = around(mounts, path)?;
+        name_of(around(mounts, path)?.1)
+    }
+
+    fn name_of(mount: &Mount) -> Option<String> {
         Some(if mount.format == "zfs" {
             // `pool/part`.
             mount.device.split('/').next()?.to_string()
         } else {
             mount.file_system.clone()
+        })
+    }
+
+    /// What is mounted at one moment, to ask about many files.
+    pub struct Mounts(Vec<Mount>);
+
+    impl Mounts {
+        pub fn now() -> Self {
+            Self(mounts())
+        }
+
+        /// The name of the disk of `path`, as [`disk_of`] gives it, and its format.
+        pub fn disk(&self, path: &Path) -> Option<(String, String)> {
+            let (_, mount) = around(&self.0, path)?;
+            Some((name_of(mount)?, mount.format.clone()))
+        }
+
+        /// Whether the disk of `path` turns: reading two files of it at once is slower
+        /// than one after the other.
+        pub fn turns(&self, path: &Path) -> bool {
+            around(&self.0, path).is_some_and(|(_, mount)| is_turning(&mount.device))
+        }
+    }
+
+    fn is_turning(device: &str) -> bool {
+        // `/dev/mapper/home` is a link to `/dev/dm-0`.
+        let device = fs::canonicalize(device).unwrap_or_else(|_| device.into());
+        let Some(name) = device.file_name() else {
+            return false;
+        };
+        let Ok(own) = fs::canonicalize(Path::new("/sys/class/block").join(name)) else {
+            return false;
+        };
+        // A part of a disk is in the folder of the whole.
+        let mut around = own.ancestors().take(2);
+        around.any(|folder| {
+            fs::read_to_string(folder.join("queue/rotational"))
+                .is_ok_and(|answer| answer.trim() == "1")
         })
     }
 

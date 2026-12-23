@@ -952,3 +952,68 @@ fn the_real_bin_takes_a_folder_and_gives_it_back() {
         assert_eq!(home.journal.in_bin().unwrap(), []);
     }
 }
+
+/// Two files with one content, and the candidate that says so.
+fn a_copy(home: &Home) -> Candidate {
+    write(&home.path("Documents/film"), 300_000);
+    write(&home.path("Recus/film"), 300_000);
+    let original = home.path("Documents/film");
+    let stamp = crate::engine::copies::Stamp::of(&original.symlink_metadata().unwrap());
+    home.pick("Recus/film", None).in_place_of(Original {
+        path: original,
+        stamp,
+    })
+}
+
+#[test]
+fn a_copy_goes_once_both_files_were_compared_again() {
+    let home = Home::new("bin-copy", &[]);
+    let candidate = a_copy(&home);
+    assert!(home.check(&candidate).is_ok());
+    let entry = home.put_in_bin(&candidate).unwrap();
+    assert!(home.path("Documents/film").exists() && !home.path("Recus/film").exists());
+    assert_eq!(entry.original, home.path("Recus/film"));
+}
+
+#[test]
+fn a_copy_stays_when_the_other_file_is_not_the_same_any_more() {
+    let home = Home::new("bin-not-a-copy", &[]);
+    let candidate = a_copy(&home);
+    let original = home.path("Documents/film");
+    let date = original.metadata().unwrap().modified().unwrap();
+    let refused = |refusal: fn(PathBuf) -> Refusal| {
+        assert_eq!(home.put_in_bin(&candidate), Err(refusal(original.clone())));
+        assert!(home.path("Recus/film").exists());
+    };
+
+    // One byte in the middle, with the length and the date of before.
+    let mut bytes = fs::read(&original).unwrap();
+    bytes[150_000] = b'y';
+    fs::write(&original, &bytes).unwrap();
+    let file = fs::File::options().write(true).open(&original).unwrap();
+    file.set_modified(date).unwrap();
+    drop(file);
+    refused(Refusal::NotACopy);
+
+    fs::write(&original, b"short").unwrap();
+    refused(Refusal::NoOriginal);
+    fs::remove_file(&original).unwrap();
+    refused(Refusal::NoOriginal);
+}
+
+/// The kept file, or the folder around it, waits next to the bin too.
+#[test]
+fn of_the_same_files_one_always_stays() {
+    let home = Home::new("bin-all-copies", &[]);
+    let copy = a_copy(&home);
+    for path in ["Documents/film", "Documents"] {
+        let kept = home.pick(path, None);
+        let all = [copy.clone(), kept.clone()];
+        assert_eq!(is_free(&copy, &all), Ok(()));
+        assert_eq!(
+            is_free(&kept, &all),
+            Err(Refusal::KeptFor(home.path("Recus/film")))
+        );
+        assert_eq!(is_free(&kept, &all[1..]), Ok(()), "alone, it is free to go");
+    }
+}

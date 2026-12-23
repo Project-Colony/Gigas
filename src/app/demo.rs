@@ -8,6 +8,8 @@ use crate::engine::analysis::Report;
 use crate::engine::bin::{Binned, Entry, Guard, Kept};
 use crate::engine::btrfs::Allocation;
 use crate::engine::caches::{Cache, CachePart, Rule};
+use crate::engine::copies::search::Found as Copies;
+use crate::engine::copies::{Group, Stamp, Stays, Twin};
 use crate::engine::disks::{Disk, Space};
 use crate::engine::history::{Author, History, Missing};
 use crate::engine::live::LivePart;
@@ -135,7 +137,8 @@ pub fn tree_of(root: &Path, items: &[Item]) -> Tree {
     fn add(tree: &mut Tree, folder: NodeId, items: &[Item], depth: i64) {
         for (index, Item(name, size, inside)) in items.iter().enumerate() {
             let size = size * GIB / 10;
-            let age = depth * 40 + index as i64 * 13;
+            // Damaged dates are not the subject, with thousands of files.
+            let age = depth * 40 + (index as i64 % 1000) * 13;
             let is_file = name.contains('.') && !name.starts_with('.');
             if is_file {
                 tree.add(folder, found(name.as_ref(), Kind::File, size, age * 6));
@@ -168,6 +171,7 @@ pub fn places() -> Places {
     let personal = ["Documents", "Vidéos", "Musique", "Téléchargements"];
     Places {
         personal: personal.map(|name| home.join(name)).into(),
+        downloads: Some(home.join("Téléchargements")),
         ..Places::below(home)
     }
 }
@@ -350,6 +354,120 @@ pub fn disk_report(used: u64, is_tight: bool) -> Report {
         found: report.scan.tree.node(report.scan.tree.root()).size,
     });
     report
+}
+
+/// The places of each group of files with the same content, its size, and the disk.
+const COPIES: [(u64, &[&str]); 7] = [
+    (
+        62,
+        &[
+            "Documents/Photos de famille/mariage.mkv",
+            "Téléchargements/mariage (1).mkv",
+            "Vidéos/mariage.mkv",
+        ],
+    ),
+    (
+        48,
+        &[
+            "Documents/Archives/disque de l’ancien ordinateur.img.zst",
+            "Vidéos/À trier/disque de l’ancien ordinateur.img.zst",
+        ],
+    ),
+    (
+        9,
+        &[
+            "Documents/Photos de famille/2019.zip",
+            "Musique/2019.zip",
+            "Téléchargements/2019.zip",
+            "Vidéos/2019.zip",
+            "Vidéos/À trier/2019 (copie).zip",
+        ],
+    ),
+    (
+        24,
+        &[
+            "Documents/Repositories/film/rushes.mov",
+            "Vidéos/À trier/rushes.mov",
+        ],
+    ),
+    (
+        18,
+        &[
+            "Jeux/Skyrim/Data/textures.bsa",
+            "Téléchargements/textures.bsa",
+        ],
+    ),
+    (6, &["Musique/concert.flac", "Téléchargements/concert.flac"]),
+    (5, &["Musique/live 2021.flac", "Vidéos/live 2021.flac"]),
+];
+
+/// A home folder with files that are there several times.
+pub fn report_with_copies() -> Report {
+    /// Puts a file in the list of its folder, which grows with it.
+    fn put(items: &mut Vec<Item>, path: &'static str, size: u64) {
+        let (name, rest) = path.split_once('/').unwrap_or((path, ""));
+        let index = items.iter().position(|item| item.0 == name);
+        let index = index.unwrap_or_else(|| {
+            items.push(Item::of(name, 0));
+            items.len() - 1
+        });
+        items[index].1 += size;
+        if !rest.is_empty() {
+            put(&mut items[index].2, rest, size);
+        }
+    }
+    let mut now = home(125);
+    // Beside what they already hold.
+    for item in &mut now[1..] {
+        item.1 /= 2;
+        item.2.iter_mut().for_each(|inside| inside.1 /= 2);
+    }
+    for (size, paths) in COPIES {
+        paths.iter().for_each(|path| put(&mut now, path, size));
+    }
+    report_of(vec![(21, home(120))], &now)
+}
+
+/// What a search finds there, on a disk with this format. The last group shares its
+/// space already.
+pub fn copies(format: &str) -> Copies {
+    let disk = crate::engine::copies::Disk {
+        name: Some("0:30".into()),
+        format: format.into(),
+    };
+    let groups = COPIES.iter().enumerate().map(|(number, (size, paths))| {
+        let length = size * GIB / 10;
+        let twins = paths.iter().enumerate().map(|(index, path)| Twin {
+            path: Path::new(HOME).join(path),
+            node: None,
+            stamp: Stamp {
+                identity: Some((1, (number * 10 + index) as u64)),
+                length,
+                modified: Some(
+                    std::time::UNIX_EPOCH
+                        + std::time::Duration::from_secs(
+                            (NOW - (900 - 200 * index as i64 - number as i64) * DAY).unsigned_abs(),
+                        ),
+                ),
+            },
+            taken: length,
+            disk: disk.clone(),
+            blocks: if number + 1 == COPIES.len() { 0 } else { index },
+            stays: match path.split('/').nth(1) {
+                Some("Repositories") => Some(Stays::Repository),
+                Some("Skyrim") => Some(Stays::Program),
+                _ => None,
+            },
+            is_downloaded: path.starts_with("Téléchargements"),
+        });
+        Group::new(number as u32, length, twins.collect())
+    });
+    Copies {
+        groups: groups.collect(),
+        files: 1204,
+        unreadable: 0,
+        is_partial: false,
+    }
 }
 
 /// An analysis that was stopped.

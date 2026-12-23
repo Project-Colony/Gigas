@@ -14,6 +14,7 @@ pub mod btrfs;
 pub mod caches;
 pub mod calendar;
 pub mod changed;
+pub mod copies;
 pub mod culprit;
 pub mod disks;
 pub mod find;

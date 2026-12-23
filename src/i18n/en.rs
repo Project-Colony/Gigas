@@ -371,6 +371,171 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("caches_kept_one", "{n} protected folder"),
     ("caches_kept_many", "{n} protected folders"),
     ("caches_kept_size", "{count} not listed, {size}."),
+    // Files with the same content
+    ("copies", "Duplicates"),
+    ("copies_at", "Duplicates: {n}%"),
+    ("copies_running", "Duplicates: searching"),
+    ("copies_found", "Duplicates ({n})"),
+    ("copies_in", "Look for duplicates here"),
+    ("copies_title", "Identical files"),
+    (
+        "copies_how",
+        "Tick the folders to look into. A click on a part of the circle goes to its line. The whole content is compared, never the name.",
+    ),
+    ("copies_no_folder", "No folder is ticked."),
+    ("count_and_size", "{count}, {size}"),
+    ("copies_search", "Search"),
+    ("copies_back", "Back to the results"),
+    (
+        "copies_not_there",
+        "Gigas does not look into protected folders, known caches, .git folders and Windows prefixes.",
+    ),
+    ("copies_place_inside", "with the folder around it"),
+    (
+        "copies_place_locked",
+        "protected, Gigas does not look into it",
+    ),
+    (
+        "copies_place_cache",
+        "a known cache, Gigas does not look into it",
+    ),
+    ("copies_place_git", "Git sorts its own copies here"),
+    ("copies_among", "In {folders}, from {size}."),
+    ("copies_lengths", "Sorting by length"),
+    ("files_seen_one", "{n} file seen"),
+    ("files_seen_many", "{n} files seen"),
+    ("copies_edges", "Comparing the start and the end"),
+    ("copies_edges_done", "{done} of {total} files"),
+    ("copies_contents", "Comparing the whole content"),
+    ("copies_contents_done", "{done} of {total} read"),
+    (
+        "copies_goes_on",
+        "The search goes on when you close this list. Stopping it shows what is already certain.",
+    ),
+    (
+        "copies_stopped",
+        "The search for duplicates stopped before anything was certain.",
+    ),
+    ("copies_ready_one", "Search done: {n} file has duplicates."),
+    (
+        "copies_ready_many",
+        "Search done: {n} files have duplicates.",
+    ),
+    ("files_compared_one", "{n} file compared."),
+    ("files_compared_many", "{n} files compared."),
+    ("copies_again", "Another search"),
+    (
+        "copies_partial",
+        "The search was stopped early: some may be missing.",
+    ),
+    ("copies_unreadable_one", "{n} file could not be read."),
+    ("copies_unreadable_many", "{n} files could not be read."),
+    ("copies_none", "No duplicates"),
+    (
+        "copies_nothing",
+        "No file of {size} or more has its content elsewhere in these folders.",
+    ),
+    ("copies_groups_one", "{n} file with duplicates"),
+    ("copies_groups_many", "{n} files with duplicates"),
+    ("copies_take", "The spare copies take {size}."),
+    ("copies_double", "Spare"),
+    ("same_files_one", "{n} copy"),
+    ("same_files_many", "{n} copies"),
+    ("copies_shared", "shared"),
+    ("copies_open_one", "Open a line to choose the copy to keep."),
+    ("tick_all", "Tick all"),
+    ("share", "Share the space"),
+    (
+        "share_how",
+        "Sharing the space removes nothing: the copies use the same blocks of the disk and stay separate files.",
+    ),
+    (
+        "share_gives",
+        "Sharing gives back up to {size} and removes nothing: these files will use the same blocks of the disk.",
+    ),
+    (
+        "share_is_done",
+        "These files already use the same blocks: removing one gives nothing back.",
+    ),
+    (
+        "share_all_done",
+        "All these copies already share their space.",
+    ),
+    ("share_at", "{done} of {total} compared"),
+    (
+        "share_returned",
+        "{size} shared. The space comes back within a minute, except what a snapshot of the disk keeps.",
+    ),
+    ("share_done", "Up to {size} come back. No file has moved."),
+    ("share_stopped", "Sharing stopped. The files are intact."),
+    (
+        "share_nothing",
+        "Nothing could be shared. The reason is under each file.",
+    ),
+    ("share_changed", "It changed since the search."),
+    (
+        "share_not_supported",
+        "This disk cannot share the space of these two files.",
+    ),
+    (
+        "share_not_here",
+        "Gigas can only share the space on Linux, on btrfs and XFS.",
+    ),
+    (
+        "share_no_format",
+        "These files are on a disk with {format}, which cannot share the space between two files. btrfs and XFS can.",
+    ),
+    (
+        "share_other_disk",
+        "These files are on different disks: they cannot share their space.",
+    ),
+    ("copies_each", "{count} of {size}, the same to the byte."),
+    ("copies_to_list", "Back to the list"),
+    ("copies_to_bin", "To the bin"),
+    ("copies_to_bin_n", "{n} to the bin"),
+    ("copies_bin_short", "Bin"),
+    ("copies_bin_short_n", "Bin ({n})"),
+    ("share_short", "Share"),
+    ("size_and_original", "{size}, copy of {path}"),
+    (
+        "copies_free",
+        "In the bin, they give back {size} at most. Gigas compares once more before the move.",
+    ),
+    (
+        "copies_tick",
+        "Or tick the copies that you no longer need. The one with the star stays.",
+    ),
+    (
+        "copies_none_goes",
+        "None of the other copies can go to the bin.",
+    ),
+    ("copies_oldest", "It is the oldest."),
+    ("copies_kept", "To keep"),
+    ("copies_keep", "Keep this one"),
+    (
+        "copies_shares_it",
+        "It already uses the blocks of the one to keep.",
+    ),
+    ("waits_here", "It waits next to the bin."),
+    (
+        "copies_wait_one",
+        "{n} copy waits next to the bin. Nothing has moved.",
+    ),
+    (
+        "copies_wait_many",
+        "{n} copies wait next to the bin. Nothing has moved.",
+    ),
+    (
+        "copies_kept_waits",
+        "The copy to keep waits next to the bin itself, with {path}. Take it off the list first.",
+    ),
+    (
+        "copy_stays_steam",
+        "It belongs to Steam, which would download it again.",
+    ),
+    ("copy_stays_program", "A program needs it in this place."),
+    ("copy_stays_repository", "It is in a Git repository."),
+    ("copy_stays_names", "Its other names keep the space."),
     // What was left out
     ("not_read_title", "Left out"),
     (
@@ -527,6 +692,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "ignored_by_git",
         "Git ignores these, so no server has them: {names}",
+    ),
+    (
+        "copy_of",
+        "Copy of {path}, which stays. Both are compared one last time right before.",
     ),
     ("and_more_one", "and {n} other"),
     ("and_more_many", "and {n} others"),
@@ -988,6 +1157,18 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "refusal_swapped",
         "Something else took its place during the move. It is in the bin, where you can put it back.",
+    ),
+    (
+        "refusal_not_a_copy",
+        "Its content is no longer that of {path}.",
+    ),
+    (
+        "refusal_no_original",
+        "The copy to keep, {path}, changed or is gone.",
+    ),
+    (
+        "refusal_kept_for",
+        "It is the copy that stays in the place of {path}, or the folder around it.",
     ),
     (
         "refusal_not_a_cache",

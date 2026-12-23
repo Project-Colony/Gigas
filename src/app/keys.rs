@@ -2,6 +2,7 @@
 //! arrows move in the circle or in the list on screen.
 
 use super::basket::Phase;
+use super::copies::Ask;
 use super::explorer::{CacheLine, Explorer, Stage, Step};
 use super::{App, Message, PAGE, SIDE, Screen, Side};
 use crate::engine::scan::Request;
@@ -86,9 +87,11 @@ impl App {
             Key::Named(Named::Find) => self.act(Message::OpenFinder),
             Key::Named(key) => match &self.side {
                 Side::About => self.key_in_main(key),
-                Side::Caches(_) | Side::NotRead(_) | Side::Waiting(_) | Side::Bin(_) => {
-                    self.key_in_side(key)
-                }
+                Side::Caches(_)
+                | Side::NotRead(_)
+                | Side::Copies(_)
+                | Side::Waiting(_)
+                | Side::Bin(_) => self.key_in_side(key),
                 // The whole list is there to be read before the answer.
                 Side::Basket(_) | Side::Rest => self.scroll(SIDE, key),
             },
@@ -230,6 +233,7 @@ impl App {
             "f" => self.act(Message::Show(Stage::LargeFiles)),
             "c" => self.act(Message::ShowCaches),
             "b" => self.act(Message::ShowBin),
+            "d" => self.act(Message::Copies(Ask::Open)),
             "t" => self.show_the_past(),
             _ => Task::none(),
         }
@@ -363,6 +367,7 @@ impl App {
             (Side::Waiting(_), _) => self.waiting.items().len(),
             (Side::Caches(_), Screen::Ready(explorer)) => explorer.cache_lines().len(),
             (Side::NotRead(_), Screen::Ready(explorer)) => screens::not_read::count(explorer),
+            (Side::Copies(_), Screen::Ready(explorer)) => self.copy_lines(explorer),
             _ => 0,
         };
         let Some(line) = self.side_line() else {
@@ -386,6 +391,7 @@ impl App {
             (Side::Caches(_), Screen::Ready(explorer)) => {
                 screens::caches::heights(self, explorer, &look, width)
             }
+            (Side::Copies(_), Screen::Ready(explorer)) => screens::copies::heights(self, explorer),
             _ => Heights::Same(count, screens::side_line_height(&look)),
         };
         rows::reveal(SIDE, heights.place(line))
@@ -436,6 +442,9 @@ impl App {
                 if !explorer.ticked().is_empty() =>
             {
                 Some(Message::SetTickedAside)
+            }
+            (Side::Copies(line), Screen::Ready(explorer), _) => {
+                screens::copies::on_key(self, explorer, *line, key).map(Message::Copies)
             }
             (Side::NotRead(line), Screen::Ready(explorer), Named::Enter) => {
                 screens::not_read::way_back(explorer, *line)

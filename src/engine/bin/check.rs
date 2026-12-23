@@ -4,6 +4,7 @@
 use super::caution::{self, Caution};
 use super::refusal::Refusal;
 use crate::engine::caches::{self, Rule};
+use crate::engine::copies::{Stamp, compare};
 use crate::engine::disks;
 use crate::engine::git;
 use crate::engine::in_use::{self, CARGO_LOCKS};
@@ -28,6 +29,49 @@ pub struct Candidate {
     seal: u64,
     /// What the user agreed to by writing its name.
     pub agreed: Vec<Caution>,
+    /// It goes because this file has the same content.
+    pub copy_of: Option<Original>,
+}
+
+/// The file that stays in the place of a copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Original {
+    pub path: PathBuf,
+    /// What it was when both were read.
+    pub stamp: Stamp,
+}
+
+impl Original {
+    /// Whether it is where it was, and another file than `copy`.
+    fn is_there(&self, copy: &Path) -> Result<(), Refusal> {
+        let is_apart = copy
+            .symlink_metadata()
+            .is_ok_and(|data| data.is_file() && Stamp::of(&data).identity != self.identity());
+        if self.stamp.holds(&self.path) && (is_apart || !cfg!(unix)) {
+            Ok(())
+        } else {
+            Err(Refusal::NoOriginal(self.path.clone()))
+        }
+    }
+
+    fn identity(&self) -> Option<(u64, u64)> {
+        self.stamp.identity
+    }
+
+    /// Compares both files from the first byte to the last.
+    pub fn compare(&self, copy: &Path, cancelled: &AtomicBool) -> Result<(), Refusal> {
+        self.is_there(copy)?;
+        let unreadable = |path: &Path| Refusal::Unreadable(path.to_path_buf());
+        let own = open_normal(copy).map_err(|_| unreadable(copy))?;
+        let original = open_normal(&self.path).map_err(|_| unreadable(&self.path))?;
+        match compare::are_same(own, original, cancelled) {
+            // It could have been written in meanwhile.
+            Ok(Some(true)) => self.is_there(copy),
+            Ok(Some(false)) => Err(Refusal::NotACopy(self.path.clone())),
+            Ok(None) => Err(Refusal::Cancelled),
+            Err(_) => Err(unreadable(copy)),
+        }
+    }
 }
 
 impl Candidate {
@@ -40,7 +84,14 @@ impl Candidate {
             size: data.size,
             seal: data.seal,
             agreed: Vec::new(),
+            copy_of: None,
         }
+    }
+
+    /// The same, which goes only while `original` stays with the same bytes.
+    pub fn in_place_of(mut self, original: Original) -> Self {
+        self.copy_of = Some(original);
+        self
     }
 }
 
@@ -119,6 +170,9 @@ fn ask(candidate: &Candidate, guard: &Guard, cancelled: &AtomicBool) -> Result<C
     let path = &candidate.path;
     if let Some(reason) = guard.protection.reason(path) {
         return Err(Refusal::Protected(reason));
+    }
+    if let Some(original) = &candidate.copy_of {
+        original.is_there(path)?;
     }
     if path.components().any(|part| part.as_os_str() == ".git") {
         return Err(Refusal::GitStore);

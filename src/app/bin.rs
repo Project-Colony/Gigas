@@ -7,7 +7,9 @@ use crate::desktop::{self, Shown};
 use crate::engine::background;
 use crate::engine::bin::contents;
 use crate::engine::bin::emptying::{self, Returned};
-use crate::engine::bin::{self, Binned, Entry, Journal, Naming, PutBackError, Refusal, Review};
+use crate::engine::bin::{
+    self, Binned, Candidate, Entry, Journal, Naming, PutBackError, Refusal, Review,
+};
 use crate::engine::problem::Problem;
 use crate::engine::shared;
 use crate::engine::tree::NodeId;
@@ -168,24 +170,43 @@ impl App {
         let on_screen = |node: NodeId| {
             node == explorer.folder() || tree.ancestors(explorer.folder()).any(|one| one == node)
         };
+        let (held, free): (Vec<_>, Vec<_>) =
+            nodes.iter().copied().partition(|node| on_screen(*node));
+        let free = free.into_iter();
+        let free = free.map(|node| (node, explorer.candidate(node))).collect();
+        let told = self.set_candidates_aside(free);
+        let held = (!held.is_empty()).then(|| t("refusal_on_screen").to_string());
+        told.or(held).map_or(Task::none(), |text| self.tell(text))
+    }
+
+    /// The same for parts of the analysis on screen. Gives what to say when one of them
+    /// stays.
+    pub(super) fn set_candidates_aside(
+        &mut self,
+        candidates: Vec<(NodeId, Candidate)>,
+    ) -> Option<String> {
         let mut told = None;
-        for node in nodes.iter().copied() {
-            if on_screen(node) {
-                told = Some(t("refusal_on_screen").to_string());
-            } else if let Some(refusal) = explorer.locked(node) {
+        let is_alone = candidates.len() == 1;
+        for (node, candidate) in candidates {
+            let Screen::Ready(explorer) = &self.screen else {
+                return None;
+            };
+            let refusal = explorer.locked(node);
+            let refusal = refusal.or_else(|| self.needed_by_a_copy(&candidate.path));
+            if let Some(refusal) = refusal {
                 told = Some(refusal.message());
-            } else {
-                let item = waiting::Item {
-                    candidate: explorer.candidate(node),
-                    node: Some(node),
-                };
-                if !self.waiting.add(item) && nodes.len() == 1 {
-                    told = Some(t("waits_already").to_string());
-                }
+                continue;
+            }
+            let item = waiting::Item {
+                candidate,
+                node: Some(node),
+            };
+            if !self.waiting.add(item) && is_alone {
+                told = Some(t("waits_already").to_string());
             }
         }
         self.weigh_waiting();
-        told.map_or(Task::none(), |text| self.tell(text))
+        told
     }
 
     pub(super) fn take_out(&mut self, path: &Path) {

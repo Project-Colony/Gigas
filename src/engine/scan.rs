@@ -205,7 +205,7 @@ impl Mark {
 }
 
 /// Whether a file is a Lilypad vault, wherever it was copied.
-fn is_vault(path: &Path) -> bool {
+pub fn is_vault(path: &Path) -> bool {
     path.extension()
         .is_some_and(|end| end.eq_ignore_ascii_case("lily"))
 }

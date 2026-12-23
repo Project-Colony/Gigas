@@ -89,6 +89,17 @@ impl Rows {
         line: impl Fn(usize) -> Element<'a, Message>,
         on_scroll: impl Fn(f32) -> Message + 'a,
     ) -> Element<'a, Message> {
+        self.view_with(look, line, on_scroll, None)
+    }
+
+    /// The same with something after the last line, which scrolls with them.
+    pub fn view_with<'a, Message: 'a>(
+        &self,
+        look: &Look,
+        line: impl Fn(usize) -> Element<'a, Message>,
+        on_scroll: impl Fn(f32) -> Message + 'a,
+        after: Option<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
         let built = self.built();
         let (whole, _) = self.heights.place(self.heights.count());
         let (top, _) = self.heights.place(built.start);
@@ -100,6 +111,7 @@ impl Rows {
             .push(above)
             .push(lines)
             .push(below)
+            .push(after)
             .width(Length::Fill);
         let area = if self.has_head {
             let content = container(content).padding(Padding::ZERO.right(SCROLLBAR));

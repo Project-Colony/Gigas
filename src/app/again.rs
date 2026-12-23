@@ -268,6 +268,7 @@ impl App {
         };
         let mut now = Explorer::new(report, guard.protection, &self.prefs);
         now.resume(before);
+        now.take_copies_of(before);
         if before.is_chosen_day() {
             now.compare_with(before.baseline().map(|since| since.column));
         }

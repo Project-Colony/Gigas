@@ -14,7 +14,7 @@ mod tests;
 
 #[cfg(test)]
 pub use caution::Caution;
-pub use check::{Candidate, Guard, Ignored, Review};
+pub use check::{Candidate, Guard, Ignored, Original, Review};
 pub use contents::Binned;
 pub use journal::{Entry, Journal};
 pub use kept::Kept;
@@ -43,6 +43,16 @@ fn review(candidate: &Candidate, guard: &Guard, cancelled: &AtomicBool) -> Resul
     check::check(candidate, guard, cancelled).map(|checked| checked.review)
 }
 
+/// Refuses what is needed because a copy goes: the file that stays in its place, and
+/// the folders around it. Of the same files, one always stays.
+fn is_free(candidate: &Candidate, all: &[Candidate]) -> Result<(), Refusal> {
+    let copy = all.iter().find(|other| {
+        let original = other.copy_of.as_ref();
+        original.is_some_and(|original| original.path.starts_with(&candidate.path))
+    });
+    copy.map_or(Ok(()), |copy| Err(Refusal::KeptFor(copy.path.clone())))
+}
+
 /// Checks each candidate on its own thread. Gives the answers in order, with
 /// the position of the candidate.
 pub fn review_all(
@@ -52,7 +62,9 @@ pub fn review_all(
 ) -> impl Stream<Item = (usize, Result<Review, Refusal>)> {
     background::run(move |send| {
         for (position, candidate) in candidates.iter().enumerate() {
-            let answer = guards().and_then(|guard| review(candidate, &guard, &cancelled));
+            let answer = is_free(candidate, &candidates)
+                .and_then(|()| guards())
+                .and_then(|guard| review(candidate, &guard, &cancelled));
             send((position, answer));
         }
     })
@@ -68,8 +80,9 @@ pub fn move_all(
 ) -> impl Stream<Item = (usize, Result<Entry, Refusal>)> {
     background::run(move |send| {
         for (position, candidate) in candidates.iter().enumerate() {
-            let answer =
-                guards().and_then(|guard| move_to_bin(candidate, &guard, &journal, &cancelled));
+            let answer = is_free(candidate, &candidates)
+                .and_then(|()| guards())
+                .and_then(|guard| move_to_bin(candidate, &guard, &journal, &cancelled));
             send((position, answer));
         }
     })
@@ -105,7 +118,11 @@ fn move_with(
     }
     let no_journal = |error| Refusal::NoJournal(journal.file().into(), Problem::from(&error));
     journal.is_writable().map_err(no_journal)?;
-    // Last of all: git can take seconds, in which a file is soon saved.
+    if let Some(original) = &candidate.copy_of {
+        original.compare(&candidate.path, cancelled)?;
+    }
+    // Last of all: git and the comparison can take seconds, in which a file is soon
+    // saved.
     check::read_again(candidate, cancelled)?;
 
     let trashed = trash(&candidate.path).map_err(|error| match error.kind() {

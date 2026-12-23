@@ -48,6 +48,11 @@ impl Kept {
         kept
     }
 
+    /// The folders of which nothing can go.
+    pub fn whole(&self) -> impl Iterator<Item = NodeId> {
+        self.whole.keys().copied()
+    }
+
     /// Why `node` cannot go.
     pub fn refusal(&self, tree: &Tree, node: NodeId) -> Option<&Refusal> {
         self.above.get(&node).or_else(|| {

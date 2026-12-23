@@ -19,6 +19,8 @@ pub struct Places {
     /// The user's own folders, under the names of their language: `~/Bureau`,
     /// `~/Images`.
     pub personal: Vec<PathBuf>,
+    /// Where the browser puts what it downloads. It is one of them.
+    pub downloads: Option<PathBuf>,
     /// Cargo's own folder, `~/.cargo` unless `CARGO_HOME` says otherwise.
     pub cargo: PathBuf,
     /// The Colony configuration and data folders, for every Colony program.
@@ -45,10 +47,13 @@ impl Places {
             .filter_map(|own| own.ok()?.parent().map(Path::to_path_buf))
             .collect();
         let config = dirs::config_dir()?;
+        let (personal, downloads) = listed_folders(&home, &config)
+            .unwrap_or_else(|| (known_folders(), dirs::download_dir()));
         let places = Self {
             cache: dirs::cache_dir()?,
             data: dirs::data_local_dir()?,
-            personal: listed_folders(&home, &config).unwrap_or_else(known_folders),
+            personal,
+            downloads,
             config,
             cargo: std::env::var_os("CARGO_HOME")
                 .map(PathBuf::from)
@@ -72,6 +77,8 @@ impl Places {
             config: real(self.config),
             // As for Colony: a link and what it leads to.
             personal: self.personal,
+            // It is compared with the paths of an analysis.
+            downloads: self.downloads.map(real),
             cargo: real(self.cargo),
             colony: self.colony,
         }
@@ -80,12 +87,14 @@ impl Places {
     /// The same layout as Linux, below any folder.
     #[cfg(test)]
     pub fn below(home: &Path) -> Self {
+        let (personal, downloads) = listed_folders(home, &home.join(".config")).unwrap_or_default();
         Self {
             home: home.to_path_buf(),
             cache: home.join(".cache"),
             data: home.join(".local/share"),
             config: home.join(".config"),
-            personal: listed_folders(home, &home.join(".config")).unwrap_or_default(),
+            personal,
+            downloads,
             cargo: home.join(".cargo"),
             colony: vec![
                 home.join(".config/Colony"),
@@ -95,11 +104,19 @@ impl Places {
     }
 }
 
-/// The names of the user's folders in `user-dirs.dirs`, where there is one.
-fn listed_folders(home: &Path, config: &Path) -> Option<Vec<PathBuf>> {
+/// The user's folders in `user-dirs.dirs`, where there is one, and which of them
+/// takes the downloads.
+fn listed_folders(home: &Path, config: &Path) -> Option<(Vec<PathBuf>, Option<PathBuf>)> {
     let list = fs::read(config.join("user-dirs.dirs")).ok()?;
     let lines = list.split(|byte| *byte == b'\n');
-    Some(lines.filter_map(|line| user_dir(home, line)).collect())
+    let listed: Vec<_> = lines.filter_map(|line| user_dir(home, line)).collect();
+    let mut names = listed.iter();
+    let downloads = names.find(|(name, _)| *name == b"DOWNLOAD");
+    let downloads = downloads.map(|(_, path)| path.clone());
+    Some((
+        listed.into_iter().map(|(_, path)| path).collect(),
+        downloads,
+    ))
 }
 
 fn known_folders() -> Vec<PathBuf> {
@@ -118,12 +135,12 @@ fn known_folders() -> Vec<PathBuf> {
     .collect()
 }
 
-/// A line such as `XDG_DESKTOP_DIR="$HOME/Bureau"`. A folder that was switched
-/// off is the home folder itself, which has its own rule.
-fn user_dir(home: &Path, line: &[u8]) -> Option<PathBuf> {
+/// `DESKTOP` and its path, from a line such as `XDG_DESKTOP_DIR="$HOME/Bureau"`. A
+/// folder that was switched off is the home folder itself, which has its own rule.
+fn user_dir<'a>(home: &Path, line: &'a [u8]) -> Option<(&'a [u8], PathBuf)> {
     let line = line.trim_ascii().strip_prefix(b"XDG_")?;
     let equals = line.iter().position(|byte| *byte == b'=')?;
-    line[..equals].trim_ascii().strip_suffix(b"_DIR")?;
+    let folder = line[..equals].trim_ascii().strip_suffix(b"_DIR")?;
     let value = line[equals + 1..].trim_ascii();
     let value = value.strip_prefix(b"\"")?.strip_suffix(b"\"")?;
     let (start, rest) = match value.strip_prefix(b"$HOME/") {
@@ -140,7 +157,7 @@ fn user_dir(home: &Path, line: &[u8]) -> Option<PathBuf> {
         });
     }
     let path = start.join(path_of(&name));
-    (path != home).then_some(path)
+    (path != home).then_some((folder, path))
 }
 
 #[cfg(all(test, unix))]
@@ -150,7 +167,7 @@ mod tests {
     #[test]
     fn the_names_of_the_users_folders_come_from_their_file() {
         let home = Path::new("/home/ada");
-        let read = |line: &str| user_dir(home, line.as_bytes());
+        let read = |line: &str| user_dir(home, line.as_bytes()).map(|(_, path)| path);
 
         assert_eq!(
             read(r#"XDG_DESKTOP_DIR="$HOME/Bureau""#),

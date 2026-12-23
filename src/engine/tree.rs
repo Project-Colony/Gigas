@@ -8,7 +8,7 @@ mod renewal;
 
 use super::links::{Identity, Links, Name};
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -361,6 +361,22 @@ impl Tree {
                 .copied()
                 .find(|child| self.name(*child) == part.as_os_str())
         })
+    }
+
+    /// The same for many paths, which can be in folders with thousands of files.
+    pub fn find_each<'a>(&self, paths: impl Iterator<Item = &'a Path>) -> Vec<Option<NodeId>> {
+        let mut folders: HashMap<&Path, HashMap<&OsStr, NodeId>> = HashMap::new();
+        paths
+            .map(|path| {
+                let (folder, name) = (path.parent()?, path.file_name()?);
+                let inside = folders.entry(folder).or_insert_with(|| {
+                    let folder = self.find(folder).into_iter();
+                    let children = folder.flat_map(|folder| self.children(folder));
+                    children.map(|child| (self.name(*child), *child)).collect()
+                });
+                inside.get(name).copied()
+            })
+            .collect()
     }
 
     /// The files of at least `minimum` bytes that have not changed since
