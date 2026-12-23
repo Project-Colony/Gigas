@@ -19,15 +19,15 @@ system's bin, and Gigas can put it back.
 > desktop so far. At each change, the tests read folders and move them to the
 > system's bin on Linux and Windows, and put them back on Linux. On macOS the
 > tests are started by hand. On Linux the program has also been run whole in a
-> sandbox, on a small invented home folder: the analysis, a drag to the bin, the
-> question, the move, and putting back, also what another program had thrown
+> sandbox, on an invented home folder of 6 GB: the analysis, a drag to the bin,
+> the question, the move and putting back, items that another program had thrown
 > away, finding a name, reading a folder again, and three copies of a 200 MB file
 > that shared their space on btrfs with the same checksums afterwards. There the
 > processor drew the window; pictures of the screens were also drawn on an NVIDIA
 > card. Not tried yet: a home folder in daily use, the daily timer and its
 > notification on a real session, the window that picks a folder, opening the file
-> manager, Steam or the system's bin, a removable disk, moving items on NTFS or
-> exFAT disks, sharing the space on XFS.
+> manager or Steam, emptying the bin in the file manager, a removable disk, moving
+> items on NTFS or exFAT disks, sharing the space on XFS.
 
 ![The circle of a home folder, with the .cache folder in orange](assets/screenshots/circle.png)
 
@@ -76,7 +76,9 @@ that has been large for years.
   a week for a year, then one a month.
 - Compares today with the last analysis you looked at on an earlier day. A folder
   is orange when it gained at least 512 MiB and 2% of its size; both limits are in
-  Preferences, Over time. A folder that was under 100 MiB is called new.
+  Preferences, Over time. A folder that was under 100 MiB is called new. What is in
+  a bin does not count as growth: after a cleaning, the circle shows the bin under
+  its own name, with the size that waits to be emptied.
 - Names what is behind a growth: the deepest folder that explains 70% of it, or
   the three that gained the most. A click goes there. When another folder lost as
   much, within 2%, Gigas says that it may have moved.
@@ -140,7 +142,7 @@ that has been large for years.
 - Forgets a file of a group when a later analysis, or a folder that you read again, shows
   it with another length or date.
 - Sets things aside before anything moves. Drag a part of the circle or a line of
-  the list to the bin, or press `Delete`: the bin then shows how many items wait
+  the list to the bin, press `Delete` or choose "Set aside": the bin then shows how many items wait
   and how much they take. A click on it opens that list, where a cross takes an
   item out. The list is forgotten when the window closes.
 - Asks before the move, with every path, its size and its number of files. Each
@@ -162,7 +164,8 @@ that has been large for years.
   or XFS), since that part may stay taken.
 - Lists the bins of all your disks on Linux, whoever filled them, and puts items
   back. When the old place is taken, it offers a second name. `Ctrl+Z` puts back
-  the last move of this window. On Windows and macOS the list has what Gigas
+  the last move of this window. The circle reads the bin and the old place again
+  after a move, after an item is put back and after an emptying. On Windows and macOS the list has what Gigas
   moved.
 - Never deletes anything for good. "Open the system's bin" shows the bin in
   Nautilus, Nemo, Caja, Thunar or Dolphin, where you empty it. For the next ten
@@ -178,7 +181,8 @@ that has been large for years.
 ![Seven files that are there several times: a line in the middle of the circle ties the folders that hold the first one, and the list on the right offers to share the space](assets/screenshots/copies.png)
 
 A small lock marks what never goes to the bin, and the text next to the circle
-says why. Some folders are locked with everything in them: the Colony folders,
+says why. In the circle, a folder that is only locked itself shows its lock when you
+choose it. Some folders are locked with everything in them: the Colony folders,
 `~/.ssh`, `~/.gnupg`, the keyrings, the saved games of Steam and the browser profiles
 of your home folder, and the notes, settings and keys of Claude Code and Codex.
 Others are locked themselves, and what they hold can go: your home folder,
@@ -223,7 +227,7 @@ damaged, nothing goes to the bin until you confirm that list.
   are not seen.
 - Blocks that a snapshot also uses stay taken after sharing.
 - What is below a path of more than 4,096 characters on Linux cannot be read. It
-  is listed as left out and does not count.
+  is listed as unreadable and does not count.
 
 ### Keyboard
 
@@ -266,6 +270,10 @@ French or the system's). Click the program's name to open it.
 `scan`, `growth` and `status` take `--json`. The object has a `version`, now 1; a
 name that is not valid text also comes as `path_bytes`. In the text output, a
 line feed or another control character in a name is written as its number.
+
+`growth` prints a gain once, for the folder that explains 70% of it, and gives the
+size of the bin on a line of its own. With `--json` it lists every folder, without
+what is in its bins, and has their size as `in_the_bin`.
 
 No command moves or deletes a file. The exit code is 0 when it is done, 1 when it
 failed, 2 for a wrong use, and 3 when some folders could not be read.
@@ -368,7 +376,8 @@ download turned off. The names of games come from Steam's own files on your disk
 The About category of Preferences shows the paths. Delete the preferences file
 to go back to the defaults. This also empties your list of protected folders.
 Empty `.lock` files next to these keep two programs from writing at once. On Linux
-and macOS, only you can read these files.
+and macOS, only you can read these files. The two systemd files are an exception:
+they hold the path of the program and nothing about your folders.
 
 This program will not transfer any information to other networked systems
 unless specifically requested by the user or the person installing or operating
