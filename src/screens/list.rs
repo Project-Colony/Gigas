@@ -147,7 +147,9 @@ fn tick_of<'a>(app: &App, explorer: &Explorer, look: &Look, node: NodeId) -> Ele
     if explorer.locked(node).is_some() {
         return controls::lock(look);
     }
-    if app.waiting.holding(&explorer.tree().path(node)).is_some() {
+    let mut carried = app.carried.iter().flat_map(|carried| &carried.nodes);
+    let is_carried = carried.any(|one| *one == node);
+    if is_carried || app.waiting.holding(&explorer.tree().path(node)).is_some() {
         return controls::waits(look);
     }
     let is_ticked = explorer.ticked().contains(&node);

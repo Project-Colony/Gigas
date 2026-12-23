@@ -43,7 +43,8 @@ pub struct Arc<What> {
     pub dimmed: bool,
     /// It stays where it is, whatever the user does.
     pub locked: bool,
-    /// It waits next to the bin, or goes with something that does.
+    /// It waits next to the bin or is on its way there, alone or with what holds
+    /// it.
     pub waits: bool,
     /// What a click on it does.
     pub hint: &'static str,

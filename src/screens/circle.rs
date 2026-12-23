@@ -30,7 +30,9 @@ pub fn of_folder<'a>(
     // What can go is lit, the rest of the circle steps back.
     let lit = matches!(app.side, Side::Caches(_)).then(|| explorer.holds_caches());
     let is_asked = matches!(&app.side, Side::Basket(_));
-    let waiting = app.waiting.nodes();
+    let mut waiting = app.waiting.nodes();
+    // What the pointer carries leaves the same empty place.
+    waiting.extend(app.carried.iter().flat_map(|carried| &carried.nodes));
     let waits = |node| {
         waiting.contains(&node) || tree.ancestors(node).any(|above| waiting.contains(&above))
     };
