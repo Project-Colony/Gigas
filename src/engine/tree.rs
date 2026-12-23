@@ -4,9 +4,11 @@
 //! folder only keeps their number and their total. A node is always created
 //! after its folder, which lets the passes below run over a flat list.
 
-use super::links::{Links, Name};
+mod renewal;
+
+use super::links::{Identity, Links, Name};
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -35,6 +37,21 @@ pub enum Kind {
     Mount,
     /// A btrfs subvolume, seen and not entered.
     Subvolume,
+    /// A folder that the user does not want to be read.
+    LeftOut,
+    /// It was there during the analysis and is not any more.
+    Gone,
+}
+
+impl Kind {
+    /// Whether it is another disk, or a part of one, that was not entered.
+    pub fn is_elsewhere(self) -> bool {
+        matches!(self, Self::Mount | Self::Subvolume)
+    }
+
+    fn is_a_file(self) -> bool {
+        matches!(self, Self::File | Self::SharedFile | Self::CountedElsewhere)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -52,6 +69,8 @@ pub struct Node {
     pub size: u64,
     /// The most recent change of anything inside, in nanoseconds since 1970.
     modified: i64,
+    /// The same for the entry alone, with the small files of a folder.
+    own_modified: i64,
     /// A sum over the name, length and date of everything inside. A second
     /// analysis that finds the same sum found the same files.
     pub seal: u64,
@@ -61,6 +80,11 @@ pub struct Node {
 impl Node {
     pub fn is_folder(&self) -> bool {
         self.kind == Kind::Folder
+    }
+
+    /// The date of the entry itself, or of the last of its small files.
+    pub fn own_modified(&self) -> i64 {
+        self.own_modified
     }
 
     pub fn modified(&self) -> SystemTime {
@@ -120,14 +144,12 @@ impl Tree {
             parent,
             first_child: 0,
             children: 0,
-            files: u32::from(!matches!(
-                found.kind,
-                Kind::Folder | Kind::Mount | Kind::Subvolume
-            )),
+            files: u32::from(found.kind.is_a_file()),
             small_files: 0,
             small_size: 0,
             size: found.size,
             modified: found.modified,
+            own_modified: found.modified,
             seal: found.seal,
             kind: found.kind,
         });
@@ -150,18 +172,20 @@ impl Tree {
         folder.files = folder.files.saturating_add(1);
         folder.size += size;
         folder.modified = folder.modified.max(found.modified);
+        folder.own_modified = folder.own_modified.max(found.modified);
         folder.seal = folder.seal.wrapping_add(found.seal);
     }
 
     /// Adds one of the names of a file that may have several. The file is
-    /// counted by [`Tree::finish`], once. Returns whether it was unknown.
+    /// counted by [`Tree::finish`], once. Returns its node, if it has one, and
+    /// whether the file was unknown.
     pub fn add_link(
         &mut self,
         folder: NodeId,
         mut found: Found,
-        identity: (u64, u64),
+        identity: Identity,
         names: Option<u32>,
-    ) -> bool {
+    ) -> (Option<NodeId>, bool) {
         let size = std::mem::take(&mut found.size);
         let node = if size < SMALL_FILE {
             self.add_small(folder, &found, 0);
@@ -170,7 +194,8 @@ impl Tree {
             found.kind = Kind::CountedElsewhere;
             Some(self.push(folder, found))
         };
-        self.links.add(identity, size, names, Name { folder, node })
+        let is_new = self.links.add(identity, size, names, Name { folder, node });
+        (node, is_new)
     }
 
     /// Counts the shared files, adds every folder up into its parent and sorts
@@ -276,6 +301,13 @@ impl Tree {
         });
     }
 
+    /// Whether an entry is on the disk and counts, as far as is known: neither it nor
+    /// what holds it was taken out.
+    pub fn is_there(&self, id: NodeId) -> bool {
+        let is_closed = |above| matches!(self.node(above).kind, Kind::Gone | Kind::LeftOut);
+        self.node(id).kind != Kind::Gone && !self.ancestors(id).any(is_closed)
+    }
+
     pub fn root(&self) -> NodeId {
         NodeId(0)
     }
@@ -331,6 +363,22 @@ impl Tree {
         })
     }
 
+    /// The same for many paths, which can be in folders with thousands of files.
+    pub fn find_each<'a>(&self, paths: impl Iterator<Item = &'a Path>) -> Vec<Option<NodeId>> {
+        let mut folders: HashMap<&Path, HashMap<&OsStr, NodeId>> = HashMap::new();
+        paths
+            .map(|path| {
+                let (folder, name) = (path.parent()?, path.file_name()?);
+                let inside = folders.entry(folder).or_insert_with(|| {
+                    let folder = self.find(folder).into_iter();
+                    let children = folder.flat_map(|folder| self.children(folder));
+                    children.map(|child| (self.name(*child), *child)).collect()
+                });
+                inside.get(name).copied()
+            })
+            .collect()
+    }
+
     /// The files of at least `minimum` bytes that have not changed since
     /// `unchanged_since`, largest first.
     pub fn large_files(&self, minimum: u64, unchanged_since: Option<SystemTime>) -> Vec<NodeId> {
@@ -352,9 +400,10 @@ impl Tree {
     /// keeps a name outside of the selection frees nothing.
     pub fn gain(&self, selected: &[NodeId]) -> u64 {
         let inside = self.inside(selected);
+        let tops: HashSet<_> = selected.iter().copied().collect();
         let sizes: u64 = selected
             .iter()
-            .filter(|id| !self.ancestors(**id).any(|above| selected.contains(&above)))
+            .filter(|id| !self.ancestors(**id).any(|above| tops.contains(&above)))
             .map(|id| self.node(*id).size)
             .sum();
         let kept: u64 = self
@@ -394,20 +443,60 @@ impl Tree {
         let Some(parent) = self.parent(id) else {
             return;
         };
-        let inside = self.inside(&[id]);
-        let removed = self.nodes[id.index()].clone();
-
         let block = self.block(parent);
         if let Some(position) = self.children(parent).iter().position(|child| *child == id) {
             self.children[block][position..].rotate_left(1);
             self.nodes[parent.index()].children -= 1;
         }
+        self.discount(&[id]);
+        self.nodes[id.index()].kind = Kind::Gone;
+    }
+
+    /// Forgets what a folder holds, as if it had not been read. It stays in its
+    /// place with a size of zero.
+    pub fn leave_out(&mut self, id: NodeId) {
+        if self.node(id).is_folder() && self.parent(id).is_some() {
+            self.empty(&[id], Kind::LeftOut);
+        }
+    }
+
+    /// The same for what is no longer on the disk. None of `ids` is inside another
+    /// one, or the start of the tree.
+    pub fn mark_gone(&mut self, ids: &[NodeId]) {
+        self.empty(ids, Kind::Gone);
+    }
+
+    fn empty(&mut self, ids: &[NodeId], kind: Kind) {
+        self.discount(ids);
+        let mut around = HashSet::new();
+        for id in ids {
+            let node = &mut self.nodes[id.index()];
+            node.kind = kind;
+            node.children = 0;
+            (node.files, node.size) = (0, 0);
+            (node.small_files, node.small_size) = (0, 0);
+            around.insert(node.parent);
+        }
+        for folder in around {
+            self.sort_children(folder);
+        }
+    }
+
+    /// Takes entries and everything below them out of the totals, in one pass over
+    /// the tree: the window waits for it.
+    fn discount(&mut self, ids: &[NodeId]) {
+        let inside = self.inside(ids);
         // Sorted once at the end: thousands of files can share a folder.
-        let mut changed: HashSet<_> = self.ancestors(id).collect();
-        for folder in &changed {
-            let folder = &mut self.nodes[folder.index()];
-            folder.size -= removed.size;
-            folder.files = folder.files.saturating_sub(removed.files);
+        let mut changed = HashSet::new();
+        for id in ids {
+            let (size, files) = (self.node(*id).size, self.node(*id).files);
+            let around: Vec<_> = self.ancestors(*id).collect();
+            for folder in around {
+                let node = &mut self.nodes[folder.index()];
+                node.size -= size;
+                node.files = node.files.saturating_sub(files);
+                changed.insert(folder);
+            }
         }
 
         for file in self.links.forget(|name| inside[name.holder().index()]) {

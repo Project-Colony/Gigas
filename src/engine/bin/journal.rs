@@ -34,7 +34,7 @@ impl Entry {
 
     /// Whether it left the bin for good, as opposed to being on a disk that is
     /// not plugged in.
-    fn is_gone(&self) -> bool {
+    pub(super) fn is_gone(&self) -> bool {
         self.trashed.parent().is_some_and(Path::is_dir) && !self.is_in_bin()
     }
 }
@@ -45,7 +45,7 @@ impl Entry {
 /// other device and file numbers after a restart.
 #[cfg(target_os = "linux")]
 pub(super) fn stamp(trashed: &Path) -> Option<String> {
-    let note = fs::read(super::info_file(trashed)?).ok()?;
+    let note = fs::read(super::put_back::info_file(trashed)?).ok()?;
     Some(String::from_utf8_lossy(&note).into_owned())
 }
 

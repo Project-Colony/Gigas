@@ -6,22 +6,89 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     // Command line
     (
         "usage",
-        "Utilisation\u{a0}: {bin} [OPTION]\n\n\
-         Sans option, {name} ouvre sa fenêtre.\n\n\
+        "Utilisation\u{a0}: {bin} [DOSSIER [--show DOSSIER]]\n\
+         \x20             {bin} scan DOSSIER [--json]\n\
+         \x20             {bin} growth [DOSSIER] [--since 7d] [--json]\n\
+         \x20             {bin} status [--json]\n\n\
+         Sans argument, {name} ouvre sa fenêtre. Avec un dossier, il analyse ce\n\
+         dossier aussitôt, et --show va à un dossier qu’il contient.\n\n\
+         Commandes\u{a0}:\n\
+         \x20 scan      Lit un dossier et affiche ce qu’il contient\n\
+         \x20 growth    Affiche ce qui a pris de la place, d’après les analyses\n\
+         \x20           gardées. Sans dossier\u{a0}: le dossier personnel. --since prend\n\
+         \x20           une durée (7d, 2w, 3m, 1y) ou un jour (2026-12-01)\n\
+         \x20 status    Affiche ce qui est gardé et où en est la mesure du jour\n\
+         \x20 measure   Ce que lance le minuteur\u{a0}: ajoute à l’historique les\n\
+         \x20           endroits choisis dans Préférences\n\n\
          Options\u{a0}:\n\
+         \x20 --json         Affiche du JSON, avec un numéro de version\n\
          \x20 -h, --help     Affiche cette aide et quitte\n\
-         \x20 -V, --version  Affiche la version et quitte",
+         \x20 -V, --version  Affiche la version et quitte\n\n\
+         Aucune commande ne déplace ni ne supprime un fichier. Codes de sortie\u{a0}:\n\
+         0 fait, 1 échec, 2 mauvais usage, 3 fait sans les dossiers illisibles.",
     ),
     ("unknown_argument", "Argument inconnu\u{a0}: {arg}"),
     (
         "no_display",
         "{name} ouvre une fenêtre, et il n’y a pas d’écran ici. Lancez-le depuis votre bureau.",
     ),
+    ("option_needs_value", "{option} attend une valeur."),
+    (
+        "option_needs_folder",
+        "{option} attend d’abord le dossier à analyser.",
+    ),
+    ("path_not_a_folder", "Ce n’est pas un dossier\u{a0}: {path}"),
+    (
+        "scan_needs_folder",
+        "Donnez le dossier à lire\u{a0}: scan DOSSIER.",
+    ),
+    ("scan_unreadable", "Pas lu\u{a0}: {path}. {reason}"),
+    (
+        "wrong_since",
+        "«\u{a0}{since}\u{a0}» n’est ni une durée comme 7d, 2w, 3m ou 1y, ni un jour comme 2026-12-01.",
+    ),
+    (
+        "growth_no_history",
+        "Aucune analyse de {path} n’est gardée. Analysez-le d’abord dans la fenêtre\u{a0}: les commandes n’ajoutent rien à l’historique.",
+    ),
+    (
+        "growth_one_analysis",
+        "Une seule analyse de {path} est gardée, il n’y a donc encore rien à comparer.",
+    ),
+    (
+        "growth_unknown",
+        "Aucune taille de {path} n’est gardée dans les analyses de {place}. Il fait moins de 100\u{a0}Mio, ou il n’a pas été lu.",
+    ),
+    ("growth_in_bin", "{size} sont dans la corbeille, à vider."),
+    ("growth_from", "D’après les analyses de {place}."),
+    ("growth_head", "{path}, du {from} au {to}"),
+    (
+        "growth_nothing",
+        "Aucun dossier de 100\u{a0}Mio ou plus n’a changé.",
+    ),
+    (
+        "growth_uneven_one",
+        "{n} dossier n’est pas comparé\u{a0}: une partie n’a compté qu’à une des deux dates.",
+    ),
+    (
+        "growth_uneven_many",
+        "{n} dossiers ne sont pas comparés\u{a0}: une partie n’a compté qu’à une des deux dates.",
+    ),
+    ("status_nothing", "Aucun endroit n’a encore été analysé."),
+    (
+        "status_last_window",
+        "Dernière analyse\u{a0}: {day} à {time}, dans la fenêtre",
+    ),
+    (
+        "status_last_timer",
+        "Dernière analyse\u{a0}: {day} à {time}, par la mesure de chaque jour",
+    ),
+    ("status_free", "{free} libres sur {total}"),
     // Under the name
     ("analysed_today", "Analysé à {time}"),
     ("analysed", "Analysé\u{a0}: {day} à {time}"),
-    ("not_read_one", "{n} dossier laissé de côté"),
-    ("not_read_many", "{n} dossiers laissés de côté"),
+    ("not_read_one", "{n} dossier pas compté"),
+    ("not_read_many", "{n} dossiers pas comptés"),
     ("home_folder", "Dossier personnel"),
     // The circle
     ("hint_up", "clic\u{a0}: remonter"),
@@ -29,7 +96,18 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("hint_enter", "clic\u{a0}: entrer"),
     ("hint_analyse", "clic\u{a0}: analyser"),
     ("hint_list", "clic\u{a0}: liste"),
-    ("hint_cancel", "clic\u{a0}: annuler"),
+    ("hint_stop", "clic\u{a0}: arrêter"),
+    ("hint_next", "Entrée\u{a0}: suivant"),
+    ("hint_close", "Échap\u{a0}: fermer"),
+    ("hint_gone", "disparu depuis"),
+    ("hint_why", "clic\u{a0}: pourquoi"),
+    ("incomplete", "incomplet"),
+    ("rest_of_reading", "petits éléments"),
+    ("hint_today", "clic\u{a0}: aujourd’hui"),
+    ("without_folders_one", "sans {n} dossier"),
+    ("without_folders_many", "sans {n} dossiers"),
+    ("not_recorded", "non enregistré"),
+    ("gone_since", "disparu depuis"),
     ("small_parts_one", "{n} petit élément"),
     ("small_parts_many", "{n} petits éléments"),
     // The line at the bottom
@@ -37,6 +115,43 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("show_list", "Liste"),
     ("show_large", "Gros fichiers"),
     ("analyse_again", "Analyser à nouveau"),
+    ("read_again", "Relire"),
+    ("read_around", "Relire autour"),
+    ("stop_again_at", "Arrêter la relecture ({size})"),
+    ("find", "Chercher"),
+    ("find_close", "Fermer la recherche"),
+    (
+        "find_how",
+        "Écrivez une partie d’un nom. * remplace des lettres,\u{a0}? une seule. Les majuscules et les accents ne comptent pas.",
+    ),
+    ("read_changed_one", "{n} changement\u{a0}: relire"),
+    ("read_changed_many", "{n} changements\u{a0}: relire"),
+    ("stop_again", "Arrêter la relecture"),
+    ("again_less", "{name}\u{a0}: {size} de moins qu’avant."),
+    ("again_more", "{name}\u{a0}: {size} de plus qu’avant."),
+    ("again_same", "{name}\u{a0}: même taille qu’avant."),
+    (
+        "again_cancelled",
+        "Relecture arrêtée. L’analyse reste comme avant.",
+    ),
+    (
+        "disk_is_away",
+        "{path} n’est plus là, son disque est peut-être démonté. L’analyse reste comme avant.",
+    ),
+    ("stopped_at", "Arrêtée {day} à {time}"),
+    ("find_name", "un nom"),
+    ("found_one", "{n} trouvé"),
+    ("found_many", "{n} trouvés"),
+    ("found_size", "{count}, {size}"),
+    ("found_nothing_title", "Introuvable"),
+    (
+        "found_nothing",
+        "Aucun fichier ni dossier de cette analyse n’a «\u{a0}{name}\u{a0}» dans son nom.",
+    ),
+    (
+        "find_limit",
+        "Les fichiers de moins de 64\u{a0}Kio sont comptés sans leur nom\u{a0}: ils ne se trouvent pas ici.",
+    ),
     // The call-out
     ("has_grown", "a pris {size} {span}"),
     ("has_shrunk", "a rendu {size} {span}"),
@@ -48,6 +163,109 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "prend {size}. La prochaine analyse dira ce qui a grossi.",
     ),
     ("chart_point", "{day}\u{a0}: {size}"),
+    ("chart_go", "clic\u{a0}: voir ce jour"),
+    ("since_day", "depuis {day}"),
+    ("since_then", "depuis lors"),
+    ("culprit_one", "{size} dans {path}"),
+    ("culprit_several", "surtout\u{a0}:"),
+    (
+        "culprit_no_detail",
+        "En fichiers ou dossiers de moins de 100\u{a0}Mio.",
+    ),
+    ("moved_from", "peut-être déplacé depuis {path}"),
+    ("moved_to", "peut-être déplacé vers {path}"),
+    ("moved_to_the_bin", "peut-être dans la corbeille"),
+    ("holds_the_bin", "{size} dans la corbeille, à vider"),
+    ("to_be_emptied", "{size} à vider"),
+    ("other_analysis", "Voir {day} ({size})"),
+    (
+        "uneven_left_out",
+        "Pas de comparaison\u{a0}: {name} n’a compté qu’à une des deux dates.",
+    ),
+    (
+        "uneven_unreadable",
+        "Pas de comparaison\u{a0}: {name} n’était lisible qu’à une des deux dates.",
+    ),
+    ("past_took", "prenait {size} {day}"),
+    ("past_unknown", "n’a pas de taille connue {day}"),
+    ("past_less", "{size} de moins qu’aujourd’hui."),
+    ("past_more", "{size} de plus qu’aujourd’hui."),
+    ("past_same", "Autant qu’aujourd’hui."),
+    (
+        "no_past",
+        "Une seule analyse connaît {name}. Il n’a donc pas encore de passé à montrer.",
+    ),
+    (
+        "no_past_of_files",
+        "Seuls les dossiers ont un passé. Choisissez-en un, puis appuyez sur T.",
+    ),
+    ("past_fact", "Vous regardez le passé."),
+    (
+        "past_after",
+        "Pour choisir ou déplacer, revenez à aujourd’hui.",
+    ),
+    ("past_is_compared", "Aujourd’hui est comparé à ce jour."),
+    ("compare_with_day", "Comparer avec ce jour"),
+    ("go_back", "Remonter le temps"),
+    ("compare_as_usual", "Oublier la comparaison"),
+    ("back_to_today", "Revenir à aujourd’hui"),
+    ("is_left_out", "laissé de côté, {size} avant"),
+    ("left_out_fact", "Aucune analyse ne le lit."),
+    (
+        "left_out_after",
+        "Il n’est pas dans les totaux. Les dossiers autour ne se comparent pas aux jours où il comptait.",
+    ),
+    ("is_gone", "n’est plus là, prenait {size}"),
+    ("took_then", "prenait {size} à l’analyse"),
+    ("gone_short", "disparu"),
+    ("gone_fact", "Il a disparu depuis l’analyse."),
+    ("gone_after", "Les totaux ne le comptent plus."),
+    ("read_now_fact", "Gigas le relit."),
+    ("read_now_after", "Ses nombres sont encore ceux d’avant."),
+    ("changed_fact", "Il a changé depuis l’analyse."),
+    ("changed_after", "Sa taille n’est peut-être plus la même."),
+    ("has_changed_short", "a changé"),
+    ("takes_at_least", "au moins {size}"),
+    ("partial_fact", "L’analyse a été arrêtée avant la fin."),
+    (
+        "partial_after",
+        "Vous pouvez regarder. Rien ne peut aller à la corbeille, et rien n’est gardé pour les comparaisons.",
+    ),
+    ("prefix_fact", "Les dossiers Windows d’un jeu Steam."),
+    (
+        "prefix_after",
+        "Ils contiennent peut-être vos sauvegardes. Pour les mettre à la corbeille, il faudra écrire le nom du dossier.",
+    ),
+    ("shaders_fact", "Les shaders d’un jeu Steam."),
+    ("game_fact", "Un jeu installé par Steam."),
+    (
+        "game_after",
+        "Steam le retire proprement et peut le réinstaller.",
+    ),
+    ("uninstall", "Désinstaller dans Steam"),
+    (
+        "steam_asks",
+        "Steam s’ouvre et demande avant de retirer le jeu. Relisez le dossier ensuite.",
+    ),
+    ("steam_failed", "Steam ne s’est pas ouvert. {error}"),
+    ("unknown_game", "Jeu {number}, pas installé"),
+    ("do_not_count", "Ne plus compter"),
+    ("count_again", "Compter à nouveau"),
+    (
+        "now_left_out",
+        "{name} ne compte plus, dans cette analyse et les suivantes.",
+    ),
+    ("daily_ask", "Mesurer chaque jour\u{a0}?"),
+    (
+        "daily_ask_why",
+        "Gigas lira «\u{a0}{place}\u{a0}» une fois par jour et pourra dire ce qui a grossi, même si vous ne l’ouvrez pas.",
+    ),
+    ("daily_yes", "Chaque jour"),
+    ("daily_no", "Non merci"),
+    (
+        "daily_started",
+        "La première mesure vient dans la journée. Pour l’arrêter\u{a0}: Préférences, Suivi.",
+    ),
     ("inside", "dans {folder}"),
     ("changed", "Dernier changement\u{a0}: {ago}."),
     ("changed_short", "changé {ago}"),
@@ -80,8 +298,19 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("enter", "Entrer"),
     ("open_folder", "Explorateur"),
     ("open_its_folder", "Ouvrir son dossier"),
-    ("move_to_bin", "Mettre à la corbeille"),
-    ("move_to_bin_ask", "Mettre à la corbeille…"),
+    ("set_aside", "Mettre en attente"),
+    ("take_out", "Retirer de la liste d’attente"),
+    ("protect", "Protéger"),
+    ("own_list_show", "Voir votre liste"),
+    (
+        "only_its_content",
+        "Ce dossier reste. Son contenu peut partir.",
+    ),
+    ("is_building", "Compilation récente."),
+    (
+        "choose_before",
+        "Choisissez d’abord une partie, puis appuyez sur Suppr.",
+    ),
     // The lists
     ("go_up", "Remonter"),
     ("new", "nouveau"),
@@ -106,6 +335,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("ticked_one", "{n} coché"),
     ("ticked_many", "{n} cochés"),
     ("ticked_at_most", "{count}, {size} au plus"),
+    ("items_one", "{n} élément"),
+    ("items_many", "{n} éléments"),
     ("nothing_ticked", "Rien n’est coché."),
     // What can go
     ("what_can_go", "Ce qui peut partir"),
@@ -119,18 +350,360 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "Votre liste de dossiers protégés est vide.",
     ),
     ("own_list_fill", "La remplir"),
+    (
+        "cache_busy",
+        "Compilation en cours, ou finie depuis moins de 5 minutes.",
+    ),
     ("no_cache_here", "Aucun cache connu ici."),
     ("no_cache", "Aucun cache connu dans {folder}."),
     ("see_all_caches", "Voir dans toute l’analyse"),
+    ("parts_one", "{n} partie"),
+    ("parts_many", "{n} parties"),
+    ("part_profile", "Seulement {name}"),
+    ("part_incremental", "Seulement {name}"),
+    ("to_others", "Dans un terminal"),
+    (
+        "to_others_desc",
+        "Le programme qui les a faits sait ce qui sert encore. Gigas ne lance aucune de ces commandes.",
+    ),
+    (
+        "advice_unused",
+        "La commande retire ce qu’aucun projet n’utilise.",
+    ),
+    (
+        "advice_programs",
+        "À garder\u{a0}: des programmes installés par pnpm en ont besoin.",
+    ),
+    ("advice_toolchain_name", "Rust {name}"),
+    (
+        "advice_toolchain",
+        "rustup le télécharge à nouveau si un projet le demande.",
+    ),
+    (
+        "advice_toolchain_default",
+        "La version utilisée par défaut, à garder.",
+    ),
+    ("advice_pacman_name", "Paquets de pacman"),
+    (
+        "advice_pacman",
+        "Retire les anciennes versions. Y revenir demandera de les télécharger.",
+    ),
+    ("advice_journal_name", "Journal du système"),
+    ("advice_journal", "Garde les derniers 500\u{a0}Mio."),
+    ("advice_crashes_name", "Rapports de plantage"),
+    (
+        "advice_crashes",
+        "Des copies de programmes au moment où ils ont planté. Les retire toutes.",
+    ),
     ("caches_kept_one", "{n} dossier protégé"),
     ("caches_kept_many", "{n} dossiers protégés"),
     ("caches_kept_size", "{count} hors de la liste, {size}."),
+    // Files with the same content
+    ("copies", "Doublons"),
+    ("copies_at", "Doublons\u{a0}: {n}\u{a0}%"),
+    ("copies_running", "Doublons\u{a0}: en cours"),
+    ("copies_found", "Doublons ({n})"),
+    ("copies_in", "Chercher des doublons ici"),
+    ("copies_title", "Fichiers identiques"),
+    (
+        "copies_how",
+        "Cochez les dossiers où chercher. Un clic sur une partie du cercle mène à sa ligne. C’est le contenu entier qui est comparé, jamais le nom.",
+    ),
+    ("copies_no_folder", "Aucun dossier n’est coché."),
+    ("count_and_size", "{count}, {size}"),
+    ("copies_search", "Chercher"),
+    ("copies_back", "Revenir aux résultats"),
+    (
+        "copies_not_there",
+        "Gigas ne regarde pas dans les dossiers protégés, les caches connus, les dépôts .git et les préfixes Windows. Le dossier personnel et les disques entiers ne sont pas dans la liste\u{a0}: les programmes y ont des milliers de fichiers identiques.",
+    ),
+    ("copies_place_inside", "avec le dossier qui le contient"),
+    ("copies_place_locked", "protégé, Gigas n’y cherche pas"),
+    (
+        "copies_place_cache",
+        "un cache connu, Gigas n’y cherche pas",
+    ),
+    ("copies_place_git", "un dépôt Git range ses copies lui-même"),
+    ("copies_among", "Dans {folders}, dès {size}."),
+    ("copies_lengths", "Tri par longueur"),
+    ("files_seen_one", "{n} fichier vu"),
+    ("files_seen_many", "{n} fichiers vus"),
+    ("copies_edges", "Comparaison du début et de la fin"),
+    ("copies_edges_done", "{done} fichiers sur {total}"),
+    ("copies_contents", "Comparaison du contenu entier"),
+    ("copies_contents_done", "{done} lus sur {total}"),
+    (
+        "copies_goes_on",
+        "La recherche continue si vous fermez cette liste. L’arrêter montre ce qui est déjà sûr.",
+    ),
+    (
+        "copies_stopped",
+        "La recherche de doublons s’est arrêtée avant de trouver quelque chose de sûr.",
+    ),
+    (
+        "copies_ready_one",
+        "Recherche terminée\u{a0}: {n} fichier en double.",
+    ),
+    (
+        "copies_ready_many",
+        "Recherche terminée\u{a0}: {n} fichiers en double.",
+    ),
+    ("files_compared_one", "{n} fichier comparé."),
+    ("files_compared_many", "{n} fichiers comparés."),
+    ("copies_again", "Autre recherche"),
+    (
+        "copies_partial",
+        "Recherche arrêtée avant la fin\u{a0}: il peut en manquer.",
+    ),
+    ("copies_unreadable_one", "{n} fichier n’a pas pu être lu."),
+    (
+        "copies_unreadable_many",
+        "{n} fichiers n’ont pas pu être lus.",
+    ),
+    ("copies_none", "Aucun doublon"),
+    (
+        "copies_nothing",
+        "Aucun fichier de {size} ou plus n’a son contenu ailleurs dans ces dossiers.",
+    ),
+    ("copies_groups_one", "{n} fichier en double"),
+    ("copies_groups_many", "{n} fichiers en double"),
+    ("copies_take", "Les copies en trop prennent {size}."),
+    ("copies_double", "En trop"),
+    ("same_files_one", "{n} copie"),
+    ("same_files_many", "{n} copies"),
+    ("copies_shared", "partagé"),
+    (
+        "copies_open_one",
+        "Ouvrez une ligne pour choisir la copie à garder.",
+    ),
+    ("tick_all", "Tout cocher"),
+    ("share", "Partager la place"),
+    (
+        "share_how",
+        "Partager la place ne supprime rien\u{a0}: les copies utilisent les mêmes blocs du disque et restent des fichiers séparés.",
+    ),
+    (
+        "share_gives",
+        "Partager rend jusqu’à {size} et ne supprime rien\u{a0}: ces fichiers utiliseront les mêmes blocs du disque.",
+    ),
+    (
+        "share_is_done",
+        "Ces fichiers utilisent déjà les mêmes blocs\u{a0}: en supprimer un ne rend rien.",
+    ),
+    (
+        "share_all_done",
+        "Toutes ces copies partagent déjà leur place.",
+    ),
+    ("share_at", "{done} comparés sur {total}"),
+    (
+        "share_returned",
+        "{size} partagés. La place revient d’ici une minute, sauf ce qu’un instantané du disque garde.",
+    ),
+    (
+        "share_done",
+        "Jusqu’à {size} reviennent. Aucun fichier n’a bougé.",
+    ),
+    (
+        "share_stopped",
+        "Partage arrêté. Les fichiers sont intacts.",
+    ),
+    (
+        "share_nothing",
+        "Rien n’a pu être partagé. La raison est sous chaque fichier.",
+    ),
+    ("share_changed", "Il a changé depuis la recherche."),
+    (
+        "share_not_supported",
+        "Ce disque ne peut pas partager la place de ces deux fichiers.",
+    ),
+    (
+        "share_not_here",
+        "Gigas ne sait partager la place que sous Linux, sur btrfs et XFS.",
+    ),
+    (
+        "share_no_format",
+        "Ces fichiers sont sur un disque {format}, qui ne sait pas partager la place entre deux fichiers. btrfs et XFS le peuvent.",
+    ),
+    (
+        "share_other_disk",
+        "Ces fichiers sont sur des disques différents\u{a0}: ils ne peuvent pas partager leur place.",
+    ),
+    (
+        "copies_each",
+        "{count} de {size}, identiques à l’octet près.",
+    ),
+    ("copies_to_list", "Retour à la liste"),
+    ("copies_to_bin", "Mettre en attente"),
+    ("copies_to_bin_n", "Mettre {n} en attente"),
+    ("copies_bin_short", "En attente"),
+    ("copies_bin_short_n", "En attente ({n})"),
+    ("share_short", "Partager"),
+    ("size_and_original", "{size}, copie de {path}"),
+    (
+        "copies_free",
+        "Jusqu’à {size} reviendront quand la corbeille sera vidée.",
+    ),
+    (
+        "copies_free_nothing",
+        "Rien ne reviendra\u{a0}: une copie qui reste utilise les mêmes blocs du disque.",
+    ),
+    (
+        "copies_go_one",
+        "La copie cochée attendra d’abord à côté de la corbeille.",
+    ),
+    (
+        "copies_go_many",
+        "Les {n} copies cochées attendront d’abord à côté de la corbeille.",
+    ),
+    ("copies_tick_others", "Cocher toutes les autres"),
+    ("copies_untick", "Tout décocher"),
+    (
+        "copies_tick",
+        "Ou cochez les copies dont vous n’avez plus besoin. Celle qui porte l’étoile reste.",
+    ),
+    (
+        "copies_none_goes",
+        "Aucune des autres copies ne peut aller à la corbeille.",
+    ),
+    (
+        "copies_none_goes_yet",
+        "Aucune des autres copies ne peut aller à la corbeille. Gardez-en une qui porte le cadenas pour libérer celle-ci.",
+    ),
+    ("copies_oldest", "C’est la plus ancienne."),
+    ("copies_kept", "À garder"),
+    ("copies_keep", "Garder celle-ci"),
+    (
+        "copies_shares_it",
+        "Elle utilise déjà les blocs de celle à garder.",
+    ),
+    ("waits_here", "Elle attend à côté de la corbeille."),
+    (
+        "copies_wait_one",
+        "{n} copie attend à côté de la corbeille. Rien n’a bougé.",
+    ),
+    (
+        "copies_wait_many",
+        "{n} copies attendent à côté de la corbeille. Rien n’a bougé.",
+    ),
+    (
+        "copies_kept_waits",
+        "La copie à garder attend elle-même à côté de la corbeille, avec {path}. Retirez-la d’abord de la liste.",
+    ),
+    (
+        "copy_stays_steam",
+        "Elle est à Steam, qui la téléchargerait à nouveau.",
+    ),
+    (
+        "copy_stays_program",
+        "Elle est dans le dossier d’un programme.",
+    ),
+    ("copy_stays_repository", "Elle est dans un dépôt Git."),
+    ("copy_stays_names", "Ses autres noms gardent la place."),
     // What was left out
-    ("not_read_title", "Laissés de côté"),
+    ("not_read_title", "Pas comptés"),
     (
         "not_read_desc",
         "Ce qui est dans ces dossiers ne compte pas dans le total.",
     ),
+    ("copy_list", "Copier la liste"),
+    ("list_copied", "La liste est copiée."),
+    ("rest_title", "Où est le reste"),
+    ("rest_hidden", "Hors des fichiers"),
+    ("rest_name", "Reste"),
+    ("rest_more", "Les fichiers prennent en moins"),
+    ("rest_used", "Utilisé sur le disque"),
+    ("rest_left", "{size} ne comptent plus"),
+    (
+        "rest_left_text",
+        "Mis à la corbeille ou disparus depuis l’analyse. Ce qui est dans la corbeille prend sa place jusqu’à ce qu’elle soit vidée.",
+    ),
+    ("rest_found", "Taille des fichiers"),
+    ("rest_compressed", "Compression"),
+    (
+        "rest_compressed_text",
+        "Ce disque compresse les fichiers. Ils prennent moins que la taille affichée, et Linux ne donne la vraie qu’à l’administrateur.",
+    ),
+    ("rest_see_one", "Le voir"),
+    ("rest_see_many", "Les voir"),
+    ("rest_apart_one", "{n} dossier n’est pas compté"),
+    ("rest_apart_many", "{n} dossiers ne sont pas comptés"),
+    (
+        "rest_apart_text_one",
+        "Un autre disque ou volume commence là, ou vous l’avez laissé de côté.",
+    ),
+    (
+        "rest_apart_text_many",
+        "D’autres disques ou volumes commencent là, ou vous les avez laissés de côté.",
+    ),
+    (
+        "rest_closed_text_one",
+        "Son contenu prend de la place et n’est pas compté.",
+    ),
+    (
+        "rest_closed_text_many",
+        "Leur contenu prend de la place et n’est pas compté.",
+    ),
+    ("rest_held", "{size} dans des fichiers supprimés"),
+    (
+        "rest_held_text",
+        "Ces programmes les ont encore ouverts\u{a0}: {programs}. La place revient quand ils se ferment.",
+    ),
+    ("rest_snapshots", "Instantanés"),
+    (
+        "rest_snapshots_text",
+        "Les instantanés et les volumes qui ne sont pas montés gardent des fichiers qu’aucun dossier ne montre. Cette commande donne leurs noms\u{a0}:",
+    ),
+    ("rest_btrfs", "Place réservée par btrfs"),
+    (
+        "rest_btrfs_fine",
+        "Rien à faire de ce côté. btrfs réserve la place par blocs avant d’y écrire\u{a0}: il lui en reste {left} à réserver, et l’index de vos fichiers occupe {percent}\u{a0}% de sa part.",
+    ),
+    (
+        "rest_btrfs_tight",
+        "Ce disque peut bientôt se dire plein alors que {free} sont libres. btrfs réserve la place par blocs avant d’y écrire\u{a0}: il ne lui en reste que {left} à réserver, et l’index de vos fichiers occupe déjà {percent}\u{a0}% de sa part. Cette commande libère des blocs à moitié vides\u{a0}:",
+    ),
+    ("rest_unknown", "Le disque lui-même"),
+    (
+        "rest_unknown_text",
+        "Ce qui manque encore est surtout ce que le disque écrit sur ses propres fichiers.",
+    ),
+    (
+        "rest_unknown_alone",
+        "Gigas n’a rien trouvé de caché. L’écart est ce que le disque écrit sur ses propres fichiers.",
+    ),
+    // What waits next to the bin
+    ("waiting_one", "{n} élément en attente"),
+    ("waiting_many", "{n} éléments en attente"),
+    ("up_to", "jusqu’à {size}, rien n’a bougé"),
+    ("waiting_title", "En attente"),
+    (
+        "waiting_desc",
+        "Rien n’a encore bougé. Cette liste est oubliée à la fermeture de la fenêtre.",
+    ),
+    ("waiting_gain", "{count}, jusqu’à {size}."),
+    ("ask_to_move_one", "Mettre {n} élément à la corbeille…"),
+    ("ask_to_move_many", "Mettre {n} éléments à la corbeille…"),
+    ("take_all_out", "Tout retirer de la liste"),
+    ("see_bin", "Voir la corbeille ({size})"),
+    (
+        "waits_already",
+        "Il attend déjà, seul ou avec le dossier qui le contient.",
+    ),
+    (
+        "no_longer_waiting_one",
+        "{n} élément n’attend plus\u{a0}: il a disparu ou il est maintenant protégé.",
+    ),
+    (
+        "no_longer_waiting_many",
+        "{n} éléments n’attendent plus\u{a0}: ils ont disparu ou sont maintenant protégés.",
+    ),
+    (
+        "refusal_on_screen",
+        "C’est le dossier affiché. Choisissez plutôt quelque chose dedans.",
+    ),
+    ("drag_here", "Glissez une partie ici."),
+    ("drop_here", "Déposez ici. Rien ne bouge encore."),
+    ("let_go", "Relâchez pour le mettre en attente."),
     // The confirmation
     ("ask_title_one", "Mettre {n} élément à la corbeille\u{a0}?"),
     (
@@ -147,12 +720,85 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("reasons_below", "Les raisons sont ci-dessous."),
     ("stay_one", "{n} reste en place."),
     ("stay_many", "{n} restent en place."),
+    ("leave_out", "Retirer"),
+    (
+        "write_its_name",
+        "Pour confirmer, écrivez son nom\u{a0}: {name}",
+    ),
+    (
+        "caution_whole_folder",
+        "C’est un dossier entier à vous, ou tout ce qu’un programme garde.",
+    ),
+    (
+        "caution_assistant",
+        "Ceci appartient à un assistant de programmation, avec vos conversations.",
+    ),
+    (
+        "caution_wine",
+        "Des programmes Windows vivent dans {path}, souvent avec les sauvegardes de vos jeux.",
+    ),
+    (
+        "caution_virtual_disk",
+        "{path} est le disque entier d’une machine virtuelle.",
+    ),
+    (
+        "caution_virtual_disks",
+        "Ce sont les disques entiers de machines virtuelles\u{a0}: {path}.",
+    ),
+    (
+        "caution_browser",
+        "Il y a un profil de navigateur dans {path}, avec des favoris et des mots de passe.",
+    ),
+    (
+        "caution_browsers",
+        "Il y a des profils de navigateur dans {path}, avec des favoris et des mots de passe.",
+    ),
+    (
+        "caution_saves",
+        "Il y a des sauvegardes de jeux Steam dans {path}.",
+    ),
+    (
+        "caution_large",
+        "C’est plus de 50\u{a0}Gio ou de 100\u{a0}000 fichiers, et Gigas ne sait pas ce que c’est.",
+    ),
+    (
+        "ignored_by_git",
+        "Git ignore ceci, aucun serveur ne l’a donc\u{a0}: {names}",
+    ),
+    (
+        "copy_of",
+        "Copie de {path}, qui reste. Les deux sont comparées une dernière fois juste avant.",
+    ),
+    ("and_more_one", "et {n} autre"),
+    ("and_more_many", "et {n} autres"),
+    (
+        "counting_shared",
+        "Recherche de ce qui est partagé avec d’autres fichiers…",
+    ),
+    (
+        "shared_may_stay",
+        "{size} servent aussi à d’autres fichiers et peuvent rester occupés.",
+    ),
+    (
+        "nothing_shared",
+        "Aucun autre fichier ne partage cette place.",
+    ),
+    (
+        "last_time",
+        "La dernière fois, {announced} annoncés ont rendu environ {returned}.",
+    ),
     ("size_and_files", "{size}, {files}"),
     ("cancel", "Annuler"),
-    ("move_items_one", "Déplacer {n} élément"),
-    ("move_items_many", "Déplacer {n} éléments"),
+    ("move_items_one", "Mettre {n} élément à la corbeille"),
+    ("move_items_many", "Mettre {n} éléments à la corbeille"),
+    ("move_short", "Mettre à la corbeille"),
     ("moving_title", "Vers la corbeille…"),
     ("moving", "{done} sur {total}"),
+    (
+        "comparing",
+        "Chaque copie est d’abord comparée en entier avec celle qui reste\u{a0}: {read} lus sur {all}.",
+    ),
+    ("handled", "Éléments traités\u{a0}: {done} sur {total}."),
     ("stop", "Arrêter"),
     ("moved_title_one", "{n} élément est dans la corbeille"),
     ("moved_title_many", "{n} éléments sont dans la corbeille"),
@@ -162,6 +808,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("in_the_bin", "Dans la corbeille."),
     ("put_all_back", "Remettre en place"),
+    ("see_the_bin", "Voir la corbeille"),
     ("close", "Fermer"),
     (
         "basket_stopped",
@@ -169,28 +816,59 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     // The bin
     ("bin", "Corbeille"),
-    ("bin_empty", "Gigas n’y a rien mis"),
-    ("bin_holds", "{size} mis par Gigas, récupérables"),
+    ("bin_empty", "vide"),
+    ("bin_empty_own", "Gigas n’y a rien mis"),
+    ("bin_measuring", "calcul des tailles…"),
+    ("bin_holds", "{size}, tout est récupérable"),
     ("bin_short", "Corbeille\u{a0}: {size}"),
     (
         "bin_desc",
+        "Les corbeilles de tous vos disques. Gigas ne supprime rien\u{a0}: elles se vident dans votre explorateur.",
+    ),
+    (
+        "bin_desc_own",
         "Ce que Gigas y a mis. Gigas ne supprime rien\u{a0}: la corbeille se vide dans votre explorateur de fichiers.",
     ),
-    ("bin_nothing", "Rien pour l’instant."),
+    ("bin_total", "{size} en tout."),
+    ("bin_at_least", "{size} pour l’instant, le calcul continue…"),
+    ("bin_nothing", "La corbeille est vide."),
     ("bin_entry", "{size}, {ago}, de {folder}"),
+    ("bin_entry_no_place", "{size}, {ago}. Origine inconnue."),
+    ("bin_entry_no_place_short", "Origine inconnue."),
+    (
+        "place_is_taken",
+        "Sa place est prise. Il aura un second nom.",
+    ),
+    ("place_is_taken_short", "Sa place est prise."),
     (
         "bin_unreadable",
         "Gigas ne peut pas lire la liste de ce qu’il a déplacé. {error} La corbeille du système a toujours tout. Pour commencer une nouvelle liste, renommez {path}.",
     ),
     ("open_bin", "Ouvrir la corbeille du système"),
+    (
+        "empty_there",
+        "Videz la corbeille dans la fenêtre ouverte. Gigas regarde ce qui revient.",
+    ),
+    ("coming_back", "Environ {size} sont revenus jusqu’ici…"),
+    ("came_back", "Environ {size} sont revenus."),
+    (
+        "no_bin_program",
+        "Aucun explorateur de fichiers ne montre la corbeille ici. Dans un terminal, cette commande la vide entièrement, même de ce que Gigas n’y a pas mis\u{a0}:",
+    ),
+    ("copy_command", "Copier"),
+    ("command_copied", "La commande est copiée."),
     ("put_back", "Remettre"),
+    ("put_back_beside", "Remettre à côté"),
+    ("put_own_back_one", "Remettre ce que Gigas a mis ({n})"),
+    ("put_own_back_many", "Remettre ce que Gigas a mis ({n})"),
+    ("was_put_back_as", "Il est revenu sous le nom {name}."),
     (
         "was_put_back_one",
-        "{n} élément est revenu à sa place. Choisissez «\u{a0}Analyser à nouveau\u{a0}» pour le revoir ici.",
+        "{n} élément est revenu à sa place. Gigas le relit ici.",
     ),
     (
         "was_put_back_many",
-        "{n} éléments sont revenus à leur place. Choisissez «\u{a0}Analyser à nouveau\u{a0}» pour les revoir ici.",
+        "{n} éléments sont revenus à leur place. Gigas les relit ici.",
     ),
     (
         "put_back_not_done",
@@ -217,6 +895,15 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "compressed_disk",
         "Sur un disque compressé, le total des fichiers peut dépasser la place utilisée.",
     ),
+    (
+        "disk_known",
+        "Gigas a analysé «\u{a0}{place}\u{a0}», {size}. Il ne sait pas ce que le disque contient d’autre.",
+    ),
+    ("not_analysed", "Pas analysé"),
+    ("free_space", "Libre"),
+    ("analyse_disk", "Analyser tout le disque"),
+    ("back_to", "Revenir à «\u{a0}{place}\u{a0}»"),
+    ("all_disks", "Tous les disques"),
     ("choose_folder", "Choisir un dossier…"),
     ("last_folder", "Dernier dossier\u{a0}: {path}"),
     ("pick_folder", "Choisir un dossier"),
@@ -227,6 +914,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     // The analysis
     ("reading_title", "Analyse en cours…"),
+    ("stop_shows", "L’arrêt montre ce qui est déjà lu."),
+    (
+        "stop_keeps_other",
+        "L’arrêt montre ce qui est déjà lu. L’analyse de «\u{a0}{place}\u{a0}» reste à portée, avec Alt+Gauche.",
+    ),
+    ("stop_keeps", "L’arrêt garde l’analyse d’avant."),
     ("closed_folders_one", "{n} dossier illisible"),
     ("closed_folders_many", "{n} dossiers illisibles"),
     ("failed_title", "Ça n’a pas marché"),
@@ -241,6 +934,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "L’explorateur de fichiers ne s’est pas ouvert. {error}",
     ),
     ("dismiss", "OK"),
+    ("undo", "Annuler"),
+    ("nothing_to_undo", "Il n’y a rien à annuler."),
     // Sizes and dates
     ("size_units", "o Kio Mio Gio Tio"),
     (
@@ -254,6 +949,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("today", "aujourd’hui"),
     ("yesterday", "hier"),
     ("unknown_date", "date inconnue"),
+    ("today_at", "aujourd’hui à {time}"),
+    ("on_day", "le {day}"),
+    ("seconds_one", "{n} seconde"),
+    ("seconds_many", "{n} secondes"),
+    ("minutes_one", "{n} minute"),
+    ("minutes_many", "{n} minutes"),
     ("days_ago_one", "il y a {n} jour"),
     ("days_ago_many", "il y a {n} jours"),
     ("months_ago_one", "il y a {n} mois"),
@@ -285,6 +986,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("cache_from_npm", "{size} sont des téléchargements de npm."),
     (
+        "cache_from_pnpm",
+        "{size} sont des paquets gardés par pnpm.",
+    ),
+    ("cache_from_pip", "{size} sont des téléchargements de pip."),
+    (
         "cache_from_uv",
         "{size} sont des paquets Python gardés par uv.",
     ),
@@ -315,6 +1021,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     // Analysis
     ("scan_cancelled", "L’analyse a été annulée."),
     (
+        "scan_stopped_early",
+        "L’analyse a été arrêtée. Voici ce qui a été lu.",
+    ),
+    (
         "problem_not_allowed",
         "Vous n’avez pas le droit d’y accéder.",
     ),
@@ -344,6 +1054,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "{error} Choisissez un autre dossier, ou vérifiez ses droits d’accès et son disque.",
     ),
     (
+        "scan_away",
+        "{path} n’est plus le dossier qui a été lu, son disque est peut-être démonté. Rien n’a changé ici. Montez ce disque, ou lancez une nouvelle analyse.",
+    ),
+    (
         "scan_stopped",
         "L’analyse s’est arrêtée avant la fin. {error} Recommencez.",
     ),
@@ -355,11 +1069,66 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "history_not_saved",
         "Les tailles de cette analyse ne sont pas enregistrées, la prochaine n’affichera donc pas la croissance. {error} Elles vont dans {path}.",
     ),
+    (
+        "history_restarted",
+        "Les tailles passées étaient illisibles. L’ancien fichier s’appelle maintenant {path}, et un nouvel historique commence avec cette analyse.",
+    ),
+    (
+        "history_newer",
+        "Une version plus récente de Gigas a écrit les tailles passées. Elles restent telles quelles, et cette analyse n’est pas ajoutée.",
+    ),
+    ("daily_on", "La mesure de chaque jour est active."),
+    ("daily_off", "La mesure de chaque jour est arrêtée."),
+    (
+        "daily_broken",
+        "La mesure de chaque jour est active, mais son minuteur ne tourne pas.",
+    ),
+    (
+        "daily_unsupported",
+        "La mesure de chaque jour a besoin de Linux avec systemd, absent d’ici.",
+    ),
+    (
+        "daily_last",
+        "Dernière mesure\u{a0}: {day} à {time}, en {took}.",
+    ),
+    ("daily_failed", "{path}\u{a0}: {reason}"),
+    (
+        "daily_skipped",
+        "Rien à faire {day} à {time}\u{a0}: une analyse récente existait, ou une fenêtre analysait.",
+    ),
+    (
+        "daily_not_yet",
+        "Pas encore de mesure. La première vient dans la journée.",
+    ),
+    (
+        "daily_timer_failed",
+        "Le minuteur de la mesure de chaque jour n’est pas en place. Réponse du système\u{a0}: {error}",
+    ),
+    (
+        "daily_untold",
+        "Un avertissement n’a pas pu s’afficher {day} à {time}\u{a0}: «\u{a0}{warning}\u{a0}». Réponse du système\u{a0}: {error}",
+    ),
+    (
+        "measure_waits",
+        "La mesure attend que vous confirmiez la liste des dossiers laissés de côté, qui était abîmée.",
+    ),
+    ("warning_grew", "{name} a pris {size}"),
+    ("warning_full", "Il reste {free} sur le disque"),
+    (
+        "warning_low",
+        "Il reste {free} sur ce disque, moins que votre limite de {limit}.",
+    ),
+    ("warning_left", "Il reste {free} sur ce disque."),
+    ("warning_open", "Ouvrir Gigas"),
     // Known caches
     ("cache_cargo_target", "Compilations Rust"),
+    ("cache_cargo_profile", "Un profil d’une compilation Rust"),
+    ("cache_cargo_incremental", "Compilations Rust incrémentales"),
     ("cache_cargo_registry", "Paquets Rust"),
     ("cache_node_modules", "Paquets JavaScript d’un projet"),
     ("cache_npm", "Téléchargements de npm"),
+    ("cache_pnpm", "Paquets de pnpm"),
+    ("cache_pip", "Téléchargements de pip"),
     ("cache_uv", "Paquets Python (uv)"),
     ("cache_go_build", "Compilations Go"),
     ("cache_ccache", "Compilations C et C++ (ccache)"),
@@ -374,6 +1143,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "cache_after_build",
         "Elles se refont toutes seules. La prochaine sera plus longue.",
+    ),
+    (
+        "cache_after_incremental",
+        "Seule la prochaine compilation sera un peu plus longue.",
     ),
     (
         "cache_after_download",
@@ -395,11 +1168,45 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "cache_after_shaders",
         "Ils se refont. Un jeu peut saccader au début.",
     ),
+    (
+        "proof_cargo_target",
+        "Reconnu à l’étiquette que cargo y met.",
+    ),
+    (
+        "proof_cargo_profile",
+        "Reconnu aux verrous que cargo y met.",
+    ),
+    (
+        "proof_node_modules",
+        "Reconnu au package.json et au fichier de verrouillage voisins.",
+    ),
+    ("proof_package", "Reconnu à son PKGBUILD."),
+    (
+        "proof_steam_shaders",
+        "Reconnu à sa place dans une bibliothèque Steam.",
+    ),
+    (
+        "proof_place",
+        "Reconnu à sa place, toujours la même pour ce programme.",
+    ),
     // Why something does not go to the bin
     (
         "refusal_home",
         "C’est votre dossier personnel, ou un dossier qui le contient.",
     ),
+    (
+        "refusal_base",
+        "Des programmes comptent sur ce dossier, ou sur un de ceux qu’il contient. Choisissez plutôt quelque chose dedans.",
+    ),
+    (
+        "refusal_personal",
+        "C’est un de vos dossiers personnels, comme Documents, ou il en contient un. Choisissez plutôt quelque chose dedans.",
+    ),
+    (
+        "refusal_assistant",
+        "Il contient les notes, les réglages ou les clés de votre assistant de programmation.",
+    ),
+    ("refusal_saves", "Il contient vos sauvegardes Steam."),
     (
         "refusal_colony",
         "Il contient les fichiers des programmes Colony.",
@@ -442,8 +1249,28 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "C’est l’intérieur d’un dépôt Git. Choisissez le projet entier.",
     ),
     (
+        "refusal_worktree",
+        "{worktree} travaille avec le dépôt Git {path} et ne retrouverait plus ses commits.",
+    ),
+    (
+        "refusal_browser",
+        "Votre navigateur garde un profil dans {path}, avec vos favoris et vos mots de passe.",
+    ),
+    (
+        "refusal_bound_from",
+        "Ce dossier est seulement affiché ici. Déplacez-le depuis sa vraie place\u{a0}: {path}",
+    ),
+    (
+        "refusal_bound",
+        "Un dossier venu d’ailleurs est affiché dans {path}. Sa corbeille serait créée parmi vos fichiers.",
+    ),
+    (
         "refusal_other_disk",
         "Un autre disque ou volume commence à {path}.",
+    ),
+    (
+        "refusal_left_out",
+        "{path} ne compte pas, Gigas ne sait donc pas ce qu’il contient. Comptez-le d’abord à nouveau.",
     ),
     (
         "refusal_unreadable",
@@ -451,16 +1278,48 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("refusal_missing", "Il n’est plus là."),
     (
+        "refusal_partial",
+        "L’analyse a été arrêtée avant la fin, Gigas ne connaît donc pas tout son contenu. Analysez d’abord à nouveau.",
+    ),
+    (
         "refusal_changed",
-        "Il a changé depuis l’analyse. Choisissez «\u{a0}Analyser à nouveau\u{a0}».",
+        "Il a changé depuis l’analyse. Relisez-le d’abord.",
+    ),
+    (
+        "refusal_swapped",
+        "Autre chose a pris sa place pendant le déplacement. C’est dans la corbeille, d’où vous pouvez le remettre.",
+    ),
+    (
+        "refusal_not_a_copy",
+        "Son contenu n’est plus celui de {path}.",
+    ),
+    (
+        "refusal_no_original",
+        "La copie à garder, {path}, a changé ou n’est plus là.",
+    ),
+    (
+        "refusal_one_file",
+        "C’est le même fichier que {path}, vu à un autre endroit\u{a0}: l’un ne part pas sans l’autre. Il est revenu à sa place.",
+    ),
+    (
+        "refusal_both_gone",
+        "La copie à garder, {path}, a disparu pendant le déplacement. Celle-ci est dans la corbeille, d’où vous pouvez la remettre.",
+    ),
+    (
+        "refusal_kept_for",
+        "C’est la copie gardée à la place de {path}, ou le dossier qui la contient.",
     ),
     (
         "refusal_not_a_cache",
-        "Il ne ressemble plus à un cache. Choisissez «\u{a0}Analyser à nouveau\u{a0}».",
+        "Il ne ressemble plus à un cache, ou git le suit. Relisez-le d’abord.",
     ),
     (
         "refusal_in_use",
         "{program} s’en sert. Fermez d’abord ce programme.",
+    ),
+    (
+        "refusal_building",
+        "Une compilation y travaille, ou y a écrit il y a moins de 5 minutes. Cinq minutes après sa fin, relisez-le.",
     ),
     (
         "refusal_not_allowed",
@@ -488,6 +1347,14 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "put_back_place_moved",
         "Son ancien dossier est maintenant un lien vers un autre endroit. Sortez-le plutôt depuis la corbeille du système.",
+    ),
+    (
+        "put_back_other_disk",
+        "Son ancienne place est sur un autre disque. Sortez-le dans votre explorateur de fichiers.",
+    ),
+    (
+        "put_back_no_place",
+        "La corbeille ne dit pas où il était, ou nomme une place qui n’est pas sur son disque. Sortez-le dans votre explorateur de fichiers.",
     ),
     (
         "put_back_use_system_bin",
@@ -518,7 +1385,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "protection_always",
-        "Toujours protégés\u{a0}: le dossier personnel lui-même, les dossiers Colony, les clés et les trousseaux, les coffres Lilypad, les sauvegardes restic, et les dépôts Git dont le travail n’existe que sur cet ordinateur.",
+        "Toujours protégés\u{a0}: le dossier personnel et ceux que des programmes y attendent, vos dossiers comme Documents (leur contenu peut partir), les dossiers Colony, les clés et les trousseaux, les profils de navigateur, les sauvegardes Steam, les notes et réglages des assistants de programmation, les coffres Lilypad, les sauvegardes restic, et les dépôts Git dont le travail n’existe que sur cet ordinateur.",
     ),
     (
         "protection_example",
@@ -528,6 +1395,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("protection_pick", "Choisir un dossier…"),
     ("protection_remove", "Retirer"),
     ("protection_none", "Votre liste est vide."),
+    ("now_protected", "{entry} est maintenant protégé."),
     (
         "protection_entry_ignored",
         "Cette ligne de votre liste ne protège rien\u{a0}: {entry}",
@@ -541,7 +1409,63 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "L’ancien fichier est gardé ici\u{a0}: {path}",
     ),
     ("protection_complete", "Ma liste est complète"),
+    ("preferences_cat_time", "Suivi"),
+    (
+        "time_desc",
+        "Ce qui compte comme une hausse, la mesure de chaque jour et les dossiers laissés de côté.",
+    ),
+    ("growth_title", "Ce qui a grossi"),
+    ("growth_size", "Orange à partir de"),
+    (
+        "growth_size_desc",
+        "Ce que le dossier a pris depuis le jour auquel il est comparé.",
+    ),
+    ("growth_percent", "Et au moins"),
+    ("growth_percent_desc", "En proportion de sa taille."),
+    ("percent", "{n}\u{a0}%"),
+    ("daily_title", "La mesure de chaque jour"),
+    ("daily_switch", "Mesurer chaque jour"),
+    (
+        "daily_switch_desc",
+        "Lit les endroits ci-dessous une fois par jour, sauf sur batterie. N’ajoute que leurs tailles à l’historique.",
+    ),
+    (
+        "daily_kept",
+        "Gardés pour la prochaine fois\u{a0}: {places}",
+    ),
+    ("daily_repair", "Réparer"),
+    ("daily_also", "Mesurer aussi {path}"),
+    ("warn_switch", "Me prévenir"),
+    (
+        "warn_switch_desc",
+        "Une notification par jour au plus, quand la place manque ou qu’un dossier a pris plus de 20\u{a0}Gio depuis la mesure d’avant.",
+    ),
+    ("warn_free", "Place libre"),
+    (
+        "warn_free_desc",
+        "Prévenir en dessous. Sur un petit disque, en dessous d’un cinquième.",
+    ),
+    ("left_out_title", "Dossiers laissés de côté"),
+    (
+        "left_out_desc",
+        "Aucune analyse ne les lit. Un dossier retiré de cette liste compte à nouveau dès l’analyse suivante.",
+    ),
+    (
+        "left_out_none",
+        "Aucun. Un clic droit sur une partie du cercle permet de ne plus la compter.",
+    ),
+    (
+        "left_out_lost",
+        "Votre liste de dossiers laissés de côté était abîmée, et une partie manque. Gigas lit à nouveau ces dossiers. Complétez la liste, puis confirmez-la dans Préférences, Suivi.",
+    ),
+    ("left_out_entry", "{path} ({size})"),
     ("preferences_section_shortcuts", "Raccourcis clavier"),
+    ("preferences_section_drawing", "Dessin"),
+    (
+        "drawing_desc",
+        "Si la fenêtre reste vide ou montre des erreurs, laissez le processeur la dessiner dès le prochain démarrage de Gigas. C’est plus lent sur un grand écran.",
+    ),
+    ("drawing_software", "Dessiner avec le processeur"),
     ("keys_arrows", "Flèches"),
     ("shortcut_arrows", "Se déplacer dans le cercle ou la liste"),
     ("keys_pages", "Page préc. / suiv."),
@@ -554,6 +1478,15 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("shortcut_enter", "Entrer dans le dossier choisi"),
     ("keys_backspace", "Retour arrière"),
     ("shortcut_backspace", "Remonter"),
+    ("keys_walk", "Alt+Gauche, Alt+Droite"),
+    (
+        "shortcut_walk",
+        "La vue d’avant, la vue d’après, comme les boutons latéraux d’une souris",
+    ),
+    ("keys_find", "/, Ctrl+F"),
+    ("shortcut_find", "Chercher un nom"),
+    ("keys_find_next", "Entrée, Bas, Haut"),
+    ("shortcut_find_next", "Le suivant trouvé, le précédent"),
     ("keys_digits", "1 à 9"),
     (
         "shortcut_digits",
@@ -562,7 +1495,24 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("keys_space", "Espace"),
     ("shortcut_space", "Cocher une ligne"),
     ("keys_delete", "Suppr"),
-    ("shortcut_delete", "Demander la mise à la corbeille"),
+    (
+        "shortcut_delete",
+        "Mettre la partie choisie en attente de la corbeille",
+    ),
+    ("keys_drag", "Glisser"),
+    (
+        "shortcut_drag",
+        "Porter une partie ou une ligne vers la corbeille",
+    ),
+    ("keys_drag_escape", "Échap en glissant"),
+    ("shortcut_drag_escape", "La laisser en place"),
+    ("keys_menu", "Menu, Maj+F10"),
+    (
+        "shortcut_menu",
+        "Ce qu’on peut faire de la partie choisie, comme un clic droit",
+    ),
+    ("keys_undo", "Ctrl+Z"),
+    ("shortcut_undo", "Remettre ce qui a bougé en dernier"),
     ("keys_letters_list", "L"),
     ("shortcut_list", "Cercle ou liste"),
     ("keys_letters_large", "F"),
@@ -571,6 +1521,18 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("shortcut_caches", "Ce qui peut partir"),
     ("keys_letters_bin", "B"),
     ("shortcut_bin", "La corbeille"),
+    ("keys_letters_time", "T"),
+    (
+        "shortcut_time",
+        "La poignée de la courbe, qui remonte le temps",
+    ),
+    ("keys_time_arrows", "Flèches, sur la courbe"),
+    (
+        "shortcut_time_arrows",
+        "Aller à l’analyse d’avant ou d’après",
+    ),
+    ("keys_time_escape", "Échap, dans le passé"),
+    ("shortcut_time_escape", "Revenir à aujourd’hui"),
     ("keys_open", "Ctrl+O"),
     (
         "shortcut_open",
@@ -580,6 +1542,16 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("shortcut_preferences", "Préférences"),
     ("keys_again", "F5"),
     ("shortcut_again", "Analyser à nouveau"),
+    ("keys_read_again", "Ctrl+R"),
+    (
+        "shortcut_read_again",
+        "Relire le dossier choisi, ou celui qui est affiché",
+    ),
+    ("keys_parts", "Droite, Gauche"),
+    (
+        "shortcut_parts",
+        "Montrer ou cacher les parties d’une compilation Rust, dans la liste de ce qui peut partir",
+    ),
     ("keys_escape", "Échap"),
     ("shortcut_escape", "Fermer ou annuler"),
     ("preferences_section_language", "Langue"),

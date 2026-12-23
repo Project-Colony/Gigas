@@ -28,18 +28,27 @@ pub struct Space {
     pub free: u64,
 }
 
+/// A folder of a disk that is shown a second time at another place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bound {
+    /// Where it is shown.
+    pub at: PathBuf,
+    /// Where the item that was asked about really is, when that place is
+    /// mounted too.
+    pub real: Option<PathBuf>,
+}
+
 #[cfg(target_os = "linux")]
-pub use linux::{disks, mount_points};
+pub use linux::{Mounts, bound, disk_of, disks, local_tops, mount_points, space};
 #[cfg(not(target_os = "linux"))]
-pub use other::{disks, mount_points};
+pub use other::{bound, disks, mount_points, space};
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::{Disk, Space};
-    use std::collections::{BTreeMap, HashSet};
-    use std::ffi::OsString;
+    use super::{Bound, Disk, Space};
+    use crate::engine::storage::path_of;
+    use std::collections::{BTreeMap, BTreeSet, HashSet};
     use std::fs;
-    use std::os::unix::ffi::OsStringExt;
     use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
 
@@ -125,12 +134,136 @@ mod linux {
             bytes.push(code.unwrap_or(byte));
             rest = if code.is_some() { &after[3..] } else { after };
         }
-        PathBuf::from(OsString::from_vec(bytes))
+        path_of(&bytes)
     }
 
     /// Every folder where something is mounted.
     pub fn mount_points() -> HashSet<PathBuf> {
         mounts().into_iter().map(|mount| mount.at).collect()
+    }
+
+    /// The places where a local disk, or a part of one, is mounted. Each may
+    /// have a bin.
+    pub fn local_tops() -> BTreeSet<PathBuf> {
+        let local = mounts().into_iter().filter(Mount::is_local_disk);
+        local.map(|mount| mount.at).collect()
+    }
+
+    /// The mount that `path` is on, and its rank: the deepest one, and the last of
+    /// those at one place.
+    fn around<'a>(mounts: &'a [Mount], path: &Path) -> Option<(usize, &'a Mount)> {
+        mounts
+            .iter()
+            .enumerate()
+            .filter(|(_, mount)| path.starts_with(&mount.at))
+            .max_by_key(|(index, mount)| (mount.at.components().count(), *index))
+    }
+
+    /// What tells the disk of `path` from another one. The parts of a btrfs or
+    /// ZFS disk have one free space together, and statvfs numbers them apart.
+    pub fn disk_of(path: &Path) -> Option<String> {
+        shared_disk(&mounts(), path)
+    }
+
+    fn shared_disk(mounts: &[Mount], path: &Path) -> Option<String> {
+        name_of(around(mounts, path)?.1)
+    }
+
+    fn name_of(mount: &Mount) -> Option<String> {
+        Some(if mount.format == "zfs" {
+            // `pool/part`.
+            mount.device.split('/').next()?.to_string()
+        } else {
+            mount.file_system.clone()
+        })
+    }
+
+    /// What is mounted at one moment, to ask about many files.
+    pub struct Mounts(Vec<Mount>);
+
+    impl Mounts {
+        pub fn now() -> Self {
+            Self(mounts())
+        }
+
+        /// The name of the disk of `path`, as [`disk_of`] gives it, and its format.
+        pub fn disk(&self, path: &Path) -> Option<(String, String)> {
+            let (_, mount) = around(&self.0, path)?;
+            Some((name_of(mount)?, mount.format.clone()))
+        }
+
+        /// Whether the disk of `path` turns: reading two files of it at once is slower
+        /// than one after the other.
+        pub fn turns(&self, path: &Path) -> bool {
+            around(&self.0, path).is_some_and(|(_, mount)| is_turning(&mount.device))
+        }
+    }
+
+    fn is_turning(device: &str) -> bool {
+        // `/dev/mapper/home` is a link to `/dev/dm-0`.
+        let device = fs::canonicalize(device).unwrap_or_else(|_| device.into());
+        let Some(name) = device.file_name() else {
+            return false;
+        };
+        let Ok(own) = fs::canonicalize(Path::new("/sys/class/block").join(name)) else {
+            return false;
+        };
+        // A part of a disk is in the folder of the whole.
+        let mut around = own.ancestors().take(2);
+        around.any(|folder| {
+            fs::read_to_string(folder.join("queue/rotational"))
+                .is_ok_and(|answer| answer.trim() == "1")
+        })
+    }
+
+    /// Whether `path` is in a folder that is shown a second time, away from the
+    /// bin of `data`. The bin of such an item would be made inside that folder.
+    pub fn bound(path: &Path, data: &Path) -> Option<Bound> {
+        /// The number that btrfs gives to the top of every subvolume.
+        const TOP_OF_A_SUBVOLUME: u64 = 256;
+        let number = |path: &Path| {
+            let data = fs::symlink_metadata(path).ok()?;
+            Some((data.dev(), data.ino()))
+        };
+        let is_whole = |mount: &Mount| {
+            if mount.format == "btrfs" {
+                number(&mount.at).is_none_or(|(_, inode)| inode == TOP_OF_A_SUBVOLUME)
+            } else {
+                mount.source == Path::new("/")
+            }
+        };
+        let is_same = |a: &Path, b: &Path| number(a).is_some() && number(a) == number(b);
+        find_bound(&mounts(), path, data, is_whole, is_same)
+    }
+
+    fn find_bound(
+        mounts: &[Mount],
+        path: &Path,
+        data: &Path,
+        is_whole: impl Fn(&Mount) -> bool,
+        is_same: impl Fn(&Path, &Path) -> bool,
+    ) -> Option<Bound> {
+        let (index, mount) = around(mounts, path)?;
+        if around(mounts, data).is_some_and(|(bin, _)| bin == index) || is_whole(mount) {
+            return None;
+        }
+        let inside = path.strip_prefix(&mount.at).ok()?;
+        let real = mounts
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != index)
+            .filter(|(_, other)| other.file_system == mount.file_system)
+            .filter_map(|(_, other)| {
+                let below = mount.source.strip_prefix(&other.source).ok()?;
+                // Joining an empty path would add a separator.
+                let parts = below.components().chain(inside.components());
+                Some(other.at.components().chain(parts).collect::<PathBuf>())
+            })
+            .find(|real| real != path && is_same(real, path));
+        Some(Bound {
+            at: mount.at.clone(),
+            real,
+        })
     }
 
     /// The local disks, each with its parts, in path order.
@@ -191,7 +324,8 @@ mod linux {
         disks.into_iter().map(|(_, disk)| disk).collect()
     }
 
-    fn space(path: &Path) -> Option<Space> {
+    /// The space of the disk that `path` is on.
+    pub fn space(path: &Path) -> Option<Space> {
         let data = rustix::fs::statvfs(path).ok()?;
         Some(Space {
             total: data.f_blocks * data.f_frsize,
@@ -262,6 +396,48 @@ mod linux {
         }
 
         #[test]
+        fn a_folder_shown_twice_is_told_from_a_disk() {
+            let mounts = parse(TABLE.as_bytes());
+            let bound = |path: &str, data: &str| {
+                find_bound(
+                    &mounts,
+                    Path::new(path),
+                    Path::new(data),
+                    |mount| mount.at != Path::new("/home/ada/.config/Two"),
+                    |_, _| true,
+                )
+            };
+            let data = "/home/ada/.local/share";
+
+            assert_eq!(bound("/home/ada/Work", data), None);
+            assert_eq!(bound("/var/log/x", data), None, "another subvolume");
+            assert_eq!(bound("/mnt/My Games/x", data), None, "another disk");
+            assert_eq!(
+                bound("/home/ada/.config/Two/a/b", data),
+                Some(Bound {
+                    at: "/home/ada/.config/Two".into(),
+                    real: Some("/home/ada/.config/One/a/b".into()),
+                })
+            );
+            // A home folder can be shown from elsewhere: its bin is there too.
+            let here = "/home/ada/.config/Two/share";
+            assert_eq!(bound("/home/ada/.config/Two/a", here), None);
+        }
+
+        /// Two bins on two subvolumes give their free space back once.
+        #[test]
+        fn the_parts_of_a_disk_have_one_free_space() {
+            let zfs = "70 30 0:90 / /tank rw - zfs tank rw\n\
+                       71 70 0:91 / /tank/films rw - zfs tank/films rw\n";
+            let mounts = parse(format!("{TABLE}{zfs}").as_bytes());
+            let disk = |path: &str| shared_disk(&mounts, Path::new(path)).unwrap();
+            assert_eq!(disk("/home/ada/.local/share/Trash"), disk("/.Trash-1000"));
+            assert_ne!(disk("/home/ada"), disk("/mnt/My Games/.Trash-1000"));
+            assert_eq!(disk("/tank/.Trash-1000"), disk("/tank/films/.Trash-1000"));
+            assert_ne!(disk("/tank"), disk("/home"));
+        }
+
+        #[test]
         fn a_damaged_line_is_skipped() {
             assert_eq!(parse(b"30 1 0:30 /@\n\nnonsense\n"), []);
         }
@@ -270,15 +446,29 @@ mod linux {
 
 #[cfg(not(target_os = "linux"))]
 mod other {
-    use super::{Disk, Space};
+    use super::{Bound, Disk, Space};
     use std::collections::HashSet;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+
+    /// Only Linux shows a folder at a second place.
+    pub fn bound(_: &Path, _: &Path) -> Option<Bound> {
+        None
+    }
 
     /// Windows reports a folder where a disk is mounted as a link, which is
     /// never followed, and macOS gives the disk another device number. Neither
     /// needs a list.
     pub fn mount_points() -> HashSet<PathBuf> {
         HashSet::new()
+    }
+
+    /// The space of the disk that `path` is on.
+    pub fn space(path: &Path) -> Option<Space> {
+        disks()
+            .into_iter()
+            .filter(|disk| path.starts_with(&disk.root))
+            .max_by_key(|disk| disk.root.components().count())?
+            .space
     }
 
     pub fn disks() -> Vec<Disk> {

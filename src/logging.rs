@@ -1,8 +1,8 @@
 //! The log: one file in the data directory, and stderr.
 
 use crate::NAME;
+use crate::engine::storage::create_private;
 use colony_ui::paths;
-use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tracing_subscriber::EnvFilter;
@@ -19,14 +19,11 @@ pub fn file_path() -> Option<PathBuf> {
 /// launch. A desktop launch has no terminal, and a Windows build no console,
 /// so stderr alone would reach nobody. `RUST_LOG` replaces the default filter.
 pub fn init() {
-    // iced and wgpu are chatty at info, so only their warnings are kept.
-    let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(concat!("warn,", env!("CARGO_CRATE_NAME"), "=info")));
     let builder = tracing_subscriber::fmt()
-        .with_env_filter(filter)
+        .with_env_filter(filter())
         .with_ansi(false);
 
-    match paths::data_dir(NAME).and_then(|dir| File::create(dir.join(FILE))) {
+    match paths::data_dir(NAME).and_then(|dir| create_private(&dir.join(FILE))) {
         Ok(file) => builder
             .with_writer(Mutex::new(file).and(std::io::stderr))
             .init(),
@@ -35,4 +32,20 @@ pub fn init() {
             tracing::warn!("no log file, stderr only: {error}");
         }
     }
+}
+
+/// Logs to stderr alone. The daily measure does: systemd keeps what it writes,
+/// and the file is about the window.
+pub fn init_without_a_file() {
+    tracing_subscriber::fmt()
+        .with_env_filter(filter())
+        .with_ansi(false)
+        .with_writer(std::io::stderr)
+        .init();
+}
+
+/// iced and wgpu are chatty at info, so only their warnings are kept.
+fn filter() -> EnvFilter {
+    EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new(concat!("warn,", env!("CARGO_CRATE_NAME"), "=info")))
 }

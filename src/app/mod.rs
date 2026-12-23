@@ -1,42 +1,79 @@
 //! The window: its state, and what each message does. The drawing is in
 //! `src/screens/`.
 
+mod again;
+#[cfg(test)]
+mod again_tests;
 pub mod basket;
+mod bin;
+#[cfg(test)]
+mod bin_tests;
+pub mod copies;
+#[cfg(test)]
+mod copies_tests;
 #[cfg(test)]
 pub mod demo;
 pub mod explorer;
+pub mod finder;
+mod hand;
 mod keys;
+#[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
+mod live;
 #[cfg(test)]
 mod shots;
 #[cfg(test)]
 mod tests;
+mod time;
+#[cfg(test)]
+mod time_tests;
+#[cfg(test)]
+mod true_tests;
+mod views;
+pub mod waiting;
 
+use crate::cli::Opening;
+use crate::engine::again as engine_again;
 use crate::engine::analysis::{self, Report};
 use crate::engine::background;
-use crate::engine::bin::{self, Entry, Guard, Journal, PutBackError, Refusal};
+use crate::engine::bin::emptying::{self, Returned};
+use crate::engine::bin::{self as engine_bin, Entry, Guard, Naming, Refusal, Review, contents};
+use crate::engine::changed::News;
+use crate::engine::copies::{search, share};
 use crate::engine::disks::{self, Disk};
+use crate::engine::find::Found;
+use crate::engine::live::LivePart;
+use crate::engine::measure::Place;
 use crate::engine::places::Places;
 use crate::engine::problem::Problem;
 use crate::engine::protection::{BadEntry, Protection};
 use crate::engine::scan::{Progress, Request};
 use crate::engine::tree::NodeId;
 use crate::i18n::{self, t, t_with};
-use crate::preferences::{self, Edit, Language, Prefs};
-use crate::ui::Look;
+use crate::preferences::{self, Edit, Growth, Language, Prefs};
+use crate::ui::rows;
 use crate::ui::rows::Heights;
-use crate::ui::{focus, rows};
-use crate::{NAME, desktop, screens, wording};
+use crate::ui::{Look, Plan, ring};
+use crate::{desktop, screens, wording};
+use again::{Again, ToRead, Told};
 use basket::{Basket, Phase};
+use bin::{Contents, Emptying, PutBackAnswer, Undo};
 use colony_ui::preferences::Change;
 use colony_ui::theme::active_palette;
-use explorer::{Explorer, Filter, Stage};
+use explorer::{Explorer, Filter, Stage, Step};
+use finder::Finder;
+use hand::{Carried, Menu};
 use iced::keyboard;
-use iced::{Element, Event, Size, Subscription, Task, Theme, window};
+use iced::{Element, Event, Point, Size, Subscription, Task, Theme, mouse, window};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use time::{Daily, TimerAnswer, TimerWork};
+use views::{View, Views};
+use waiting::Waiting;
 
 /// The names of the lists that the arrows scroll.
 pub const TABLE: &str = "table";
@@ -45,6 +82,8 @@ pub const SIDE: &str = "side";
 pub const PAGE: &str = "page";
 /// The button that has the keyboard when the confirmation opens.
 pub const CANCEL: &str = "cancel";
+/// The fields where names are written, followed by their place in the list.
+pub const NAME_FIELD: &str = "name-";
 
 /// How long a message that needs no answer stays.
 const NOTICE: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 7 });
@@ -77,9 +116,36 @@ pub struct App {
     /// `None` until they are listed.
     pub disks: Option<Vec<Disk>>,
     pub screen: Screen,
+    /// The analysis that the user went up from, while the disks are on screen.
+    below: Option<Box<Explorer>>,
+    /// The analysis of another place that was on screen before this one.
+    other: Option<Box<Explorer>>,
+    /// The disk that is on screen above it. `None` for the whole computer.
+    above: Option<PathBuf>,
+    views: Views,
+    /// Folders that are read again, under the analysis on screen.
+    pub again: Option<Again>,
+    /// Tells the late answers of a look at the disk apart.
+    look_number: u64,
+    pub finder: Option<Finder>,
     pub side: Side,
-    /// What Gigas put in the bin and can put back, last one first.
-    pub bin: Vec<Entry>,
+    /// What the user put next to the bin. Nothing of it has moved.
+    pub waiting: Waiting,
+    /// What the bins of this computer hold.
+    pub bin: Contents,
+    pub emptying: Option<Emptying>,
+    /// What the last emptying gave back.
+    last_returned: Option<Returned>,
+    /// No file manager shows the bin: the command that empties it is shown.
+    pub needs_command: bool,
+    /// What the pointer carries to the bin.
+    pub carried: Option<Carried>,
+    pub menu: Option<Menu>,
+    /// What Ctrl+Z takes back, the last one at the end.
+    undo: Vec<Undo>,
+    pub daily: Daily,
+    /// The folder that the command line names, until its place is analysed.
+    opening: Option<PathBuf>,
     /// How far the two lists are scrolled.
     pub table_offset: f32,
     pub side_offset: f32,
@@ -107,9 +173,30 @@ pub struct Reading {
     number: u64,
     pub request: Request,
     pub progress: Progress,
+    /// The circle as far as it is known.
+    pub circle: Vec<LivePart>,
     cancelled: Arc<AtomicBool>,
     /// The analysis on screen before, which comes back when this one stops.
     before: Option<Box<Explorer>>,
+    /// What was still to be read again in it, and is read now with the rest.
+    done: ToRead,
+}
+
+impl Reading {
+    /// Whether the analysis before is about the same place, and whole: it comes back
+    /// when this one is stopped.
+    pub fn is_known(&self) -> bool {
+        self.before.as_ref().is_some_and(|before| {
+            // Of the start that the user gave: a link has another path.
+            let known = &before.report().request.root;
+            !before.is_partial() && *known == self.request.root
+        })
+    }
+
+    /// The analysis of another place, which stays at hand.
+    pub fn other(&self) -> Option<&Explorer> {
+        self.before.as_deref().filter(|_| !self.is_known())
+    }
 }
 
 /// What the right side shows.
@@ -121,7 +208,13 @@ pub enum Side {
     Caches(usize),
     /// What the analysis could not read.
     NotRead(usize),
+    /// Why the files of a disk do not add up to what it uses.
+    Rest,
     Basket(Basket),
+    /// Files with the same content.
+    Copies(usize),
+    /// What waits next to the bin.
+    Waiting(usize),
     Bin(usize),
 }
 
@@ -131,6 +224,8 @@ pub struct Notice {
     pub text: String,
     /// Something failed: it stays until it is read.
     pub is_error: bool,
+    /// Whether it offers to take back what it tells.
+    pub can_undo: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -154,11 +249,15 @@ pub enum Message {
 
     Resized(Size),
     Key(keyboard::Event),
+    /// Escape, while a name was being written.
+    EscapeFromField,
+    /// Drawing with the processor, from the next start.
+    SoftwareDrawing(bool),
     DismissNotice,
     NoticeExpired(u64),
 
     DisksListed(Vec<Disk>),
-    BinRead(Result<Vec<Entry>, Problem>),
+    BinRead(u64, contents::Event),
     /// Back to the choice of what to analyse.
     Start,
     PickFolder,
@@ -171,43 +270,153 @@ pub enum Message {
     AnalysisEnded(u64),
     CancelAnalysis,
 
+    /// Reads these folders again, or what is around them when they are gone.
+    ReadAgain(Vec<PathBuf>),
+    /// The chosen folder, or the one on screen.
+    ReadPartAgain,
+    /// All that is not what the analysis saw.
+    ReadChangedAgain,
+    /// What the question refused because it changed.
+    ReadRefusedAgain,
+    Again(u64, engine_again::Event),
+    AgainEnded(u64),
+    StopAgain,
+    /// This window has the keyboard again.
+    Focused,
+    Looked(u64, News),
+
+    /// To the place before, or after, the one on screen.
+    Back,
+    Forward,
+    /// Back to the analysis below the disks.
+    GoDown,
+    /// Back to the analysis of another place.
+    GoToOther,
+
+    OpenFinder,
+    CloseFinder,
+    TypeToFind(String),
+    Found(u64, Found),
+    FindNext(Step),
+
     /// Chooses a part, or opens it when it already was the chosen one.
     Press(NodeId),
     Enter(NodeId),
     Up,
     Show(Stage),
+    /// The list, from the first part that is too small for the circle.
+    ShowSmall,
     Filter(Filter),
     Tick(NodeId),
     TickAll(Vec<NodeId>),
     OpenFolder(PathBuf),
     Opened(Result<(), Problem>),
 
+    /// The pointer took a part to the bin, or let go of it.
+    Carry(Vec<NodeId>),
+    /// Whether it was over the bin.
+    Drop(bool),
+    /// The menu of a part, where the pointer is.
+    OpenMenu(NodeId, Point),
+    CloseMenu,
+    /// A line of the menu.
+    Choose(Box<Message>),
+    /// Another window has the keyboard.
+    Unfocused,
+
+    /// Adds a part to the user's list of protected folders.
+    Protect(NodeId),
+    Undo,
+
+    /// Shows an analysis of the past. The last one is today.
+    TravelTo(usize),
+    /// To the analysis before or after the one on screen.
+    TravelBy(Step),
+    BackToToday,
+    /// Compares today with an analysis, or with the usual one.
+    CompareWith(Option<usize>),
+    /// Goes to a folder further down, and chooses it.
+    GoTo(NodeId),
+    /// Leaves a folder out of this analysis and of those to come.
+    DoNotCount(NodeId),
+    CountAgain(PathBuf),
+    /// Off the list in Preferences: the next analysis reads it.
+    ForgetLeftOut(PathBuf),
+    /// The list of the folders to leave out was looked at after a loss.
+    LeftOutIsComplete,
+    /// From when a folder is orange.
+    Growth(Growth),
+
+    /// The answer to the question of the call-out.
+    AnswerDaily(bool),
+    SwitchDaily,
+    MeasureToo(Place),
+    MeasureNoMore(Place),
+    RepairTimer,
+    TimerRead(TimerAnswer),
+    SwitchWarnings,
+    LeastFree(u64),
+
     /// Back to the explanation of the chosen part.
     CloseSide,
     /// What can go in the chosen part, or in all that was analysed.
     ShowCaches,
     ShowAllCaches,
+    /// Shows or hides the parts of a build folder.
+    OpenParts(NodeId, bool),
     ShowNotRead,
+    ShowRest,
+    /// Steam's own window, which removes a game.
+    Uninstall(u32),
+    SteamOpened(Result<(), Problem>),
+    /// What waits, or the bin when nothing does.
     ShowBin,
+    /// What the bins hold, even when something waits.
+    ShowContents,
     SideLine(usize),
     TableScrolled(f32),
     SideScrolled(f32),
 
-    /// Checks what is ticked or chosen, before the question.
+    /// Puts parts next to the bin. Nothing moves.
+    SetAside(Vec<NodeId>),
+    /// The same with what is ticked, then shows what waits.
+    SetTickedAside,
+    TakeOut(PathBuf),
+    TakeAllOut,
+
+    /// Checks what waits, before the question.
     AskToMove,
-    Reviewed(u64, usize, Result<(), Refusal>),
+    Reviewed(u64, usize, Result<Review, Refusal>),
+    SharedCounted(u64, Option<u64>),
+    /// The name of an item, when it has to be written.
+    TypeName(usize, String),
+    LeaveOut(usize),
+    /// Goes to the first name that is still to be written.
+    AskForName,
     Move,
     Moved(u64, usize, Result<Entry, Refusal>),
+    /// The bytes that were read to compare the copies before they go, and all of them.
+    Compared(u64, u64, u64),
     BasketEnded(u64),
-    PutBack(Vec<Entry>),
-    WasPutBack(Vec<(PathBuf, Result<(), PutBackError>)>),
+    PutBack(Vec<Entry>, Naming),
+    WasPutBack(Vec<PutBackAnswer>),
     OpenBin,
+    BinOpened(Result<desktop::Shown, Problem>),
+    /// Puts a command on the clipboard. Gigas runs none.
+    CopyCommand(String),
+    /// The folders that could not be read, one path per line.
+    CopyNotRead,
+    /// About files with the same content.
+    Copies(copies::Ask),
+    CopiesSearched(u64, Option<search::Event>),
+    CopiesShared(u64, Option<share::Event>),
+    Emptying(u64, emptying::Event),
 }
 
 impl App {
     /// The state at launch, with the saved preferences in effect before the
     /// first frame is drawn.
-    pub fn boot() -> (Self, Task<Message>) {
+    pub fn boot(opening: Option<Opening>) -> (Self, Task<Message>) {
         let prefs_path = preferences::file_path();
         let loaded = prefs_path
             .as_deref()
@@ -223,17 +432,24 @@ impl App {
             prefs,
             prefs_path,
             Places::of_user(),
-            colony_ui::paths::locate::data_dir(NAME).ok(),
+            colony_ui::paths::locate::data_dir(crate::NAME).ok(),
         );
         if let Some(problem) = problem {
             let reason = problem.message();
             app.fail(t_with("preferences_load_failed", &[("error", &reason)]));
         } else if app.prefs.protection_lost {
             app.fail(t("protection_lost").to_string());
+        } else if app.prefs.left_out_lost {
+            app.fail(t("left_out_lost").to_string());
         } else if let Some(entry) = app.bad_entry() {
             app.fail(t_with("protection_entry_ignored", &[("entry", entry)]));
         }
+        app.load_returned();
+        app.read_daily_log();
+        let open = opening.map_or(Task::none(), |opening| app.open(opening));
         let start = Task::batch([
+            open,
+            app.follow_timer(),
             Task::run(
                 background::run(|send| send(disks::disks())),
                 Message::DisksListed,
@@ -265,8 +481,24 @@ impl App {
             data,
             disks: None,
             screen: Screen::Start,
+            below: None,
+            other: None,
+            above: None,
+            views: Views::default(),
+            again: None,
+            look_number: 0,
+            finder: None,
             side: Side::About,
-            bin: Vec::new(),
+            waiting: Waiting::default(),
+            bin: Contents::default(),
+            emptying: None,
+            last_returned: None,
+            needs_command: false,
+            carried: None,
+            menu: None,
+            undo: Vec::new(),
+            daily: Daily::default(),
+            opening: None,
             table_offset: 0.0,
             side_offset: 0.0,
             number: 0,
@@ -277,14 +509,58 @@ impl App {
         if !cfg!(test) {
             self.now = wording::now();
         }
+        let (before, walks) = (self.view_now(), self.views.walks);
+        let task = self.act(message);
+        self.fit_circle();
+        // Going back is no new view.
+        if let (Some(before), Some(now)) = (before, self.view_now())
+            && before != now
+            && walks == self.views.walks
+        {
+            self.views.leave(before);
+        }
+        // What waited behind a question or another view.
+        let reads = self.again.is_some();
+        let reading = self.go_on_reading();
+        if !reads && self.again.is_some() {
+            return Task::batch([task, reading]);
+        }
+        task
+    }
+
+    /// The parts that are drawn depend on the size of the circle.
+    fn fit_circle(&mut self) {
+        let look = Look::current(self.window);
+        let plan = Plan::new(self.window, &look, false);
+        if let Screen::Ready(explorer) = &mut self.screen {
+            explorer.draw_from(ring::thinnest(plan.unit));
+        }
+    }
+
+    fn list_disks(&self) -> Task<Message> {
+        // The tests have an invented computer.
+        if cfg!(test) {
+            return Task::none();
+        }
+        Task::run(
+            background::run(|send| send(disks::disks())),
+            Message::DisksListed,
+        )
+    }
+
+    /// Does what a message asks.
+    fn act(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::TogglePreferences => {
                 self.preferences_open = !self.preferences_open;
+                self.menu = None;
+                self.carried = None;
                 self.category = 0;
                 self.expanded.clear();
                 self.entry.clear();
                 self.entry_error = None;
                 self.notice = None;
+                self.read_daily_log();
             }
             Message::Category(index) => self.category = index,
             Message::ShowProtection => {
@@ -326,8 +602,21 @@ impl App {
                 }
             }
 
-            Message::Resized(size) => self.window = size,
+            Message::Resized(size) => {
+                self.window = size;
+                // It would be somewhere else.
+                self.menu = None;
+            }
             Message::Key(event) => return self.key(event),
+            Message::EscapeFromField => {
+                if self.finder.is_some() && !self.preferences_open {
+                    self.close_finder();
+                    return self.follow_table();
+                }
+            }
+            Message::SoftwareDrawing(is_on) => {
+                self.edit(move |prefs| prefs.software_drawing = is_on);
+            }
             Message::DismissNotice => self.notice = None,
             Message::NoticeExpired(number) => {
                 if self
@@ -340,31 +629,41 @@ impl App {
             }
 
             Message::DisksListed(disks) => self.disks = Some(disks),
-            Message::BinRead(Ok(entries)) => {
-                self.bin = entries;
-                if let Side::Bin(line) = &mut self.side {
-                    *line = (*line).min(self.bin.len().saturating_sub(1));
-                }
-            }
-            Message::BinRead(Err(problem)) => {
-                let file = self.journal().map(|journal| wording::short(journal.file()));
-                self.fail(t_with(
-                    "bin_unreadable",
-                    &[
-                        ("path", &file.unwrap_or_default()),
-                        ("error", &problem.message()),
-                    ],
-                ));
-            }
+            Message::BinRead(number, event) => self.bin_read(number, event),
             Message::Start => {
-                self.side = Side::About;
-                self.screen = Screen::Start;
+                self.go_above(None);
                 // A disk may have been plugged in since.
-                return Task::run(
-                    background::run(|send| send(disks::disks())),
-                    Message::DisksListed,
-                );
+                return self.list_disks();
             }
+            Message::Back => return self.walk(false),
+            Message::Forward => return self.walk(true),
+            Message::GoDown => {
+                self.go_down();
+                return self.follow_table();
+            }
+            Message::GoToOther => {
+                self.go_to_other();
+                return Task::batch([self.follow_table(), self.look_at_the_disk()]);
+            }
+
+            Message::ReadAgain(folders) => return self.read_again(folders, Told::Difference),
+            Message::ReadPartAgain => return self.read_part_again(),
+            Message::ReadChangedAgain => return self.read_changed_again(),
+            Message::ReadRefusedAgain => return self.read_refused_again(),
+            Message::Again(number, event) => return self.again(number, event),
+            Message::AgainEnded(number) => self.again_ended(number),
+            Message::StopAgain => return self.stop_again(),
+            Message::Focused => return self.look_at_the_disk(),
+            Message::Looked(number, news) => return self.looked(number, &news),
+
+            Message::OpenFinder => return self.open_finder(),
+            Message::CloseFinder => {
+                self.close_finder();
+                return self.follow_table();
+            }
+            Message::TypeToFind(typed) => return self.type_name_to_find(typed),
+            Message::Found(number, found) => self.found(number, found),
+            Message::FindNext(step) => return self.find_next(step),
             Message::PickFolder => return pick_folder(Message::FolderPicked),
             Message::FolderPicked(Some(folder)) => {
                 let last = folder.clone();
@@ -402,6 +701,7 @@ impl App {
             }
 
             Message::Press(node) => {
+                self.find_from(node);
                 self.explore(|explorer| {
                     if explorer.chosen() == Some(node) {
                         explorer.enter(node);
@@ -409,7 +709,8 @@ impl App {
                         explorer.choose(Some(node));
                     }
                 });
-                return self.follow_table();
+                let copies = self.follow_part_in_copies(node);
+                return Task::batch([self.follow_table(), copies]);
             }
             Message::Enter(node) => {
                 self.explore(|explorer| explorer.enter(node));
@@ -418,13 +719,23 @@ impl App {
             Message::Up => {
                 let mut at_top = false;
                 self.explore(|explorer| at_top = !explorer.up());
-                if at_top {
-                    return self.update(Message::Start);
+                if at_top || matches!(self.screen, Screen::Start) {
+                    return self.go_up_from_the_top();
                 }
                 return self.follow_table();
             }
             Message::Show(stage) => {
+                if stage == Stage::LargeFiles {
+                    self.finder = None;
+                }
                 self.explore(|explorer| explorer.show(stage));
+                self.table_offset = 0.0;
+                return self.follow_table();
+            }
+            Message::ShowSmall => {
+                self.finder = None;
+                self.explore(Explorer::show_small);
+                self.table_offset = 0.0;
                 return self.follow_table();
             }
             Message::Filter(filter) => {
@@ -446,6 +757,58 @@ impl App {
                 self.fail(t_with("open_failed", &[("error", &problem.message())]));
             }
 
+            Message::Carry(nodes) => self.carry(nodes),
+            Message::Drop(on_the_bin) => return self.drop_carried(on_the_bin),
+            Message::OpenMenu(node, at) => self.open_menu(node, at),
+            Message::CloseMenu => self.menu = None,
+            Message::Choose(message) => {
+                self.menu = None;
+                return self.act(*message);
+            }
+            Message::Unfocused => {
+                self.carried = None;
+                self.menu = None;
+            }
+            Message::Protect(node) => return self.protect_part(node),
+            Message::Undo => return self.take_back(),
+
+            Message::TravelTo(column) => self.travel(|explorer| explorer.travel_to(column)),
+            Message::TravelBy(step) => self.travel_by(step),
+            Message::BackToToday => self.travel(Explorer::back_to_today),
+            Message::CompareWith(column) => self.compare_with(column),
+            Message::GoTo(node) => {
+                self.explore(|explorer| explorer.go_to(node));
+                return self.follow_table();
+            }
+            Message::DoNotCount(node) => return self.do_not_count(node),
+            Message::CountAgain(path) => return self.count_again(&path, Vec::new()),
+            Message::ForgetLeftOut(path) => self.forget_left_out(&path),
+            Message::LeftOutIsComplete => {
+                if self.edit(|prefs| prefs.left_out_lost = false) {
+                    self.notice = None;
+                }
+            }
+            Message::Growth(growth) => {
+                self.edit(move |prefs| prefs.growth = growth);
+                self.explore_beside(|explorer| explorer.set_growth(growth));
+            }
+            Message::AnswerDaily(yes) => return self.answer_daily(yes),
+            Message::SwitchDaily => return self.switch_daily(),
+            Message::MeasureToo(place) => return self.measure_too(place),
+            Message::MeasureNoMore(place) => return self.measure_no_more(place),
+            Message::RepairTimer => return self.timer(TimerWork::Install),
+            Message::TimerRead(answer) => self.timer_read(answer),
+            Message::SwitchWarnings => {
+                self.edit(|prefs| prefs.daily.warns = !prefs.daily.warns);
+            }
+            Message::LeastFree(size) => {
+                self.edit(move |prefs| prefs.daily.least_free = size);
+            }
+
+            // One thing at a time.
+            Message::CloseSide if matches!(self.side, Side::Copies(_)) && self.has_open_group() => {
+                return self.close_group();
+            }
             Message::CloseSide => self.close_side(),
             Message::ShowCaches => {
                 self.explore(|explorer| {
@@ -457,64 +820,116 @@ impl App {
                 self.explore(|explorer| explorer.list_caches(explorer.tree().root()));
                 self.open_side(Side::Caches(0));
             }
+            Message::OpenParts(node, opens) => {
+                self.explore_beside(|explorer| explorer.open_parts(node, opens));
+            }
             Message::ShowNotRead => self.open_side(Side::NotRead(0)),
-            Message::ShowBin => {
+            Message::ShowRest => {
+                // It is about the disk as a whole.
+                self.explore(|explorer| explorer.visit(explorer.tree().root()));
+                self.open_side(Side::Rest);
+            }
+            Message::Uninstall(game) => {
+                return Task::run(
+                    background::run(move |send| {
+                        send(desktop::uninstall(game).map_err(Problem::from));
+                    }),
+                    Message::SteamOpened,
+                );
+            }
+            Message::SteamOpened(Ok(())) => return self.tell(t("steam_asks").to_string()),
+            Message::SteamOpened(Err(problem)) => {
+                self.fail(t_with("steam_failed", &[("error", &problem.message())]));
+            }
+            Message::ShowBin if !self.waiting.items().is_empty() => {
+                self.open_side(Side::Waiting(0));
+            }
+            Message::ShowBin | Message::ShowContents => {
                 self.open_side(Side::Bin(0));
                 return self.read_bin();
             }
             Message::SideLine(index) => {
-                if let Side::Caches(line) | Side::NotRead(line) | Side::Bin(line) = &mut self.side {
+                if let Some(line) = self.side_line() {
                     *line = index;
                 }
             }
             Message::TableScrolled(offset) => self.table_offset = offset,
             Message::SideScrolled(offset) => self.side_offset = offset,
 
-            Message::AskToMove => return self.ask_to_move(),
-            Message::Reviewed(number, position, answer) => {
-                let Some(basket) = self.basket(number) else {
+            Message::SetAside(nodes) => return self.set_aside(&nodes),
+            Message::SetTickedAside => {
+                let Screen::Ready(explorer) = &self.screen else {
                     return Task::none();
                 };
-                basket.reviewed(position, answer);
-                let ready = basket.phase == Phase::Ready;
-                if ready {
-                    self.count_gain();
+                let nodes = explorer.by_size(explorer.ticked().iter().copied());
+                let told = self.set_aside(&nodes);
+                self.explore_beside(Explorer::untick_all);
+                if !self.waiting.items().is_empty() {
+                    self.open_side(Side::Waiting(0));
+                }
+                return told;
+            }
+            Message::TakeOut(path) => self.take_out(&path),
+            Message::TakeAllOut => {
+                self.waiting.clear();
+                if matches!(self.side, Side::Waiting(_)) {
+                    self.close_side();
+                }
+            }
+            Message::AskToMove => return self.ask_to_move(),
+            Message::Reviewed(number, position, answer) => {
+                return self.reviewed(number, position, answer);
+            }
+            Message::SharedCounted(number, part) => self.shared_counted(number, part),
+            Message::TypeName(index, name) => {
+                if let Side::Basket(basket) = &mut self.side
+                    && let Some(item) = basket.items.get_mut(index)
+                {
+                    item.typed = name;
+                }
+            }
+            Message::LeaveOut(index) => return self.leave_out(index),
+            Message::AskForName => {
+                if let Side::Basket(basket) = &self.side
+                    && let Some(index) = basket.missing_name()
+                {
+                    return crate::ui::focus::on(format!("{NAME_FIELD}{index}"));
                 }
             }
             Message::Move => return self.move_basket(),
             Message::Moved(number, position, answer) => {
-                let gone = self
-                    .basket(number)
-                    .and_then(|basket| basket.moved(position, answer));
-                if let (Some(node), Screen::Ready(explorer)) = (gone, &mut self.screen) {
-                    explorer.remove(node);
-                    return self.read_bin();
+                return self.moved(number, position, answer);
+            }
+            Message::Compared(number, done, total) => {
+                if let Some(basket) = self.basket(number) {
+                    basket.compared = Some((done, total));
                 }
             }
-            Message::BasketEnded(number) => {
-                if let Some(basket) = self.basket(number)
-                    && basket.waiting() > 0
-                {
-                    basket.ended();
-                    self.count_gain();
+            Message::BasketEnded(number) => return self.basket_ended(number),
+            Message::PutBack(entries, naming) => return self.put_back(entries, naming),
+            Message::WasPutBack(answers) => return self.was_put_back(answers),
+            Message::OpenBin => return self.open_bin(),
+            Message::BinOpened(answer) => return self.bin_opened(answer),
+            Message::CopyCommand(command) => return self.copy(command, "command_copied"),
+            Message::CopyNotRead => {
+                if let Screen::Ready(explorer) = &self.screen {
+                    let closed = explorer.report().scan.unreadable.keys();
+                    // One line each, whatever is in a name.
+                    let lines: Vec<_> = closed.map(wording::visible).collect();
+                    return self.copy(lines.join("\n"), "list_copied");
                 }
             }
-            Message::PutBack(entries) => return self.put_back(entries),
-            Message::WasPutBack(answers) => return self.was_put_back(&answers),
-            Message::OpenBin => {
-                let Some(places) = &self.places else {
-                    return Task::none();
-                };
-                let data = places.data.clone();
-                return Task::run(
-                    background::run(move |send| {
-                        send(desktop::show_bin(&data).map_err(Problem::from));
-                    }),
-                    Message::Opened,
-                );
-            }
+            Message::Copies(ask) => return self.ask_copies(ask),
+            Message::CopiesSearched(number, event) => return self.copies_searched(number, event),
+            Message::CopiesShared(number, event) => return self.copies_shared(number, event),
+            Message::Emptying(number, event) => return self.emptied(number, event),
         }
         Task::none()
+    }
+
+    fn copy(&mut self, text: String, told: &str) -> Task<Message> {
+        let told = self.tell(t(told).to_string());
+        Task::batch([iced::clipboard::write(text), told])
     }
 
     /// Tells something that needs no answer, for a few seconds.
@@ -525,6 +940,7 @@ impl App {
             number,
             text,
             is_error: false,
+            can_undo: false,
         });
         Task::run(
             background::run(move |send| {
@@ -541,7 +957,40 @@ impl App {
             number: self.number,
             text,
             is_error: true,
+            can_undo: false,
         });
+    }
+
+    /// Adds a part to the user's list, and offers to take it back.
+    fn protect_part(&mut self, node: NodeId) -> Task<Message> {
+        let (Screen::Ready(explorer), Some(places)) = (&self.screen, &self.places) else {
+            return Task::none();
+        };
+        let path = explorer.tree().path(node);
+        // As people write it, and as the list is easier to read.
+        let entry = match path.strip_prefix(&places.home) {
+            Ok(rest) => Path::new("~").join(rest),
+            Err(_) => path.clone(),
+        };
+        let entry = entry.display().to_string();
+        let typed = std::mem::replace(&mut self.entry, entry.clone());
+        self.add_entry(Some(&path));
+        self.entry = typed;
+        if let Some(error) = self.entry_error.take() {
+            self.fail(error.message().to_string());
+            return Task::none();
+        }
+        self.undo.push(Undo::Protect(entry.clone()));
+        self.tell_with_undo(t_with("now_protected", &[("entry", &entry)]))
+    }
+
+    /// Tells what was just done, with a way to take it back.
+    fn tell_with_undo(&mut self, text: String) -> Task<Message> {
+        let told = self.tell(text);
+        if let Some(notice) = &mut self.notice {
+            notice.can_undo = true;
+        }
+        told
     }
 
     /// Changes the preferences and writes them at once; there is no Save
@@ -642,18 +1091,14 @@ impl App {
         let Some(guard) = self.guard() else {
             return;
         };
-        let explorer = match &mut self.screen {
-            Screen::Ready(explorer) => Some(explorer),
-            Screen::Reading(reading) => reading.before.as_mut(),
-            Screen::Start | Screen::Failed { .. } => None,
-        };
-        if let Some(explorer) = explorer {
-            explorer.protect(guard.protection);
+        for explorer in self.analyses_mut() {
+            explorer.protect(guard.protection.clone());
         }
         // What was on the list may not be allowed to go any more.
-        if !matches!(&self.side, Side::Basket(basket) if basket.phase == Phase::Moving) {
+        if !self.is_moving() {
             self.close_side();
         }
+        self.rebind_waiting();
     }
 
     fn guard(&self) -> Option<Guard> {
@@ -665,7 +1110,7 @@ impl App {
     }
 
     /// The same, read again from the file each time.
-    fn guards(&self) -> Option<impl bin::Guards + use<>> {
+    fn guards(&self) -> Option<impl engine_bin::Guards + use<>> {
         let places = self.places.clone()?;
         let path = self.prefs_path.clone();
         let known = self.prefs.protected.clone();
@@ -683,22 +1128,6 @@ impl App {
         })
     }
 
-    fn journal(&self) -> Option<Journal> {
-        Some(Journal::new(self.data.as_ref()?.join("bin.json")))
-    }
-
-    fn read_bin(&self) -> Task<Message> {
-        let Some(journal) = self.journal() else {
-            return Task::none();
-        };
-        Task::run(
-            background::run(move |send| {
-                send(journal.in_bin().map_err(Problem::from));
-            }),
-            Message::BinRead,
-        )
-    }
-
     fn analyse(&mut self, request: Request) -> Task<Message> {
         if self.is_moving() || matches!(self.screen, Screen::Reading(_)) {
             return Task::none();
@@ -707,27 +1136,44 @@ impl App {
             self.fail(t("no_home").to_string());
             return Task::none();
         };
+        let is_it = |other: &Explorer| other.report().request.root == request.root;
+        let history = data.join("history");
+        if self.other().is_some_and(is_it) {
+            // It comes back when this one is stopped, or gives its view.
+            self.go_to_other();
+        }
+        let before = match std::mem::replace(&mut self.screen, Screen::Start) {
+            Screen::Ready(explorer) => Some(explorer),
+            _ => self.below.take(),
+        };
+        let done = before.as_ref().filter(|before| {
+            let known = &before.report().request.root;
+            *known == request.root
+        });
+        let done = done
+            .map(|before| before.to_read.clone())
+            .unwrap_or_default();
+        let mut left_out = self.prefs.left_out.clone();
+        done.apply(&mut left_out);
+        let request = request.without(left_out.into_iter().map(|one| one.path));
         self.number += 1;
         let number = self.number;
         let cancelled = Arc::new(AtomicBool::new(false));
-        let stream = analysis::start(
-            request.clone(),
-            guard,
-            data.join("history"),
-            Arc::clone(&cancelled),
-        );
-        let before = match std::mem::replace(&mut self.screen, Screen::Start) {
-            Screen::Ready(explorer) => Some(explorer),
-            _ => None,
-        };
+        let stream = analysis::start(request.clone(), guard, history, Arc::clone(&cancelled));
+        self.above = None;
+        self.again = None;
         self.side = Side::About;
         self.notice = None;
+        self.menu = None;
+        self.carried = None;
         self.screen = Screen::Reading(Reading {
             number,
             request,
             progress: Progress::default(),
+            circle: Vec::new(),
             cancelled,
             before,
+            done,
         });
         Task::run(stream, move |event| Message::Analysis(number, event))
             .chain(Task::done(Message::AnalysisEnded(number)))
@@ -747,39 +1193,88 @@ impl App {
                     reading.progress = progress;
                 }
             }
-            analysis::Event::Finished(report) => self.finished(report),
+            analysis::Event::Circle(parts) => {
+                if let Screen::Reading(reading) = &mut self.screen {
+                    reading.circle = parts;
+                }
+            }
+            analysis::Event::Finished(report) => {
+                if report.scan.is_partial && !self.is_worth_a_look(&report) {
+                    return self.cancelled();
+                }
+                return self.finished(report);
+            }
             analysis::Event::Failed(crate::engine::scan::ScanError::Cancelled) => {
-                self.stop_reading(None);
-                return self.tell(t("scan_cancelled").to_string());
+                return self.cancelled();
             }
             analysis::Event::Failed(error) => self.stop_reading(Some(error.message())),
         }
         Task::none()
     }
 
-    fn finished(&mut self, report: Arc<Report>) {
+    fn cancelled(&mut self) -> Task<Message> {
+        self.stop_reading(None);
+        self.tell(t("scan_cancelled").to_string())
+    }
+
+    /// A part of a place that is known as a whole says nothing new, and neither does
+    /// a first folder.
+    fn is_worth_a_look(&self, report: &Report) -> bool {
+        let before = match &self.screen {
+            Screen::Reading(reading) => reading.before.as_ref(),
+            _ => None,
+        };
+        let is_known = before.is_some_and(|before| {
+            !before.is_partial() && before.report().request.root == report.request.root
+        });
+        let tree = &report.scan.tree;
+        !is_known && tree.node(tree.root()).size > 0
+    }
+
+    fn finished(&mut self, report: Arc<Report>) -> Task<Message> {
         let Some(guard) = self.guard() else {
-            return;
+            return Task::none();
         };
         if let Some(problem) = &report.history_problem {
             self.fail(problem.clone());
         }
-        let mut explorer = Explorer::new(report, guard.protection);
-        // The user stays in the view of before.
-        if let Screen::Reading(Reading {
-            before: Some(before),
-            ..
-        }) = &self.screen
-            && before.report().request.root == explorer.report().request.root
-        {
-            let folder = before.tree().path(before.folder());
-            if let Some(folder) = explorer.tree().find(&folder) {
-                explorer.enter(folder);
+        let (before, done) = match std::mem::replace(&mut self.screen, Screen::Start) {
+            Screen::Reading(reading) => (reading.before, reading.done),
+            _ => (None, ToRead::default()),
+        };
+        let is_partial = report.scan.is_partial;
+        if !is_partial {
+            self.count_from_now_on(&done);
+        }
+        let mut explorer = Explorer::new(report, guard.protection, &self.prefs);
+        match before {
+            // The user stays in the view of before.
+            Some(mut before) if before.report().request.root == explorer.report().request.root => {
+                explorer.to_read = std::mem::take(&mut before.to_read).without(&done);
+                explorer.resume(&before);
+                explorer.take_copies_of(&mut before);
+                self.follow_comparison(&before, &mut explorer);
             }
-            explorer.show(before.stage);
+            Some(before) => {
+                self.views.leave(View::of(&before));
+                // A whole one is worth more than one that was stopped.
+                if !before.is_partial() || self.other.is_none() {
+                    self.other = Some(before);
+                }
+            }
+            None => self.views.forget(),
         }
         self.table_offset = 0.0;
         self.screen = Screen::Ready(Box::new(explorer));
+        let opening = self.opening.take();
+        self.show_opening(opening);
+        let followed = self.follow_new_tree();
+        let told = if is_partial {
+            self.tell(t("scan_stopped_early").to_string())
+        } else {
+            Task::none()
+        };
+        Task::batch([told, followed])
     }
 
     /// Ends an analysis that gave nothing. The one before comes back.
@@ -809,9 +1304,13 @@ impl App {
             return;
         }
         if let Screen::Ready(explorer) = &mut self.screen {
+            explorer.back_to_today();
             change(explorer);
-            self.side = Side::About;
-            self.side_offset = 0.0;
+            // Folders are chosen for this one in the circle.
+            if !matches!(self.side, Side::Copies(_)) {
+                self.side = Side::About;
+                self.side_offset = 0.0;
+            }
         }
     }
 
@@ -824,8 +1323,22 @@ impl App {
 
     fn open_side(&mut self, side: Side) {
         if !self.is_moving() {
+            // The lists are about what is there now.
+            self.explore_beside(Explorer::back_to_today);
             self.side = side;
             self.side_offset = 0.0;
+        }
+    }
+
+    /// The line that the arrows are on, in the list on the right.
+    fn side_line(&mut self) -> Option<&mut usize> {
+        match &mut self.side {
+            Side::Caches(line)
+            | Side::NotRead(line)
+            | Side::Copies(line)
+            | Side::Waiting(line)
+            | Side::Bin(line) => Some(line),
+            Side::About | Side::Rest | Side::Basket(_) => None,
         }
     }
 
@@ -837,134 +1350,29 @@ impl App {
             }
             side => {
                 // Ticks go with the list they were in.
-                if matches!(side, Side::Caches(_) | Side::Basket(_)) {
+                let had_ticks = matches!(side, Side::Caches(_));
+                // What was asked for still waits.
+                let is_waiting = self.has_leftovers();
+                if had_ticks {
                     self.explore_beside(Explorer::untick_all);
                 }
-                self.side = Side::About;
+                self.side = if is_waiting {
+                    Side::Waiting(0)
+                } else {
+                    Side::About
+                };
                 self.side_offset = 0.0;
             }
         }
     }
 
-    fn is_moving(&self) -> bool {
-        matches!(&self.side, Side::Basket(basket) if basket.phase == Phase::Moving)
-    }
-
-    fn basket(&mut self, number: u64) -> Option<&mut Basket> {
-        match &mut self.side {
-            Side::Basket(basket) if basket.number == number => Some(basket),
-            _ => None,
-        }
-    }
-
-    fn ask_to_move(&mut self) -> Task<Message> {
-        if self.is_moving() {
-            return Task::none();
-        }
-        self.read_protected();
-        if self.prefs.protection_lost {
-            self.fail(t("protection_lost").to_string());
-            return Task::none();
-        }
-        let (Some(guards), Screen::Ready(explorer)) = (self.guards(), &self.screen) else {
-            return Task::none();
-        };
-        let wanted: Vec<_> = bin::outermost(explorer.wanted())
-            .into_iter()
-            .filter_map(|candidate| {
-                let node = explorer.tree().find(&candidate.path)?;
-                Some((candidate, node))
-            })
-            .collect();
-        if wanted.is_empty() {
-            return Task::none();
-        }
-        self.number += 1;
-        let number = self.number;
-        let basket = Basket::new(number, wanted);
-        let answers = bin::review_all(basket.candidates(), guards, Arc::clone(&basket.cancelled));
-        self.side = Side::Basket(basket);
-        self.side_offset = 0.0;
-        Task::batch([
-            Task::run(answers, move |(position, answer)| {
-                Message::Reviewed(number, position, answer)
-            })
-            .chain(Task::done(Message::BasketEnded(number))),
-            focus::on(CANCEL),
-        ])
-    }
-
-    fn count_gain(&mut self) {
-        if let (Side::Basket(basket), Screen::Ready(explorer)) = (&mut self.side, &self.screen) {
-            basket.gain = explorer.gain(basket.accepted().map(|item| item.node));
-        }
-    }
-
-    fn move_basket(&mut self) -> Task<Message> {
-        let (Some(guards), Some(journal)) = (self.guards(), self.journal()) else {
-            return Task::none();
-        };
-        let Side::Basket(basket) = &mut self.side else {
-            return Task::none();
-        };
-        if basket.phase != Phase::Ready || basket.accepted().next().is_none() {
-            return Task::none();
-        }
-        let number = basket.number;
-        let cancelled = Arc::clone(&basket.cancelled);
-        let answers = bin::move_all(basket.send(), guards, journal, cancelled);
-        Task::run(answers, move |(position, answer)| {
-            Message::Moved(number, position, answer)
-        })
-        .chain(Task::done(Message::BasketEnded(number)))
-    }
-
-    fn put_back(&mut self, entries: Vec<Entry>) -> Task<Message> {
-        let Some(journal) = self.journal() else {
-            return Task::none();
-        };
-        Task::run(
-            background::run(move |send| {
-                let answers = entries
-                    .iter()
-                    .map(|entry| (entry.original.clone(), bin::put_back(entry, &journal)))
-                    .collect();
-                send(answers);
-            }),
-            Message::WasPutBack,
-        )
-    }
-
-    fn was_put_back(&mut self, answers: &[(PathBuf, Result<(), PutBackError>)]) -> Task<Message> {
-        if matches!(self.side, Side::Basket(_)) {
-            self.close_side();
-        }
-        let failed = answers
-            .iter()
-            .find_map(|(path, answer)| Some((path, answer.as_ref().err()?)));
-        let told = if let Some((path, error)) = failed {
-            self.fail(t_with(
-                "put_back_not_done",
-                &[
-                    ("path", &wording::short(path)),
-                    ("reason", &error.message()),
-                ],
-            ));
-            Task::none()
-        } else {
-            let count = answers.len() as u64;
-            self.tell(wording::count("was_put_back", count))
-        };
-        Task::batch([told, self.read_bin()])
-    }
-
     /// Scrolls the list to the chosen line.
     fn follow_table(&self) -> Task<Message> {
         match &self.screen {
-            Screen::Ready(explorer) => match explorer.chosen_line() {
+            Screen::Ready(explorer) => match self.chosen_line(explorer) {
                 Some(line) => {
                     let look = Look::current(self.window);
-                    let height = screens::list::line_height(&look, explorer.stage);
+                    let height = screens::list::line_height(self, &look, explorer.stage);
                     rows::reveal(TABLE, Heights::Same(line + 1, height).place(line))
                 }
                 None => Task::none(),
@@ -973,13 +1381,41 @@ impl App {
         }
     }
 
+    /// The lines of the list on screen: those of a folder, or what was found.
+    pub fn listed<'a>(&'a self, explorer: &'a Explorer) -> &'a [NodeId] {
+        self.listed_matches()
+            .filter(|_| explorer.stage != Stage::LargeFiles)
+            .unwrap_or(explorer.lines())
+    }
+
+    /// The place of the chosen part among them.
+    pub fn chosen_line(&self, explorer: &Explorer) -> Option<usize> {
+        let chosen = explorer.chosen()?;
+        let mut lines = self.listed(explorer).iter();
+        lines.position(|node| *node == chosen)
+    }
+
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             keyboard::listen().map(Message::Key),
-            iced::event::listen_with(|event, _status, _window| match event {
+            iced::event::listen_with(|event, status, _window| match event {
+                // A field takes this key for itself, and only lets go of the
+                // keyboard.
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    ..
+                }) if status == iced::event::Status::Captured => Some(Message::EscapeFromField),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Back)) => {
+                    Some(Message::Back)
+                }
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Forward)) => {
+                    Some(Message::Forward)
+                }
                 Event::Window(
                     window::Event::Opened { size, .. } | window::Event::Resized(size),
                 ) => Some(Message::Resized(size)),
+                Event::Window(window::Event::Unfocused) => Some(Message::Unfocused),
+                Event::Window(window::Event::Focused) => Some(Message::Focused),
                 _ => None,
             }),
         ])

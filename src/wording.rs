@@ -1,5 +1,6 @@
 //! Sizes, numbers and dates, written the way each language writes them.
 
+use crate::engine::calendar::date;
 use crate::i18n::{Locale, locale, t, t_with};
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -7,6 +8,7 @@ use jiff::tz::TimeZone;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::time::SystemTime;
+use unicode_normalization::UnicodeNormalization;
 
 /// A size as an amount and its unit, in steps of 1024: `187` and `Gio`.
 pub fn amount(bytes: u64) -> (String, &'static str) {
@@ -56,6 +58,36 @@ pub fn visible(name: impl AsRef<OsStr>) -> String {
         }
     }
     shown
+}
+
+/// The letters and digits of a name, without accents or capitals, to compare it
+/// with what somebody typed.
+pub fn bare(name: &str) -> String {
+    name.nfkd()
+        .filter(|letter| letter.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// A name without its accents and capitals, for somebody who looks for it.
+pub fn without_accents(name: &str) -> String {
+    name.nfkd()
+        .filter(|letter| !unicode_normalization::char::is_combining_mark(*letter))
+        .flat_map(char::to_lowercase)
+        // The apostrophe of printed texts, which few keyboards have.
+        .map(|letter| if letter == '\u{2019}' { '\'' } else { letter })
+        .collect()
+}
+
+/// A path as a shell takes it: whatever is in its name, it is one word.
+pub fn in_a_command(path: &Path) -> String {
+    let path = path.display().to_string();
+    let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "/._-".contains(letter);
+    if path.chars().all(is_plain) {
+        path
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
+    }
 }
 
 /// A path in a sentence. The middle of a very long one is left out.
@@ -120,12 +152,6 @@ pub fn seconds(date: SystemTime) -> i64 {
     }
 }
 
-/// `None` for a date that no calendar has, from a damaged file.
-fn date(at: i64) -> Option<Date> {
-    let at = Timestamp::from_second(at).ok()?;
-    Some(at.to_zoned_datetime(TimeZone::system()).date())
-}
-
 fn days_between(from: Date, to: Date) -> i64 {
     to.duration_since(from).as_hours().div_euclid(24)
 }
@@ -146,6 +172,40 @@ pub fn day(at: i64, now: i64) -> String {
     } else {
         whole_day(at)
     }
+}
+
+/// The same with the time when it is today: several analyses can be of one day.
+pub fn moment(at: i64, now: i64) -> String {
+    let day = day(at, now);
+    if day == t("today") {
+        t_with("today_at", &[("time", &clock(at))])
+    } else {
+        day
+    }
+}
+
+/// `le 1er décembre`, `hier`: when something was, in a sentence.
+pub fn on_day(at: i64, now: i64) -> String {
+    let moment = moment(at, now);
+    match date(at).zip(date(now)) {
+        Some((date, today)) if !(0..=1).contains(&days_between(date, today)) => {
+            t_with("on_day", &[("day", &moment)])
+        }
+        _ => moment,
+    }
+}
+
+/// `le 1er décembre`, `1 December`: a day that the sentence is about.
+pub fn that_day(at: i64, now: i64) -> String {
+    match locale() {
+        Locale::Fr => on_day(at, now),
+        Locale::En => moment(at, now),
+    }
+}
+
+/// `depuis le 1er décembre`, `since yesterday`.
+pub fn since_day(at: i64, now: i64) -> String {
+    t_with("since_day", &[("day", &that_day(at, now))])
 }
 
 /// `1er décembre 2025`, whatever the year is now.
@@ -196,6 +256,14 @@ pub fn within(from: i64, to: i64) -> String {
         129_600..1_123_200 => count_in_words("within_days", rounded(DAY)),
         1_123_200..5_184_000 => count_in_words("within_weeks", rounded(7 * DAY)),
         _ => count_in_words("within_months", rounded(30 * DAY)),
+    }
+}
+
+/// How long something lasted: `14 secondes`.
+pub fn lasted(seconds: u64) -> String {
+    match seconds {
+        ..100 => count("seconds", seconds),
+        _ => count("minutes", (seconds + 30) / 60),
     }
 }
 
@@ -252,6 +320,17 @@ mod tests {
     }
 
     #[test]
+    fn a_name_can_be_typed_without_its_accents() {
+        assert_eq!(bare("Vidéos (été)"), bare("videos ete"));
+        // The same letters as macOS writes them.
+        assert_eq!(bare("Vide\u{301}os"), bare("Vidéos"));
+        assert_eq!(bare(".config"), "config");
+        assert_ne!(bare("Jeux"), bare("Jeu"));
+        assert_eq!(bare("日本"), "日本");
+        assert_eq!(bare("..."), "");
+    }
+
+    #[test]
     fn dates_and_spans_are_said_the_way_people_say_them() {
         with_globals(|| {
             set_locale(Locale::Fr);
@@ -259,6 +338,11 @@ mod tests {
             let now = 1_797_940_800;
             assert_eq!(day(now, now), "aujourd’hui");
             assert_eq!(day(now - DAY, now), "hier");
+            assert_eq!(on_day(now - DAY, now), "hier");
+            assert_eq!(on_day(now - 21 * DAY, now), "le 1er décembre");
+            assert!(on_day(now - 60, now).starts_with("aujourd’hui à "));
+            assert_eq!(lasted(1), "1 seconde");
+            assert_eq!(lasted(150), "3 minutes");
             assert_eq!(day(now - 21 * DAY, now), "1er décembre");
             assert_eq!(day(now - 365 * DAY, now), "22 décembre 2025");
             assert_eq!(whole_day(now - 21 * DAY), "1er décembre 2026");

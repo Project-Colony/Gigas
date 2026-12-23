@@ -1,14 +1,14 @@
 //! A long list of lines, of which only those in view are built. The arrows move through it, so it needs to be scrolled to a line.
 
-use super::controls::scroll;
+use super::controls::{scroll, scrollbar};
 use super::look::Look;
 use iced::advanced::widget::operation::scrollable::AbsoluteOffset;
 use iced::advanced::widget::operation::{Operation, Scrollable};
 use iced::advanced::widget::{Id, operate};
 use iced::keyboard::key::Named;
-use iced::widget::scrollable::RelativeOffset;
-use iced::widget::{Column, operation, space};
-use iced::{Element, Length, Rectangle, Task, Vector};
+use iced::widget::scrollable::{Direction, RelativeOffset};
+use iced::widget::{Column, container, operation, space};
+use iced::{Element, Length, Padding, Rectangle, Task, Vector};
 use std::ops::Range;
 
 /// Lines built on each side of those in view, for a fast wheel.
@@ -64,7 +64,13 @@ pub struct Rows {
     /// How far the list is scrolled, and at most how much of it is in view.
     pub offset: f32,
     pub view: f32,
+    /// Keeps the place of the scrollbar when there is none, for the columns to
+    /// stay under those of a head.
+    pub has_head: bool,
 }
+
+/// What the scrollbar and the gap before it take from the lines.
+pub const SCROLLBAR: f32 = 12.0;
 
 impl Rows {
     fn built(&self) -> Range<usize> {
@@ -83,6 +89,17 @@ impl Rows {
         line: impl Fn(usize) -> Element<'a, Message>,
         on_scroll: impl Fn(f32) -> Message + 'a,
     ) -> Element<'a, Message> {
+        self.view_with(look, line, on_scroll, None)
+    }
+
+    /// The same with something after the last line, which scrolls with them.
+    pub fn view_with<'a, Message: 'a>(
+        &self,
+        look: &Look,
+        line: impl Fn(usize) -> Element<'a, Message>,
+        on_scroll: impl Fn(f32) -> Message + 'a,
+        after: Option<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
         let built = self.built();
         let (whole, _) = self.heights.place(self.heights.count());
         let (top, _) = self.heights.place(built.start);
@@ -90,18 +107,23 @@ impl Rows {
         let above = space().height(top);
         let below = space().height(whole - bottom);
         let lines = Column::with_children(built.map(line));
-        scroll(
-            look,
-            Column::new()
-                .push(above)
-                .push(lines)
-                .push(below)
-                .width(Length::Fill),
-        )
-        .id(Id::new(self.id))
-        .height(Length::Fill)
-        .on_scroll(move |viewport| on_scroll(viewport.absolute_offset().y))
-        .into()
+        let content = Column::new()
+            .push(above)
+            .push(lines)
+            .push(below)
+            .push(after)
+            .width(Length::Fill);
+        let area = if self.has_head {
+            let content = container(content).padding(Padding::ZERO.right(SCROLLBAR));
+            // Over that place, and not next to it.
+            scroll(look, content).direction(Direction::Vertical(scrollbar()))
+        } else {
+            scroll(look, content)
+        };
+        area.id(Id::new(self.id))
+            .height(Length::Fill)
+            .on_scroll(move |viewport| on_scroll(viewport.absolute_offset().y))
+            .into()
     }
 }
 
@@ -184,6 +206,7 @@ mod tests {
             heights: Heights::Same(count, 40.0),
             offset,
             view: 400.0,
+            has_head: false,
         };
         assert_eq!(rows(3, 0.0).built(), 0..3);
         assert_eq!(rows(100_000, 0.0).built(), 0..15);

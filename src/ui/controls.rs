@@ -2,11 +2,11 @@
 
 use super::fit::{fit, measure};
 use super::look::{Look, mix};
-use super::press::{Press, Status};
+use super::press::{Press, Status, cover};
 use colony_ui::contrast_on;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
-use iced::widget::{Row, Text, column, container, row, scrollable, space, text};
+use iced::widget::{Row, Text, column, container, row, scrollable, space, text, text_input};
 use iced::{Border, Color, Element, Length, Padding, Point, Rectangle, Size, Theme, border};
 
 /// A text in the interface font.
@@ -49,9 +49,19 @@ pub fn detail<'a>(look: &Look, content: &str, width: f32) -> Text<'a> {
     words(look, content, 11.0, look.muted)
 }
 
+/// The first of `sentences` that fits whole on such a line, or the last one: a
+/// sentence is not cut like a path.
+pub fn whole_detail(look: &Look, sentences: [&str; 2], width: f32) -> String {
+    let size = look.px(11.0).round();
+    let [long, short] = sentences;
+    let is_whole = fit(long, look.typo.regular, size, width, look.detail_lines).as_str() == long;
+    if is_whole { long } else { short }.to_string()
+}
+
 /// The ring that shows where the keyboard is.
 pub fn draw_ring(frame: &mut Frame, look: &Look, background: Color, radius: f32) {
     let size = Size::new(frame.width() - 2.0, frame.height() - 2.0);
+    cover(frame);
     let outline = Path::rounded_rectangle(Point::new(1.0, 1.0), size, border::radius(radius));
     let line = Stroke::default()
         .with_color(look.ring(background))
@@ -75,8 +85,23 @@ pub fn pill<'a, Message: Clone + 'a>(
     label: &str,
     message: Option<Message>,
 ) -> Press<'a, Message> {
+    let is_on = message.is_some();
+    pill_that(look, label, is_on).on_press_maybe(message)
+}
+
+/// The same while something is missing: it looks as if it could not be pressed,
+/// and `message` shows what it waits for.
+pub fn pill_not_yet<'a, Message: Clone + 'a>(
+    look: &Look,
+    label: &str,
+    message: Message,
+) -> Press<'a, Message> {
+    pill_that(look, label, false).on_press(message)
+}
+
+fn pill_that<'a, Message: Clone + 'a>(look: &Look, label: &str, is_on: bool) -> Press<'a, Message> {
     let look = *look;
-    let (fill, label) = if message.is_some() {
+    let (fill, label) = if is_on {
         let ink = contrast_on(look.accent);
         (look.accent, bold(&look, label, 15.0, ink))
     } else {
@@ -99,7 +124,6 @@ pub fn pill<'a, Message: Clone + 'a>(
             draw_ring(frame, &look, look.ground, radius);
         }
     })
-    .on_press_maybe(message)
     .padding(Padding::from([look.px(13.0), look.px(21.5)]))
 }
 
@@ -132,6 +156,7 @@ pub fn outline<'a, Message: Clone + 'a>(
         let size = Size::new(frame.width() - 2.0, frame.height() - 2.0);
         let path = Path::rounded_rectangle(Point::new(1.0, 1.0), size, border::radius(radius));
         let width = if status.focused { 2.0 } else { 1.5 };
+        cover(frame);
         frame.stroke(&path, Stroke::default().with_color(edge).with_width(width));
     })
     .on_press_maybe(message)
@@ -213,6 +238,48 @@ pub fn choice<'a, Message: Clone + 'a>(
     })
     .on_press(message)
     .padding(Padding::from([look.px(5.0), look.px(10.0)]))
+}
+
+/// A line with a switch at its right end, over the empty place that `line` keeps
+/// there.
+pub fn switch<'a, Message: Clone + 'a>(
+    look: &Look,
+    line: impl Into<Element<'a, Message>>,
+    is_on: bool,
+    message: Message,
+) -> Press<'a, Message> {
+    const TRACK: Size = Size::new(34.0, 18.0);
+    let look = *look;
+    Press::new(line, move |frame: &mut Frame, status: Status| {
+        let strength = if status.pressed {
+            0.16
+        } else {
+            0.08 * status.hover
+        };
+        if strength > 0.0 {
+            fill_rounded(frame, 0.0, 6.0, mix(look.ground, look.accent, strength));
+        }
+        let at = Point::new(
+            frame.width() - TRACK.width - 8.0,
+            (frame.height() - TRACK.height) / 2.0,
+        );
+        let radius = TRACK.height / 2.0;
+        let track = Path::rounded_rectangle(at, TRACK, border::radius(radius));
+        let knob = |x: f32| Path::circle(Point::new(at.x + x, at.y + radius), 6.0);
+        if is_on {
+            frame.fill(&track, look.accent);
+            frame.fill(&knob(TRACK.width - radius), contrast_on(look.accent));
+        } else {
+            let edge = Stroke::default().with_color(look.muted).with_width(1.5);
+            frame.stroke(&track, edge);
+            frame.fill(&knob(radius), look.muted);
+        }
+        if status.focused {
+            draw_ring(frame, &look, look.ground, 6.0);
+        }
+    })
+    .on_press(message)
+    .width(Length::Fill)
 }
 
 /// What a tick box says. Some of a group is neither yes nor no.
@@ -327,12 +394,15 @@ fn gear(frame: &mut Frame, at: Point, radius: f32, color: Color, hole: Color) {
 /// The size of the drawing of the bin, in the design.
 const BIN: Size = Size::new(52.0, 53.0);
 
-/// The bin in its corner: what it holds, and how full it is from 0 to 1.
+/// The bin in its corner: what it holds, and how full it is from 0 to 1. With
+/// `waiting`, how full it would be: it is outlined, because nothing moved yet.
+/// `hint` comes under the pointer.
 pub fn bin<'a, Message: Clone + 'a>(
     look: &Look,
     title: &str,
     detail: String,
-    level: f32,
+    (level, waiting): (f32, Option<f32>),
+    hint: Option<&'static str>,
     message: Message,
 ) -> Press<'a, Message> {
     let look = *look;
@@ -362,21 +432,52 @@ pub fn bin<'a, Message: Clone + 'a>(
         }
         if status.focused {
             draw_ring(frame, &look, look.ground, 10.0);
+        } else if waiting.is_some() {
+            let size = Size::new(frame.width() - 2.0, frame.height() - 2.0);
+            cover(frame);
+            let shape = Path::rounded_rectangle(Point::new(1.0, 1.0), size, border::radius(10.0));
+            let line = Stroke::default().with_color(look.accent).with_width(1.5);
+            frame.stroke(&shape, line);
         }
         let at = Point::new(
             frame.width() - margin - drawing.width / 2.0,
             (frame.height() - drawing.height) / 2.0 + look.px(29.0),
         );
+        if let Some(hint) = hint.filter(|_| status.hover > 0.0) {
+            frame.fill_text(iced::widget::canvas::Text {
+                content: hint.to_string(),
+                // The line after the two of the content.
+                position: Point::new(
+                    frame.width() - margin - drawing.width - look.px(14.0),
+                    frame.height() / 2.0 + look.px(25.0),
+                ),
+                color: mix(look.ground, look.text_in(look.accent), status.hover),
+                size: look.px(11.0).round().into(),
+                font: look.typo.regular,
+                align_x: iced::advanced::text::Alignment::Right,
+                align_y: Vertical::Center,
+                shaping: iced::advanced::text::Shaping::Advanced,
+                ..iced::widget::canvas::Text::default()
+            });
+        }
         // Under the pointer, the lid opens a little.
-        draw_bin(frame, &look, at, level, status.hover * look.px(4.0));
+        let lift = status.hover * look.px(if waiting.is_some() { 2.0 } else { 4.0 });
+        draw_bin(frame, &look, at, (level, waiting), lift);
     })
     .on_press(message)
     .width(Length::Fill)
     .padding(margin)
 }
 
-/// `at` is the origin of the drawing in the design.
-fn draw_bin(frame: &mut Frame, look: &Look, at: Point, level: f32, lift: f32) {
+/// `at` is the origin of the drawing in the design. What waits is drawn above
+/// what is there, as an empty shape.
+pub fn draw_bin(
+    frame: &mut Frame,
+    look: &Look,
+    at: Point,
+    (level, waiting): (f32, Option<f32>),
+    lift: f32,
+) {
     let point = |x: f32, y: f32| Point::new(at.x + look.px(x), at.y + look.px(y));
     let line = Stroke::default()
         .with_color(look.accent)
@@ -388,18 +489,35 @@ fn draw_bin(frame: &mut Frame, look: &Look, at: Point, level: f32, lift: f32) {
         path.line_to(point(-15.0, 24.0));
         path.close();
     });
+    let content = |from: f32, to: f32| {
+        let height = |level: f32| 24.0 - 44.0 * level.clamp(0.0, 1.0);
+        let half = |y: f32| 15.0 + 5.0 * (24.0 - y) / 46.0;
+        let (bottom, top) = (height(from), height(to));
+        Path::new(|path| {
+            path.move_to(point(-half(top), top));
+            path.line_to(point(half(top), top));
+            path.line_to(point(half(bottom), bottom));
+            path.line_to(point(-half(bottom), bottom));
+            path.close();
+        })
+    };
+    if let Some(waiting) = waiting {
+        let shape = content(level, (level + waiting).max(level + 0.12));
+        frame.fill(&shape, mix(look.ground, look.accent, 0.22));
+        let dashes = Stroke {
+            line_dash: iced::widget::canvas::LineDash {
+                segments: &[3.0, 3.0],
+                offset: 0,
+            },
+            ..Stroke::default()
+                .with_color(look.accent)
+                .with_width(look.px(1.2))
+        };
+        frame.stroke(&shape, dashes);
+    }
     frame.stroke(&body, line);
     if level > 0.0 {
-        let top = 24.0 - 44.0 * level.clamp(0.0, 1.0);
-        let half = 15.0 + 5.0 * (24.0 - top) / 46.0;
-        let content = Path::new(|path| {
-            path.move_to(point(-half, top));
-            path.line_to(point(half, top));
-            path.line_to(point(15.0, 24.0));
-            path.line_to(point(-15.0, 24.0));
-            path.close();
-        });
-        frame.fill(&content, look.accent);
+        frame.fill(&content(0.0, level), look.accent);
     }
     let lid = |x: f32, y: f32| {
         let point = point(x, y);
@@ -425,19 +543,19 @@ pub fn bar(frame: &mut Frame, look: &Look, at: Rectangle, part: f32, color: Colo
     }
 }
 
-/// A scrollable area with the thin bar of this window.
+/// The thin bar of this window.
+pub fn scrollbar() -> scrollable::Scrollbar {
+    scrollable::Scrollbar::new().width(6.0).scroller_width(6.0)
+}
+
+/// A scrollable area with it.
 pub fn scroll<'a, Message: 'a>(
     look: &Look,
     content: impl Into<Element<'a, Message>>,
 ) -> scrollable::Scrollable<'a, Message> {
     let look = *look;
     scrollable(content)
-        .direction(scrollable::Direction::Vertical(
-            scrollable::Scrollbar::new()
-                .width(6.0)
-                .scroller_width(6.0)
-                .spacing(6.0),
-        ))
+        .direction(scrollable::Direction::Vertical(scrollbar().spacing(6.0)))
         .width(Length::Fill)
         .style(move |theme: &Theme, status| {
             let held = matches!(
@@ -472,13 +590,29 @@ pub fn beside_links<'a, Message: 'a>(
         .into()
 }
 
+/// The width of a link with these words.
+fn link_width(look: &Look, label: &str) -> f32 {
+    let size = look.px(12.0).round();
+    let words = measure(label, look.typo.regular, size, f32::MAX).width;
+    words + 2.0 * look.px(LINK_SIDE)
+}
+
+/// The width of [`links`] with these words, on one line.
+pub fn links_width(look: &Look, labels: &[&str]) -> f32 {
+    let widths = labels.iter().map(|label| link_width(look, label));
+    widths.sum::<f32>() + look.px(LINK_GAP) * labels.len().saturating_sub(1) as f32
+}
+
+/// The height of a line of [`links`].
+pub fn link_height(look: &Look) -> f32 {
+    look.px(12.0).round() * 1.3 + 2.0 * look.px(5.0)
+}
+
 /// How many lines [`links`] with these words take in `width`.
 pub fn lines_of_links(look: &Look, labels: &[&str], width: f32) -> u8 {
-    let size = look.px(12.0).round();
     let (mut lines, mut taken) = (1, 0.0);
     for label in labels {
-        let label = measure(label, look.typo.regular, size, f32::MAX).width;
-        let label = label + 2.0 * look.px(LINK_SIDE);
+        let label = link_width(look, label);
         if taken > 0.0 && taken + label > width {
             lines += 1;
             taken = 0.0;
@@ -488,7 +622,8 @@ pub fn lines_of_links(look: &Look, labels: &[&str], width: f32) -> u8 {
     lines
 }
 
-const LINK_GAP: f32 = 10.0;
+/// Between two links of a line.
+pub const LINK_GAP: f32 = 10.0;
 
 /// Links side by side, on a second line when they do not fit.
 pub fn links<'a, Message: 'a>(
@@ -500,4 +635,160 @@ pub fn links<'a, Message: 'a>(
         .wrap()
         .vertical_spacing(0.0)
         .into()
+}
+
+/// A command to type in a terminal, with a way to copy it.
+pub fn command<'a, Message: Clone + 'a>(
+    look: &Look,
+    command: &str,
+    copy: &str,
+    message: Message,
+) -> Element<'a, Message> {
+    let look = *look;
+    let command = words(&look, command, 12.0, look.on_card(look.heading))
+        .wrapping(text::Wrapping::WordOrGlyph)
+        .width(Length::Fill);
+    let label = words(&look, copy, 12.0, look.on_card(look.accent));
+    let content = row![command, label]
+        .spacing(look.px(12.0))
+        .align_y(Vertical::Center);
+    Press::new(content, move |frame: &mut Frame, status: Status| {
+        let strength = if status.pressed {
+            0.2
+        } else {
+            0.1 * status.hover
+        };
+        let fill = mix(look.surface, look.accent, strength);
+        fill_rounded(frame, 0.0, look.px(7.0), fill);
+        if status.focused {
+            draw_ring(frame, &look, fill, look.px(7.0));
+        }
+    })
+    .on_press(message)
+    .align(Horizontal::Left, Vertical::Center)
+    .padding(Padding::from([look.px(7.0), look.px(10.0)]))
+    .width(Length::Fill)
+    .into()
+}
+
+/// Opens and closes the lines below this one: an arrow that points at them once they
+/// are there.
+pub fn unfold<'a, Message: Clone + 'a>(
+    look: &Look,
+    label: &str,
+    is_open: bool,
+    message: Message,
+) -> Press<'a, Message> {
+    let look = *look;
+    let side = look.px(LINK_SIDE);
+    let arrow = look.px(12.0);
+    let label = words(&look, label, 12.0, look.muted).wrapping(text::Wrapping::None);
+    let content = row![space().width(arrow), label];
+    Press::new(content, move |frame: &mut Frame, status: Status| {
+        if status.pressed {
+            fill_rounded(frame, 0.0, 6.0, mix(look.ground, look.accent, 0.18));
+        }
+        let (x, y) = (side + arrow * 0.35, frame.height() / 2.0);
+        let half = look.px(3.4);
+        let points = if is_open {
+            [(-half, -half * 0.5), (0.0, half * 0.5), (half, -half * 0.5)]
+        } else {
+            [(-half * 0.5, -half), (half * 0.5, 0.0), (-half * 0.5, half)]
+        };
+        let shape = Path::new(|path| {
+            path.move_to(Point::new(x + points[0].0, y + points[0].1));
+            path.line_to(Point::new(x + points[1].0, y + points[1].1));
+            path.line_to(Point::new(x + points[2].0, y + points[2].1));
+        });
+        let line = Stroke {
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+                .with_color(mix(look.muted, look.accent, status.hover))
+                .with_width(look.px(1.6))
+        };
+        cover(frame);
+        frame.stroke(&shape, line);
+        if status.focused {
+            draw_ring(frame, &look, look.ground, 6.0);
+        }
+    })
+    .on_press(message)
+    .padding([0.0, side])
+}
+
+/// Takes a line out of its list.
+pub fn cross<'a, Message: Clone + 'a>(look: &Look, message: Message) -> Press<'a, Message> {
+    let look = *look;
+    let side = look.px(26.0);
+    Press::new(space(), move |frame: &mut Frame, status: Status| {
+        let strength = if status.pressed {
+            0.3
+        } else {
+            0.18 * status.hover
+        };
+        if strength > 0.0 {
+            fill_rounded(frame, 0.0, 7.0, mix(look.ground, look.accent, strength));
+        }
+        let color = mix(look.muted, look.heading, status.hover);
+        let line = Stroke {
+            line_cap: LineCap::Round,
+            ..Stroke::default().with_color(color).with_width(look.px(1.7))
+        };
+        let (near, far) = (side * 0.32, side * 0.68);
+        for (from, to) in [((near, near), (far, far)), ((far, near), (near, far))] {
+            let line_at = Path::line(Point::new(from.0, from.1), Point::new(to.0, to.1));
+            frame.stroke(&line_at, line);
+        }
+    })
+    .on_press(message)
+    .tab_stop(false)
+    .width(side)
+    .height(side)
+}
+
+/// In the place of a tick box: this line stays where it is.
+pub fn lock<'a, Message: 'a>(look: &Look) -> Element<'a, Message> {
+    words(look, "\u{f023}", 11.0, look.faint)
+        .font(colony_ui::fonts::glyph_font())
+        .width(look.px(16.0) + 2.0 * look.px(8.0))
+        .align_x(Horizontal::Center)
+        .into()
+}
+
+/// In the place of a tick box: this line waits next to the bin.
+pub fn waits<'a, Message: 'a>(look: &Look) -> Element<'a, Message> {
+    words(look, "\u{f1f8}", 12.0, look.text_in(look.accent))
+        .font(colony_ui::fonts::glyph_font())
+        .width(look.px(16.0) + 2.0 * look.px(8.0))
+        .align_x(Horizontal::Center)
+        .into()
+}
+
+/// A line to write in, as wide as its place.
+pub fn field<'a, Message: Clone + 'a>(
+    look: &Look,
+    example: &str,
+    value: &str,
+    on_input: impl Fn(String) -> Message + 'a,
+) -> text_input::TextInput<'a, Message> {
+    let look = *look;
+    text_input(example, value)
+        .on_input(on_input)
+        .size(look.px(13.0).round())
+        .font(look.typo.regular)
+        .padding(Padding::from([look.px(7.0), look.px(11.0)]))
+        .style(move |_theme, status| {
+            let focused = matches!(status, text_input::Status::Focused { .. });
+            text_input::Style {
+                background: look.surface.into(),
+                border: border::rounded(8)
+                    .color(if focused { look.accent } else { look.line })
+                    .width(if focused { 2.0 } else { 1.0 }),
+                icon: look.muted,
+                placeholder: look.faint,
+                value: look.heading,
+                selection: mix(look.ground, look.accent, 0.35),
+            }
+        })
 }

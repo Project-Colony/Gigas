@@ -13,8 +13,10 @@ use iced::animation::Animation;
 use iced::keyboard::{self, Key, key::Named};
 use iced::time::Instant;
 use iced::widget::Id;
-use iced::widget::canvas::Frame;
-use iced::{Element, Event, Length, Padding, Rectangle, Renderer, Size, Theme, Vector, touch};
+use iced::widget::canvas::{Frame, Path};
+use iced::{
+    Color, Element, Event, Length, Padding, Point, Rectangle, Renderer, Size, Theme, Vector, touch,
+};
 use iced::{alignment, window};
 
 /// What the drawing of a control depends on.
@@ -29,12 +31,20 @@ pub struct Status {
 }
 
 type Paint<'a> = Box<dyn Fn(&mut Frame, Status) + 'a>;
+type AtPoint<'a, Message> = Box<dyn Fn(Point) -> Message + 'a>;
+
+/// How far the pointer goes, button down, before a click becomes a drag.
+pub const DRAG_FROM: f32 = 8.0;
 
 pub struct Press<'a, Message> {
     content: Element<'a, Message>,
     id: Option<Id>,
     paint: Paint<'a>,
     on_press: Option<Message>,
+    /// The start of a drag, and its end if nothing else took it.
+    on_drag: Option<(Message, Message)>,
+    on_menu: Option<AtPoint<'a, Message>>,
+    deaf_until: Option<Instant>,
     width: Length,
     height: Length,
     padding: Padding,
@@ -53,6 +63,9 @@ impl<'a, Message> Press<'a, Message> {
             id: None,
             paint: Box::new(paint),
             on_press: None,
+            on_drag: None,
+            on_menu: None,
+            deaf_until: None,
             width: Length::Shrink,
             height: Length::Shrink,
             padding: Padding::ZERO,
@@ -85,6 +98,26 @@ impl<'a, Message> Press<'a, Message> {
         self
     }
 
+    /// Lets the pointer carry it: a message when it leaves, one when the button
+    /// goes up.
+    pub fn on_drag(mut self, start: Message, end: Message) -> Self {
+        self.on_drag = Some((start, end));
+        self
+    }
+
+    /// The message of the other button of the mouse, with the place of the
+    /// pointer.
+    pub fn on_menu(mut self, message: impl Fn(Point) -> Message + 'a) -> Self {
+        self.on_menu = Some(Box::new(message));
+        self
+    }
+
+    /// Ignores the keys until then: they were meant for what was there before.
+    pub fn deaf_until(mut self, until: Instant) -> Self {
+        self.deaf_until = Some(until);
+        self
+    }
+
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.width = width.into();
         self
@@ -111,6 +144,8 @@ impl<'a, Message> Press<'a, Message> {
 struct State {
     focus: Focus,
     pressed: bool,
+    pressed_at: Option<Point>,
+    dragged: bool,
     hover: Animation<bool>,
     now: Option<Instant>,
 }
@@ -120,6 +155,8 @@ impl Default for State {
         Self {
             focus: Focus::default(),
             pressed: false,
+            pressed_at: None,
+            dragged: false,
             hover: Animation::new(false).duration(std::time::Duration::from_millis(120)),
             now: None,
         }
@@ -254,8 +291,38 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
                 state.focus.clicked(over && self.tab_stop);
                 if over {
                     state.pressed = true;
+                    state.pressed_at = cursor.position();
                     shell.request_redraw();
                     shell.capture_event();
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if over => {
+                if let (Some(on_menu), Some(at)) = (&self.on_menu, cursor.position()) {
+                    shell.publish(on_menu(at));
+                    shell.capture_event();
+                }
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. })
+            | Event::Touch(touch::Event::FingerMoved { .. })
+                if state.pressed && self.on_drag.is_some() =>
+            {
+                let far = state.pressed_at.zip(cursor.land().position());
+                if let Some((start, _)) = &self.on_drag
+                    && far.is_some_and(|(from, to)| from.distance(to) >= DRAG_FROM)
+                {
+                    state.pressed = false;
+                    state.dragged = true;
+                    shell.publish(start.clone());
+                    shell.request_redraw();
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerLifted { .. })
+                if state.dragged =>
+            {
+                state.dragged = false;
+                if let Some((_, end)) = &self.on_drag {
+                    shell.publish(end.clone());
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
@@ -276,9 +343,17 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
                 repeat: false,
                 ..
             }) if state.focus.shows_ring() && modifiers.is_empty() => {
-                shell.publish(on_press.clone());
+                if self.deaf_until.is_none_or(|until| Instant::now() >= until) {
+                    shell.publish(on_press.clone());
+                }
                 shell.capture_event();
             }
+            // The keyboard is on a button: this key is not for the list or the
+            // circle behind it.
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Named(Named::Delete),
+                ..
+            }) if state.focus.shows_ring() => shell.capture_event(),
             _ => state.set_hover(over, shell),
         }
     }
@@ -355,11 +430,27 @@ impl<'a, Message: Clone + 'a> From<Press<'a, Message>> for Element<'a, Message> 
     }
 }
 
+/// Marks the whole of a drawing as its place. The software renderer of iced erases a
+/// line as if it had no width, and would leave its edges when it goes: two points in
+/// the corners, which nobody sees, make it erase everything.
+pub fn cover(frame: &mut Frame) {
+    let size = frame.size();
+    let points = Path::new(|path| {
+        for corner in [
+            Point::ORIGIN,
+            Point::new(size.width - 1.0, size.height - 1.0),
+        ] {
+            path.rectangle(corner, Size::new(1.0, 1.0));
+        }
+    });
+    frame.fill(&points, Color::TRANSPARENT);
+}
+
 /// Draws paths inside `bounds`.
 pub(super) fn paint(renderer: &mut Renderer, bounds: Rectangle, draw: impl FnOnce(&mut Frame)) {
     let mut frame = Frame::new(renderer, bounds.size());
     draw(&mut frame);
-    renderer.with_translation(bounds.position() - iced::Point::ORIGIN, |renderer| {
+    renderer.with_translation(bounds.position() - Point::ORIGIN, |renderer| {
         renderer.draw_geometry(frame.into_geometry());
     });
 }

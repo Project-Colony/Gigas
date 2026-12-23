@@ -1,8 +1,14 @@
 # Security Policy
 
-Gigas is an empty base for now. It has no network code. It reads one file,
-its own preferences, and writes that file and a log. A preferences file that
-crashes it, hangs it or makes it write anywhere else is in scope.
+Gigas has no network code. It reads the folders you choose and moves what you
+confirm to the system's bin. It never deletes a file for good. In scope:
+
+- a protected folder, or work that Git has nowhere else, that goes to the bin
+- a file or folder name, a bin note, a Git repository, a Steam file or a file of
+  Gigas itself that crashes it, hangs it, starts a program or makes it write
+  somewhere else
+- two different files that Gigas takes for copies of each other
+- a file of Gigas in the config or data folder that another user can read
 
 ## Supported versions
 

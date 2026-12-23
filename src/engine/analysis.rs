@@ -1,24 +1,28 @@
 //! One analysis from start to end: the scan, the caches in it, and the growth
 //! since the one before.
 
+use super::advice::{self, Advice};
 use super::background;
-use super::bin::Guard;
+use super::bin::{Guard, Kept};
 use super::caches::{self, Cache};
-use super::history::History;
-use super::places;
-use super::problem::Problem;
-use super::scan::{self, Progress, Request, Scan, ScanError};
-use super::storage::Held;
+use super::history::{self, Author, History};
+use super::live::LivePart;
+use super::presence::Top;
+use super::rest::Rest;
+use super::scan::{self, Progress, Request, Scan, ScanError, Told};
+use super::steam::Steam;
 use crate::i18n::{t, t_with};
+use crate::wording;
 use iced::futures::Stream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone)]
 pub enum Event {
     Progress(Progress),
+    /// The circle as far as it is known.
+    Circle(Vec<LivePart>),
     Finished(Arc<Report>),
     Failed(ScanError),
 }
@@ -30,14 +34,63 @@ pub struct Report {
     /// When it ended, in seconds since 1970.
     pub date: i64,
     pub scan: Scan,
+    /// Where it was read: the start, and the disks entered from there.
+    pub tops: Vec<Top>,
     pub caches: Vec<Cache>,
+    /// What another program cleans better.
+    pub advice: Vec<Advice>,
+    pub steam: Steam,
+    pub kept: Kept,
+    /// Only for a whole disk.
+    pub rest: Option<Rest>,
     pub history: History,
-    /// The sentence to show when the history could not be read or saved.
+    /// The sentence to show when something went wrong with the history.
     pub history_problem: Option<String>,
 }
 
+impl Report {
+    /// Finds what there is to say about a scan that ended at `date`.
+    pub(super) fn new(
+        request: Request,
+        scan: Scan,
+        guard: &Guard,
+        date: i64,
+        (history, history_problem): (History, Option<String>),
+    ) -> Self {
+        let Guard { places, protection } = guard;
+        let has = |program: &str| advice::is_installed(program, places);
+        // Something may be missing from each folder: none of it is offered.
+        let is_whole = !scan.is_partial;
+        let tops = std::iter::once(&request.root).chain(&request.enter);
+        Self {
+            tops: tops.map(|top| Top::of(top)).collect(),
+            caches: if is_whole {
+                caches::find(&scan, places, protection)
+            } else {
+                Vec::new()
+            },
+            advice: if is_whole {
+                advice::find(&scan.tree, places, protection, has)
+            } else {
+                Vec::new()
+            },
+            steam: Steam::of(&scan, places),
+            kept: Kept::new(&scan, places),
+            rest: is_whole
+                .then(|| Rest::of(&request, scan.tree.node(scan.tree.root()).size))
+                .flatten(),
+            history,
+            history_problem,
+            request,
+            date,
+            scan,
+        }
+    }
+}
+
 /// Starts an analysis on its own thread. `history` is the folder that keeps
-/// the past sizes. The stream ends after `Finished` or `Failed`.
+/// the past sizes. The stream ends after `Finished` or `Failed`. An analysis that is
+/// cancelled gives what it read, which is not kept in the history.
 pub fn start(
     request: Request,
     guard: Guard,
@@ -45,8 +98,11 @@ pub fn start(
     cancelled: Arc<AtomicBool>,
 ) -> impl Stream<Item = Event> {
     background::run(move |send| {
-        let result = analyse(request, &guard, &history, &cancelled, |progress| {
-            send(Event::Progress(progress));
+        let result = analyse(request, &guard, &history, &cancelled, |told| {
+            send(match told {
+                Told::Counts(progress) => Event::Progress(progress),
+                Told::Circle(parts) => Event::Circle(parts),
+            });
         });
         send(match result {
             Ok(report) => Event::Finished(Arc::new(report)),
@@ -60,65 +116,21 @@ fn analyse(
     guard: &Guard,
     history: &Path,
     cancelled: &AtomicBool,
-    report: impl FnMut(Progress),
+    report: impl FnMut(Told),
 ) -> Result<Report, ScanError> {
-    let request = real(request)?;
-    let scan = scan::scan(&request, cancelled, report)?;
-    let caches = caches::find(&scan, &guard.places, &guard.protection);
-    let date = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs().cast_signed());
-
-    let file = History::new(&request).file(history);
-    // From the reading to the writing, so that a second window adds to it.
-    let held = Held::new(&file);
-    let (mut past, mut problem) = match History::load(history, &request) {
-        Ok(past) => (past, None),
-        Err(error) => (History::new(&request), Some(("history_unreadable", error))),
+    let request = request.real()?;
+    // The daily measure leaves the disk to the window meanwhile.
+    let _turn = history::say_analysing(history);
+    let scan = scan::scan_live(&request, cancelled, report)?;
+    let date = wording::now();
+    let (past, trouble) = if scan.is_partial {
+        (None, None)
+    } else {
+        history::add(history, &request, &scan, (date, Author::Window), |_| true)
     };
-    past.record(&scan.tree, date);
-    // A file that cannot be read stays as it is.
-    if problem.is_none()
-        && let Err(error) = held.and_then(|held| past.save(&held))
-    {
-        problem = Some(("history_not_saved", error));
-    }
-
-    Ok(Report {
-        history_problem: problem.map(|(key, error)| {
-            tracing::warn!("history in {}: {error}", file.display());
-            t_with(
-                key,
-                &[
-                    ("path", &file.display().to_string()),
-                    ("error", &Problem::from(&error).message()),
-                ],
-            )
-        }),
-        request,
-        date,
-        scan,
-        caches,
-        history: past,
-    })
-}
-
-/// The request with its paths as the system knows them. The user may start
-/// from a link; below the start, none is followed.
-fn real(request: Request) -> Result<Request, ScanError> {
-    let unreadable = |error: std::io::Error| ScanError::Root(error.into());
-    let root = places::real(&request.root).map_err(unreadable)?;
-    if !root.metadata().map_err(unreadable)?.is_dir() {
-        return Err(ScanError::NotAFolder);
-    }
-    Ok(Request {
-        root,
-        enter: request
-            .enter
-            .into_iter()
-            .filter_map(|path| places::real(&path).ok())
-            .collect(),
-    })
+    let past = past.unwrap_or_else(|| History::new(&request));
+    let trouble = trouble.map(|trouble| trouble.message());
+    Ok(Report::new(request, scan, guard, date, (past, trouble)))
 }
 
 impl ScanError {
@@ -128,6 +140,7 @@ impl ScanError {
             Self::Cancelled => t("scan_cancelled").to_string(),
             Self::NotAFolder => t("scan_not_a_folder").to_string(),
             Self::Root(problem) => t_with("scan_root_unreadable", &[("error", &problem.message())]),
+            Self::Away(place) => t_with("scan_away", &[("path", &wording::short(place))]),
             Self::Stopped(problem) => t_with("scan_stopped", &[("error", &problem.message())]),
         }
     }
@@ -136,7 +149,7 @@ impl ScanError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::history::Change;
+    use crate::engine::history::{Change, Missing};
     use crate::engine::places::Places;
     use crate::engine::protection::Protection;
     use crate::engine::scan::tests::write;
@@ -178,13 +191,14 @@ mod tests {
         // behind a link.
         let path = second.request.root.join("a");
         let size = tree.node(tree.find(&path).unwrap()).size;
-        let change = second.history.change(&path, size).unwrap();
+        let since = second.history.baseline(&Missing::default()).unwrap();
+        let change = second.history.change(&path, size, &since).unwrap();
         assert!(matches!(change, Change::Grown(by) if by >= 20 * MIB as u64));
         assert_eq!(second.history.points(&path).len(), 2);
     }
 
     #[test]
-    fn a_damaged_history_is_reported_and_kept() {
+    fn a_damaged_history_is_reported_and_put_away() {
         let folder = Folder::new("analysis-damaged");
         let (home, history) = (folder.0.join("home"), folder.0.join("history"));
         write(&home.join("a"), 10);
@@ -197,14 +211,18 @@ mod tests {
             .unwrap();
         fs::write(&file, "{").unwrap();
 
-        let problem = report(&run(&home, &history, false)).history_problem.clone();
-        assert!(problem.unwrap().contains(&file.display().to_string()));
-        assert_eq!(fs::read(&file).unwrap(), b"{");
+        let again = report(&run(&home, &history, false));
+        let problem = again.history_problem.clone().unwrap();
+        let start = file.with_extension("damaged-").display().to_string();
+        assert!(problem.contains(&start), "{problem}");
+        assert_eq!(again.history.columns().len(), 1, "a new one started");
+        assert_ne!(fs::read(&file).unwrap(), b"{");
     }
 
     #[test]
     fn an_analysis_that_cannot_end_says_why_and_records_nothing() {
         let folder = Folder::new("analysis-failed");
+        let home = folder.0.clone();
         let history = folder.0.join("history");
         write(&folder.0.join("file"), 10);
         let error = |events: Vec<Event>| match events.as_slice() {
@@ -221,10 +239,13 @@ mod tests {
             file,
             missing,
             ScanError::Cancelled,
-            ScanError::Stopped(Problem::DiskAway),
+            ScanError::Away(home),
+            ScanError::Stopped(crate::engine::problem::Problem::DiskAway),
         ] {
             assert!(error.message().contains(' '));
         }
-        assert!(!history.exists());
+        let written = fs::read_dir(&history).unwrap().flatten();
+        let mut names = written.map(|entry| entry.file_name());
+        assert!(names.all(|name| name.to_string_lossy().ends_with(".lock")));
     }
 }

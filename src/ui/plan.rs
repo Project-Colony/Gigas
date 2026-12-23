@@ -3,13 +3,20 @@
 
 use super::look::Look;
 use super::ring;
+use crate::i18n::t;
+use crate::ui::controls::{LINK_GAP, link_height, links_width};
+use crate::wording;
 use iced::{Point, Rectangle, Size};
+use std::ops::RangeInclusive;
 
 /// The empty border of the window.
 pub const MARGIN: f32 = 34.0;
 
 /// The same in one column.
 pub const NARROW_MARGIN: f32 = 16.0;
+/// The room of the line to the explanation, where it goes around the circle.
+const LEADER_GAP: f32 = 12.0;
+
 /// Below this size of the design's pixel, the circle cannot be read.
 const LEAST_UNIT: f32 = 0.62;
 
@@ -70,14 +77,35 @@ impl Plan {
         let gap = if wide_side { 26.0 } else { 58.0 } * zoom.min(1.5);
         let width = side_x - gap - 12.0;
         let height = window.height - above - below;
-        let unit = width.min(height) / (2.0 * ring::OUTERMOST);
-        let half = ring::OUTERMOST * unit;
-        let x = if wide_side {
-            side_x - gap - half
-        } else {
-            (side_x * 430.0 / 784.0).clamp(half + 12.0, (side_x - gap - half).max(half + 12.0))
+        let circle = |unit: f32| {
+            let half = ring::OUTERMOST * unit;
+            let x = if wide_side {
+                side_x - gap - half
+            } else {
+                (side_x * 430.0 / 784.0).clamp(half + 12.0, (side_x - gap - half).max(half + 12.0))
+            };
+            Point::new(x, above + height / 2.0)
         };
-        let circle = Point::new(x, above + height / 2.0);
+        let views = views_width(look);
+        let lines = link_line(look, actions);
+        // A warning about the analysis goes after them, or on a line above. Next to a
+        // list, there is none.
+        let warning = links_width(look, &[&wording::count("closed_folders", 1)]);
+        let up = link_height(look);
+        let above_them = lines.start() - up..=lines.end() - up;
+        let has_room = |unit: f32| {
+            let radius = (ring::OUTERMOST + LEADER_GAP) * unit;
+            let room =
+                |lines: &RangeInclusive<f32>| left_of(circle(unit), radius, side_x, lines) - margin;
+            let both = views + look.px(LINK_GAP) + warning;
+            room(&lines) >= views
+                && (wide_side || room(&lines) >= both || room(&above_them) >= warning)
+        };
+        let mut unit = width.min(height) / (2.0 * ring::OUTERMOST);
+        while unit >= LEAST_UNIT && !has_room(unit) {
+            unit *= 0.98;
+        }
+        let circle = circle(unit);
 
         let table_y = 96.0 * zoom.min(1.5) + (text - zoom.min(1.5)).max(0.0) * 60.0;
         Self {
@@ -121,13 +149,37 @@ impl Plan {
         }
     }
 
-    /// The width that is free between the border and the circle, above `y`.
-    pub fn left_of_circle(&self, y: f32) -> f32 {
-        let radius = ring::OUTERMOST * self.unit;
-        let below = (self.circle.y - y).clamp(0.0, radius);
-        let half = (radius * radius - below * below).sqrt();
-        (self.circle.x - half - self.actions.x - 10.0).max(60.0)
+    /// The width that is free between the border and the circle, in the whole height
+    /// of `lines`, or up to the right side below the circle. `has_leader`: the line to
+    /// the explanation can go around the circle there.
+    pub fn left_of_circle(&self, lines: RangeInclusive<f32>, has_leader: bool) -> f32 {
+        let around = if has_leader { LEADER_GAP } else { 0.0 };
+        let radius = (ring::OUTERMOST + around) * self.unit;
+        (left_of(self.circle, radius, self.side.x, &lines) - self.actions.x).max(0.0)
     }
+}
+
+/// Where the circle begins, less a gap, in the whole height of `lines`. Below it, that
+/// is where the right side begins.
+fn left_of(circle: Point, radius: f32, side_x: f32, lines: &RangeInclusive<f32>) -> f32 {
+    if *lines.start() >= circle.y + radius {
+        return side_x - 10.0;
+    }
+    let far = circle.y.clamp(*lines.start(), *lines.end()) - circle.y;
+    let half = (radius * radius - far * far).max(0.0).sqrt();
+    circle.x - half - 10.0
+}
+
+/// The heights that the words of the links at `actions` take.
+pub fn link_line(look: &Look, actions: Point) -> RangeInclusive<f32> {
+    let top = actions.y - look.px(5.0);
+    top..=top + look.px(16.0)
+}
+
+/// The width of the ways to the circle, the list and the large files, side by side.
+pub fn views_width(look: &Look) -> f32 {
+    let labels = ["show_circle", "show_list", "show_large"].map(t);
+    links_width(look, &labels)
 }
 
 #[cfg(test)]
@@ -148,6 +200,22 @@ mod tests {
             assert_eq!(plan.circle, Point::new(430.0, 290.0));
             assert_eq!(plan.unit, 1.0);
             assert_eq!(plan.side.x, 784.0);
+        });
+    }
+
+    /// The links below it take their room from the circle, and never all of it.
+    #[test]
+    fn the_circle_stays_with_the_largest_text() {
+        with_globals(|| {
+            set_font_size(FontSize::Large);
+            set_text_size(TextSize::XLarge);
+            for locale in [crate::i18n::Locale::Fr, crate::i18n::Locale::En] {
+                crate::i18n::set_locale(locale);
+                for wide_side in [false, true] {
+                    let plan = plan(1160.0, 560.0, wide_side);
+                    assert!(plan.unit > 0.8, "{locale:?} {wide_side}: {}", plan.unit);
+                }
+            }
         });
     }
 

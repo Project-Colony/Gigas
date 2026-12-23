@@ -3,30 +3,43 @@
 
 mod about;
 mod basket;
-mod bin;
+pub mod bin;
 pub mod caches;
 mod circle;
+pub mod copies;
+mod find;
 pub mod list;
+mod menu;
 pub mod not_read;
+mod over_time;
+mod past;
 pub mod preferences;
+mod rest;
 mod start;
+mod waiting;
 
 use crate::NAME;
-use crate::app::explorer::{Explorer, Stage};
+use crate::app::copies::Ask;
+use crate::app::explorer::{About, Explorer, Stage, Step};
 use crate::app::{App, Message, Notice, Screen, Side};
+use crate::engine::bin::contents::SEES_ALL;
+use crate::engine::trash;
+use crate::engine::tree::NodeId;
 use crate::i18n::{t, t_with};
+use crate::ui::carry::Carry;
 use crate::ui::controls::{
-    self, LINK_SIDE, beside_links, bold, lines_of_links, link, link_in, links, one_line, words,
+    self, LINK_GAP, LINK_SIDE, beside_links, bold, lines_of_links, link, link_height, link_in,
+    links, links_width, one_line, words,
 };
 use crate::ui::fit::{fit, measure};
 use crate::ui::look::mix;
-use crate::ui::plan::NARROW_MARGIN;
-use crate::ui::{Look, Plan, Press};
+use crate::ui::plan::{NARROW_MARGIN, link_line, views_width};
+use crate::ui::{Look, Plan, Press, ring};
 use crate::wording;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{Frame, Path};
-use iced::widget::{Space, column, container, pin, row, space, stack};
-use iced::{Element, Length, Padding, Point, Size, border};
+use iced::widget::{Column, Space, column, container, pin, row, space, stack};
+use iced::{Element, Length, Padding, Point, Rectangle, Size, border};
 use std::path::Path as FilePath;
 
 /// The height of a line of the lists on the right: two texts.
@@ -42,7 +55,12 @@ fn notice_size(look: &Look, notice: &Notice, window: Size) -> Size {
     let regular = look.typo.regular;
     let small = look.px(12.0).round();
     let button = measure(t("dismiss"), regular, small, f32::MAX).width;
-    let around = 2.0 * NOTICE_MARGIN + look.px(3.0 * 18.0) + button + 4.0;
+    let undo = if notice.can_undo {
+        measure(t("undo"), regular, small, f32::MAX).width + look.px(18.0 + 2.0 * LINK_SIDE)
+    } else {
+        0.0
+    };
+    let around = 2.0 * NOTICE_MARGIN + look.px(3.0 * 18.0) + button + undo + 4.0;
     let most = look.px(620.0).min(window.width - around);
     let text = measure(&notice.text, regular, look.px(13.0).round(), most);
     let height = text.height + look.px(2.0 * 12.0) + 2.0 * NOTICE_MARGIN;
@@ -74,10 +92,29 @@ pub fn view(app: &App) -> Element<'_, Message> {
     };
     let page = container(page).height(room.height);
     let notice = app.notice.as_ref().map(|notice| {
-        let width = notice_size(&look, notice, app.window).width;
-        container(toast(&look, notice, width))
-            .padding(NOTICE_MARGIN)
-            .center_x(Length::Fill)
+        let is_beside = !notice.is_error && !plan.narrow && !app.preferences_open;
+        let (side, margin, room) = if !is_beside {
+            (Horizontal::Center, NOTICE_MARGIN, app.window)
+        } else if wide_side {
+            // The title of the list starts at the top: it goes beside it, after the
+            // name of the program.
+            let name = plan.actions.x + look.px(100.0);
+            let room = Size::new(plan.side.x - name, app.window.height);
+            (
+                Horizontal::Right,
+                app.window.width - plan.side.x + 16.0,
+                room,
+            )
+        } else {
+            // Above the explanation, it hides no line of the circle.
+            let margin = app.window.width - plan.side.x - plan.side.width;
+            (Horizontal::Right, margin, app.window)
+        };
+        let width = notice_size(&look, notice, room).width;
+        let toast = container(toast(&look, notice, width)).width(Length::Fill);
+        toast
+            .padding(Padding::new(NOTICE_MARGIN).right(margin))
+            .align_x(side)
     });
     // The same boxes with and without a message: the lists stay scrolled.
     stack![column![
@@ -85,7 +122,77 @@ pub fn view(app: &App) -> Element<'_, Message> {
         page
     ]]
     .push(notice)
+    .push(menu::view(app, &look))
+    .push(carried(app, &look, &plan))
     .into()
+}
+
+/// What the pointer carries, and the bin that takes it: in its corner, or in
+/// that place of the window when something else is there.
+fn carried<'a>(app: &'a App, look: &Look, plan: &Plan) -> Option<Element<'a, Message>> {
+    let carried = app.carried.as_ref()?;
+    let bin = if has_bin_corner(app, look, plan) {
+        let place = bin_place(look, plan);
+        let more = look.px(4.0);
+        Rectangle {
+            y: place.y - more,
+            height: place.height + 2.0 * more,
+            ..place
+        }
+    } else {
+        let margin = 16.0;
+        let size = Size::new(
+            look.px(330.0).min(plan.window.width - 2.0 * margin),
+            look.px(84.0),
+        );
+        let corner = Point::new(
+            plan.window.width - margin - size.width,
+            plan.window.height - margin - size.height,
+        );
+        Rectangle::new(corner, size)
+    };
+    // An error pushes the page down.
+    let above = app.window.height - plan.window.height;
+    let carry = Carry {
+        look: *look,
+        bin: Rectangle {
+            y: bin.y + above,
+            ..bin
+        },
+        name: carried.name.clone(),
+        size: wording::size(carried.size),
+        invite: t("drop_here"),
+        accept: t("let_go"),
+        refuses: carried.refusal.as_deref(),
+        level: bin_level(app),
+        on_drop: Box::new(Message::Drop),
+    };
+    Some(carry.into())
+}
+
+/// Where a part is drawn, for a menu that the keyboard opens.
+pub fn place_of(app: &App, explorer: &Explorer, node: NodeId) -> Point {
+    let look = Look::current(app.window);
+    let plan = Plan::new(page_size(app), &look, !matches!(app.side, Side::About));
+    let above = app.window.height - plan.window.height;
+    if plan.circle_fits && explorer.stage == Stage::Circle {
+        let slices = explorer.rings().slices;
+        let place = slices.iter().find(|slice| slice.what == node);
+        let (x, y) = place.map_or((0.0, 0.0), |slice| ring::direction(slice.middle()));
+        let far = 150.0 * plan.unit;
+        let margin = if plan.narrow { NARROW_MARGIN } else { 0.0 };
+        return Point::new(
+            plan.circle.x + margin + x * far,
+            above + plan.circle.y + margin * 2.0 + y * far,
+        );
+    }
+    let line = app.chosen_line(explorer).unwrap_or(0) as f32;
+    let height = list::line_height(app, &look, explorer.stage);
+    let table = table_place(app, explorer, &look, &plan);
+    Point::new(
+        table.x + look.px(80.0),
+        above + table.y + look.px(40.0) + (line + 0.5) * height - app.table_offset,
+    )
 }
 
 fn name(app: &App, look: &Look) -> Element<'static, Message> {
@@ -103,27 +210,27 @@ fn as_designed<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Messag
     match &app.screen {
         Screen::Ready(explorer) if plan.circle_fits && explorer.stage == Stage::Circle => {
             layers = layers.push(circle::of_folder(app, explorer, look, plan));
+            let finder = app.finder.as_ref();
+            layers = layers.push(finder.map(|finder| find::in_the_centre(finder, look, plan)));
         }
         Screen::Ready(explorer) => {
-            let table = container(list::view(app, explorer, look, plan.table.width))
-                .width(plan.table.width + link_side)
-                .height(plan.table.height);
-            layers = layers.push(pin(table).x(plan.table.x - link_side).y(plan.table.y));
+            let place = table_place(app, explorer, look, plan);
+            let table = container(list::view(app, explorer, look, place.width))
+                .width(place.width + link_side)
+                .height(place.height);
+            layers = layers.push(pin(table).x(place.x - link_side).y(place.y));
         }
         _ if plan.circle_fits => layers = layers.push(start::circle(app, look, plan)),
         _ => {}
     }
 
-    // Large letters or a low window leave no room for the drawing.
-    let is_low = plan.side.height / look.typo.scale < 380.0;
-    // The bottom of the drawing is 50 pixels above the bottom of the design.
-    let bin_height = look.px(53.0) + 2.0 * look.px(8.0);
-    let bin_y = plan.window.height - 50.0 * zoom + look.px(8.0) - bin_height;
+    let bin_y = bin_place(look, plan).y;
     // Before an analysis, only a bin that holds something matters, and the disks
     // need the room.
     let is_ready = matches!(app.screen, Screen::Ready(_));
-    let has_bin = matches!(app.side, Side::About) && (is_ready || !app.bin.is_empty());
-    let as_words = is_low || !is_ready;
+    let is_empty = app.bin.items.is_empty() && app.waiting.items().is_empty();
+    let has_bin = matches!(app.side, Side::About) && (is_ready || !is_empty);
+    let as_words = !has_bin_corner(app, look, plan);
     let (bin, bin_y) = match (has_bin, as_words) {
         (false, _) => (None, bin_y),
         (true, false) => (Some(bin_corner(app, look)), bin_y),
@@ -151,8 +258,11 @@ fn as_designed<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Messag
     layers = layers.push(pin(side).x(plan.side.x - shift).y(plan.side.y));
     if let Some(bin) = bin {
         // The drawing ends where the chart above it does.
-        let margin = if as_words { link_side } else { look.px(8.0) };
-        let width = plan.side.width + margin;
+        let width = if as_words {
+            plan.side.width + link_side
+        } else {
+            bin_place(look, plan).width
+        };
         let bin = container(bin).width(width).align_x(Horizontal::Right);
         layers = layers.push(pin(bin).x(plan.side.x).y(bin_y));
     }
@@ -163,27 +273,111 @@ fn as_designed<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Messag
             .y(25.0 * zoom - look.px(4.0)),
     );
     if let Screen::Ready(explorer) = &app.screen {
-        let y = 25.0 * zoom + look.px(29.0);
+        let y = state_top(look);
         let mut state = State::new(app, explorer);
-        let (state, left) = if explorer.stage == Stage::Circle && plan.circle_fits {
-            let lines = state.beside_circle(look, |bottom| plan.left_of_circle(y + bottom));
-            // The bottom line has room as long as the right side is narrow.
-            (lines, if has_links { state.links } else { Vec::new() })
+        // Lower than its place in the plan by the margin of the words.
+        let actions_y = plan.actions.y - look.px(10.0);
+        let (state, actions, actions_y) = if explorer.stage == Stage::Circle && plan.circle_fits {
+            let line = look.px(26.0);
+            let room = |bottom| plan.left_of_circle(y + bottom - line..=y + bottom, has_links);
+            let (top, taken) = state.beside_circle(look, room);
+            let rest = std::mem::take(&mut state.links);
+            let rest = if has_links { rest } else { Vec::new() };
+            let (bottom, more) = below_circle(explorer, look, plan, rest);
+            // The centre has the name of the folder: its path can do without a place.
+            let end = taken + line + look.px(8.0);
+            let path = (y + end <= actions_y - more).then(|| state.path_line(look, room(end)));
+            let top: Element<_> = top.push(path.flatten()).into();
+            (top, bottom, actions_y - more)
         } else {
             let width = plan.table.width;
+            state.keep_within(look, width, room_of_state(look, plan));
             let line = container(state.view(look, width)).width(width);
-            (line.into(), Vec::new())
+            (
+                line.into(),
+                actions(explorer, look, plan, Vec::new()),
+                actions_y,
+            )
         };
         layers = layers.push(pin(state).x(margin - link_side).y(y));
-        let actions = actions(explorer, look, plan, left);
-        // Lower than its place in the plan by the margin of the words.
-        layers = layers.push(
-            pin(actions)
-                .x(margin - link_side)
-                .y(plan.actions.y - look.px(10.0)),
-        );
+        layers = layers.push(pin(actions).x(margin - link_side).y(actions_y));
     }
     layers.into()
+}
+
+/// Where the lines under the name of the program begin.
+fn state_top(look: &Look) -> f32 {
+    25.0 * look.zoom.min(1.5) + look.px(29.0)
+}
+
+/// The place of the list: under the lines about the analysis, however many there are.
+fn table_place(app: &App, explorer: &Explorer, look: &Look, plan: &Plan) -> Rectangle {
+    let mut state = State::new(app, explorer);
+    state.keep_within(look, plan.table.width, room_of_state(look, plan));
+    let state = state.height(look, plan.table.width);
+    let y = plan.table.y.max(state_top(look) + state + look.px(4.0));
+    Rectangle {
+        y,
+        height: (plan.table.y + plan.table.height - y).max(60.0),
+        ..plan.table
+    }
+}
+
+/// The height that the lines about the analysis can take: a few lines of the list are
+/// more useful.
+fn room_of_state(look: &Look, plan: &Plan) -> f32 {
+    plan.table.y + plan.table.height - look.px(120.0) - state_top(look)
+}
+
+/// The ways to the other views at the bottom left, with what had no room at the top.
+/// The circle leaves less room to each line above the last one. Gives how much
+/// higher than one line it is.
+fn below_circle<'a>(
+    explorer: &Explorer,
+    look: &Look,
+    plan: &Plan,
+    rest: Vec<(String, bool, Message)>,
+) -> (Element<'a, Message>, f32) {
+    let line = link_height(look);
+    let last = link_line(look, plan.actions);
+    let mut rest: Vec<_> = rest.into_iter().enumerate().collect();
+    // A warning first, then the longest: they need the last line.
+    rest.sort_by_key(|(_, (text, warns, _))| (!warns, std::cmp::Reverse(text.chars().count())));
+    let mut lines = Vec::new();
+    while !rest.is_empty() {
+        let up = line * lines.len() as f32;
+        let mut room = plan.left_of_circle(last.start() - up..=last.end() - up, true);
+        if lines.is_empty() {
+            room -= views_width(look) + look.px(LINK_GAP);
+        }
+        let fits = |(_, (text, ..)): &mut (usize, (String, bool, Message))| {
+            let own = links_width(look, &[text]);
+            let has_room = own <= room;
+            if has_room {
+                room -= own + look.px(LINK_GAP);
+            }
+            has_room
+        };
+        let mut taken: Vec<_> = rest.extract_if(.., fits).collect();
+        if taken.is_empty() && !lines.is_empty() {
+            // Higher up there is even less.
+            let (rank, (text, warns, message)) = rest.remove(0);
+            let size = look.px(12.0).round();
+            let room = room - 2.0 * look.px(LINK_SIDE);
+            let text = fit(&text, look.typo.regular, size, room, 1);
+            taken.push((rank, (text, warns, message)));
+        }
+        taken.sort_by_key(|(rank, _)| *rank);
+        lines.push(taken.into_iter().map(|(_, link)| link).collect::<Vec<_>>());
+    }
+    let mut lines = lines.into_iter();
+    let first = actions(explorer, look, plan, lines.next().unwrap_or_default());
+    let above: Vec<_> = lines
+        .rev()
+        .map(|line| links(look, line.into_iter().map(|one| state_link(look, one))))
+        .collect();
+    let more = line * above.len() as f32;
+    (column(above).push(first).into(), more)
 }
 
 /// A narrow window: the circle or the list, then the explanation under it. The
@@ -206,7 +400,10 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
             let state = state.view(look, width);
             let page = column![aligned(state, link_side)].spacing(gap);
             if plan.circle_fits && explorer.stage == Stage::Circle {
-                let circle = circle::of_folder(app, explorer, look, plan);
+                let field = app.finder.as_ref();
+                let field = field.map(|finder| find::in_the_centre(finder, look, plan));
+                let circle = stack![circle::of_folder(app, explorer, look, plan)].push(field);
+                let circle = circle.into();
                 let actions = actions(explorer, look, plan, Vec::new());
                 let used = plan.box_height + 2.0 * NARROW_MARGIN + look.px(135.0);
                 let about = Size::new(width, plan.window.height - used);
@@ -217,27 +414,27 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
                     .into()
             } else {
                 let table = list::view(app, explorer, look, width);
-                // The explanation scrolls, and goes away before the list does.
-                let line = list::line_height(look, explorer.stage);
-                let others = 2.0 * (NARROW_MARGIN + line) + look.px(150.0 + 26.0 * state_lines);
-                let about = (plan.window.height * 0.42)
-                    .min(look.px(250.0))
-                    .min(plan.window.height - others);
-                let has_about = about >= look.px(60.0);
+                let about = under_the_list(app, explorer, look, plan, state_lines);
+                let has_about = about.is_some();
                 // What the explanation leads to stays within reach without it.
-                let caches = (!has_about)
-                    .then(|| (t("what_can_go").to_string(), false, Message::ShowCaches));
-                let actions = actions(explorer, look, plan, caches.into_iter().collect());
+                let more = if !has_about {
+                    without_explanation(explorer)
+                } else if has_button_out_of_sight(explorer) {
+                    vec![what_can_go()]
+                } else {
+                    Vec::new()
+                };
+                let actions = actions(explorer, look, plan, more);
                 let page = page
                     .push(aligned(table, link_side).height(Length::Fill))
                     .push(aligned(actions, link_side));
-                if !has_about {
-                    page.into()
-                } else {
+                if let Some(about) = about {
                     let side = side(app, look, plan, Size::new(width, about));
                     page.push(aligned(rule(look), 0.0))
                         .push(aligned(side, link_side).height(about))
                         .into()
+                } else {
+                    page.into()
                 }
             }
         }
@@ -268,6 +465,69 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
         .into()
 }
 
+/// The height of the explanation under a list, which scrolls. It goes away before
+/// the list does.
+fn under_the_list(
+    app: &App,
+    explorer: &Explorer,
+    look: &Look,
+    plan: &Plan,
+    state_lines: f32,
+) -> Option<f32> {
+    let line = list::line_height(app, look, explorer.stage);
+    let others = 2.0 * (NARROW_MARGIN + line) + look.px(150.0 + 26.0 * state_lines);
+    // A question is there with its answers.
+    let (part, most) = if app.asks_for_daily() {
+        (0.52, 310.0)
+    } else {
+        (0.42, 250.0)
+    };
+    let height = (plan.window.height * part)
+        .min(look.px(most))
+        .min(plan.window.height - others);
+    (height >= look.px(60.0)).then_some(height)
+}
+
+fn what_can_go() -> (String, bool, Message) {
+    (t("what_can_go").to_string(), false, Message::ShowCaches)
+}
+
+/// The button of the explanation is under the chart, and has to be scrolled to.
+fn has_button_out_of_sight(explorer: &Explorer) -> bool {
+    let has_both = |about: &About| about.points.len() > 2 && !about.caches.is_empty();
+    explorer.travel().is_none() && explorer.about().is_some_and(has_both)
+}
+
+/// The ways that start in the explanation.
+fn without_explanation(explorer: &Explorer) -> Vec<(String, bool, Message)> {
+    let way = |key: &str, message| (t(key).to_string(), false, message);
+    if let Some(travel) = explorer.travel() {
+        let compare = Message::CompareWith(Some(travel.column));
+        return vec![way("compare_with_day", compare)];
+    }
+    let mut ways = vec![what_can_go()];
+    let has_a_past = |about: &About| about.points.len() > 1;
+    if explorer.is_chosen_day() {
+        ways.push(way("compare_as_usual", Message::CompareWith(None)));
+    } else if explorer.about().is_some_and(has_a_past) {
+        ways.push(way("go_back", Message::TravelBy(Step::Previous)));
+    }
+    ways
+}
+
+/// Whether the explanation of the chosen part has a place in this window.
+pub fn has_explanation(app: &App, explorer: &Explorer) -> bool {
+    let look = Look::current(app.window);
+    let plan = Plan::new(page_size(app), &look, false);
+    let is_under_a_circle = plan.circle_fits && explorer.stage == Stage::Circle;
+    if !plan.narrow || is_under_a_circle {
+        return true;
+    }
+    let width = plan.window.width - 2.0 * NARROW_MARGIN;
+    let lines = f32::from(State::new(app, explorer).lines(&look, width));
+    under_the_list(app, explorer, &look, &plan, lines).is_some()
+}
+
 fn rule<'a>(look: &Look) -> Element<'a, Message> {
     let line = look.line;
     container(Space::new())
@@ -280,15 +540,22 @@ fn rule<'a>(look: &Look) -> Element<'a, Message> {
 fn side<'a>(app: &'a App, look: &Look, plan: &Plan, size: Size) -> Element<'a, Message> {
     let width = size.width;
     match (&app.side, &app.screen) {
+        (Side::Waiting(line), _) => waiting::view(app, look, width, *line),
         (Side::Bin(line), _) => bin::view(app, look, width, *line),
         (Side::About, Screen::Ready(explorer)) => about::view(app, explorer, look, size),
+        (Side::Rest, Screen::Ready(explorer)) if let Some(rest) = explorer.rest() => {
+            rest::view(explorer, rest, look, width)
+        }
         (Side::Caches(line), Screen::Ready(explorer)) => {
             caches::view(app, explorer, look, width, *line)
         }
         (Side::NotRead(line), Screen::Ready(explorer)) => {
             not_read::view(app, explorer, look, width, *line)
         }
-        (Side::Basket(basket), _) => basket::view(app, basket, look),
+        (Side::Copies(line), Screen::Ready(explorer)) => {
+            copies::view(app, explorer, look, size, *line)
+        }
+        (Side::Basket(basket), _) => basket::view(app, basket, look, size),
         _ => start::view(app, look, width, plan.circle_fits),
     }
 }
@@ -307,16 +574,53 @@ impl State {
         let report = explorer.report();
         let date = wording::day(report.date, app.now);
         let time = wording::clock(report.date);
-        let key = if date == t("today") {
-            "analysed_today"
-        } else {
-            "analysed"
+        let key = match (explorer.is_partial(), date == t("today")) {
+            (true, _) => "stopped_at",
+            (_, true) => "analysed_today",
+            _ => "analysed",
         };
-        let mut links = vec![(t("analyse_again").to_string(), false, Message::AnalyseAgain)];
-        let unread = report.scan.unreadable.len() + explorer.not_entered().len();
-        if unread > 0 {
-            let text = wording::count("not_read", unread as u64);
+        let mut links = Vec::new();
+        if let Some(again) = &app.again {
+            let text = if again.progress.size == 0 {
+                t("stop_again").to_string()
+            } else {
+                let size = wording::size(again.progress.size);
+                t_with("stop_again_at", &[("size", &size)])
+            };
+            links.push((text, false, Message::StopAgain));
+        } else {
+            let outdated = explorer.outdated().len() as u64;
+            if outdated > 0 {
+                let text = wording::count("read_changed", outdated);
+                links.push((text, false, Message::ReadChangedAgain));
+            }
+            links.push((t("analyse_again").to_string(), false, Message::AnalyseAgain));
+        }
+        if let Some(other) = app.other() {
+            let place = start_name(app, &other.report().request.root);
+            let back = t_with("back_to", &[("place", &place)]);
+            links.push((back, false, Message::GoToOther));
+        }
+        if app.finder.is_some() {
+            links.push((t("find_close").to_string(), false, Message::CloseFinder));
+        } else if explorer.travel().is_none() {
+            links.push((t("find").to_string(), false, Message::OpenFinder));
+        }
+        if explorer.travel().is_none() && !explorer.is_partial() {
+            let open = Message::Copies(Ask::Open);
+            links.push((copies::link_text(explorer), false, open));
+        }
+        if explorer.rest().is_some() {
+            links.push((t("rest_title").to_string(), false, Message::ShowRest));
+        }
+        let closed = explorer.report().scan.unreadable.len() as u64;
+        if closed > 0 {
+            let text = wording::count("closed_folders", closed);
             links.push((text, true, Message::ShowNotRead));
+        } else if not_read::count(explorer) > 0 {
+            // What the user left out is not a problem.
+            let text = wording::count("not_read", not_read::count(explorer) as u64);
+            links.push((text, false, Message::ShowNotRead));
         }
         let is_below = explorer.folder() != explorer.tree().root();
         Self {
@@ -340,6 +644,28 @@ impl State {
         lines_of_links(look, &all, width) + u8::from(self.path.is_some())
     }
 
+    /// Leaves out what is said elsewhere, or has a key of its own, until the rest
+    /// takes no more than `height`.
+    fn keep_within(&mut self, look: &Look, width: f32, height: f32) {
+        while self.height(look, width) > height {
+            if self.path.take().is_some() {
+                continue;
+            }
+            if self.links.len() < 2 {
+                break;
+            }
+            self.links.remove(0);
+        }
+    }
+
+    /// The height of [`State::view`].
+    fn height(&self, look: &Look, width: f32) -> f32 {
+        let path = u8::from(self.path.is_some());
+        let links = self.lines(look, width) - path;
+        let path = f32::from(path) * look.px(12.0).round() * 1.3;
+        f32::from(links) * link_height(look) + path
+    }
+
     /// On as few lines as possible, above a list.
     fn view<'a>(self, look: &Look, width: f32) -> Element<'a, Message> {
         let all = std::iter::once(self.when(look))
@@ -350,13 +676,14 @@ impl State {
         column![links(look, all)].push(path).into()
     }
 
-    /// Next to the circle, one thing per line. `room` gives the free width down
-    /// to a height. What has no room is left in `self.links`.
+    /// Next to the circle, one thing per line. `room` gives the free width of the
+    /// line that ends at a height. What has no room is left in `self.links`. Gives the
+    /// height of it too.
     fn beside_circle<'a>(
         &mut self,
         look: &Look,
         room: impl Fn(f32) -> f32,
-    ) -> Element<'a, Message> {
+    ) -> (Column<'a, Message>, f32) {
         let line = look.px(26.0);
         let fits = |text: &str, bottom: f32| {
             let size = look.px(12.0).round();
@@ -373,12 +700,16 @@ impl State {
             bottom += line;
             lines = lines.push(state_link(look, self.links.remove(0)));
         }
-        if let Some(path) = &self.path {
-            let width = room(bottom + line);
-            let path = one_line(look, path, 12.0, look.muted, width, false);
-            lines = lines.push(beside_links(look, path));
-        }
-        lines.into()
+        (lines, bottom)
+    }
+
+    /// The folder on screen, under those lines.
+    fn path_line<'a>(&self, look: &Look, room: f32) -> Option<Element<'a, Message>> {
+        let path = self.path.as_ref()?;
+        let path = one_line(look, path, 12.0, look.faint, room.max(60.0), false);
+        // Apart from the links: it leads nowhere.
+        let path = column![space().height(look.px(8.0)), beside_links(look, path)];
+        Some(path.into())
     }
 }
 
@@ -404,6 +735,21 @@ fn short_path(app: &App, path: &FilePath) -> String {
     }
 }
 
+/// A sentence of the engine, which writes whole paths, with `~` in them.
+fn with_short_paths(app: &App, text: &str) -> String {
+    let home = app
+        .places
+        .as_ref()
+        .map(|places| wording::visible(&places.home));
+    match home {
+        Some(home) if !home.is_empty() => {
+            let separator = std::path::MAIN_SEPARATOR;
+            text.replace(&format!("{home}{separator}"), &format!("~{separator}"))
+        }
+        _ => text.to_string(),
+    }
+}
+
 /// Where an analysis starts: the home folder has a name of its own.
 fn start_name(app: &App, path: &FilePath) -> String {
     match short_path(app, path).as_str() {
@@ -414,6 +760,9 @@ fn start_name(app: &App, path: &FilePath) -> String {
 
 /// The same with the last name of the path only.
 fn folder_name(app: &App, path: &FilePath) -> String {
+    if trash::is_bin(path) {
+        return t("bin").to_string();
+    }
     let is_home = app
         .places
         .as_ref()
@@ -468,38 +817,107 @@ fn actions<'a>(
     links(look, stages.chain(more))
 }
 
-/// The bin as a few words, where the drawing has no room. In less than `width`,
-/// without what it holds.
+/// Whether the bin is drawn in the corner of the design. Large letters or a low
+/// window leave no room for it.
+fn has_bin_corner(app: &App, look: &Look, plan: &Plan) -> bool {
+    let is_low = plan.side.height / look.typo.scale < 380.0;
+    let is_ready = matches!(app.screen, Screen::Ready(_));
+    !plan.narrow && !is_low && is_ready && matches!(app.side, Side::About)
+}
+
+/// That corner, with the margin around the drawing. The bottom of the drawing is
+/// 50 pixels above the bottom of the design, and it ends where the chart does.
+fn bin_place(look: &Look, plan: &Plan) -> Rectangle {
+    let margin = look.px(8.0);
+    let height = look.px(53.0) + 2.0 * margin;
+    Rectangle {
+        x: plan.side.x,
+        y: plan.window.height - 50.0 * look.zoom.min(1.5) + margin - height,
+        width: plan.side.width + margin,
+        height,
+    }
+}
+
+/// The bin as a few words, where the drawing has no room: what waits, or what it
+/// holds if that fits in `width`.
 fn bin_link<'a>(app: &App, look: &Look, width: f32) -> Element<'a, Message> {
+    let count = app.waiting.items().len() as u64;
+    if count > 0 {
+        let text = wording::count("waiting", count);
+        return link_in(
+            look,
+            text,
+            look.text_in(look.accent),
+            Some(Message::ShowBin),
+        )
+        .into();
+    }
     let size = wording::size(bin_size(app));
     let mut text = t_with("bin_short", &[("size", &size)]);
     let taken = measure(&text, look.typo.regular, look.px(12.0).round(), f32::MAX).width;
-    if app.bin.is_empty() || taken > width {
+    if app.bin.items.is_empty() || taken > width {
         text = t("bin").to_string();
     }
     link(look, text, Some(Message::ShowBin)).into()
 }
 
 fn bin_size(app: &App) -> u64 {
-    app.bin.iter().map(|entry| entry.size).sum()
+    app.bin.size()
+}
+
+/// How full the drawing is for a size. 50 GiB fill it, and a small amount can
+/// still be seen.
+fn level_of(size: u64) -> f32 {
+    (size as f32 / (50.0 * 1024.0 * 1024.0 * 1024.0))
+        .sqrt()
+        .clamp(0.08, 1.0)
+}
+
+fn bin_level(app: &App) -> f32 {
+    if app.bin.items.is_empty() {
+        0.0
+    } else {
+        level_of(bin_size(app))
+    }
 }
 
 fn bin_corner<'a>(app: &App, look: &Look) -> Element<'a, Message> {
-    let size = bin_size(app);
-    let detail = if app.bin.is_empty() {
-        t("bin_empty").to_string()
+    let count = app.waiting.items().len() as u64;
+    let level = bin_level(app);
+    if count > 0 {
+        let gain = wording::size(app.waiting.gain);
+        return controls::bin(
+            look,
+            &wording::count("waiting", count),
+            t_with("up_to", &[("size", &gain)]),
+            // What is there leaves room for what waits.
+            (level.min(0.5), Some(level_of(app.waiting.gain) * 0.5)),
+            None,
+            Message::ShowBin,
+        )
+        .into();
+    }
+    let detail = if app.bin.items.is_empty() {
+        t(if SEES_ALL {
+            "bin_empty"
+        } else {
+            "bin_empty_own"
+        })
+        .to_string()
+    } else if app.bin.is_measuring() {
+        t("bin_measuring").to_string()
     } else {
-        t_with("bin_holds", &[("size", &wording::size(size))])
+        t_with("bin_holds", &[("size", &wording::size(bin_size(app)))])
     };
-    // 50 GiB fill the drawing. Below, a small amount can still be seen.
-    let level = if app.bin.is_empty() {
-        0.0
-    } else {
-        (size as f32 / (50.0 * 1024.0 * 1024.0 * 1024.0))
-            .sqrt()
-            .clamp(0.08, 1.0)
-    };
-    controls::bin(look, t("bin"), detail, level, Message::ShowBin).into()
+    controls::bin(
+        look,
+        t("bin"),
+        detail,
+        (level, None),
+        Some(t("drag_here")),
+        Message::ShowBin,
+    )
+    .into()
 }
 
 /// The title of a list on the right, with the way back.
@@ -536,6 +954,7 @@ fn list_line<'a>(
             let size = Size::new(frame.width(), frame.height() - 2.0);
             let at = Point::new(0.0, 1.0);
             let shape = Path::rounded_rectangle(at, size, border::radius(6.0));
+            crate::ui::press::cover(frame);
             frame.fill(&shape, fill);
         }
         if is_chosen {
@@ -561,12 +980,19 @@ fn toast<'a>(look: &Look, notice: &Notice, width: f32) -> Element<'a, Message> {
     } else {
         look.accent
     };
-    let content = row![
-        words(&look, notice.text.clone(), 13.0, look.heading).width(width),
-        words(&look, t("dismiss"), 12.0, look.muted),
-    ]
-    .spacing(look.px(18.0))
-    .align_y(Vertical::Center);
+    let undo = notice.can_undo.then(|| {
+        link_in(
+            &look,
+            t("undo"),
+            look.on_card(look.accent),
+            Some(Message::Undo),
+        )
+    });
+    let content = row![words(&look, notice.text.clone(), 13.0, look.heading).width(width)]
+        .push(undo)
+        .push(words(&look, t("dismiss"), 12.0, look.muted))
+        .spacing(look.px(18.0))
+        .align_y(Vertical::Center);
     Press::new(content, move |frame: &mut Frame, status| {
         use iced::widget::canvas::Stroke;
         let size = Size::new(frame.width() - 2.0, frame.height() - 2.0);
@@ -574,6 +1000,7 @@ fn toast<'a>(look: &Look, notice: &Notice, width: f32) -> Element<'a, Message> {
         let shape = Path::rounded_rectangle(Point::new(1.0, 1.0), size, radius);
         frame.fill(&shape, mix(look.surface, look.accent, 0.1 * status.hover));
         let width = if status.focused { 3.0 } else { 1.5 };
+        crate::ui::press::cover(frame);
         frame.stroke(&shape, Stroke::default().with_color(edge).with_width(width));
     })
     .on_press(Message::DismissNotice)

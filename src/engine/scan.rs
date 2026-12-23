@@ -5,6 +5,8 @@
 //! never entered, unless the request names it.
 
 use super::disks;
+use super::live::{Branch, LivePart, Totals};
+use super::places::real;
 use super::problem::Problem;
 use super::tree::{Found, Kind, NodeId, Tree, nanoseconds};
 use dua_core::{Entry, Metadata, Options, Order};
@@ -15,10 +17,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// How often the live counts are reported.
 const REPORT_EVERY: Duration = Duration::from_millis(100);
+/// How often the circle changes meanwhile. The eye follows no faster.
+const DRAW_EVERY: Duration = Duration::from_millis(500);
 
 /// What to analyse.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +30,8 @@ pub struct Request {
     pub root: PathBuf,
     /// Mount points and subvolumes below `root` to enter all the same.
     pub enter: Vec<PathBuf>,
+    /// Folders that the user left out: seen and not read.
+    pub leave_out: Vec<PathBuf>,
 }
 
 impl Request {
@@ -33,6 +39,7 @@ impl Request {
         Self {
             root: root.into(),
             enter: Vec::new(),
+            leave_out: Vec::new(),
         }
     }
 
@@ -41,6 +48,53 @@ impl Request {
         Self {
             root: disk.root.clone(),
             enter: disk.parts.clone(),
+            leave_out: Vec::new(),
+        }
+    }
+
+    /// The same without the folders of `list`, wherever they are.
+    pub fn without(self, list: impl IntoIterator<Item = PathBuf>) -> Self {
+        Self {
+            leave_out: list.into_iter().collect(),
+            ..self
+        }
+    }
+
+    /// The request with its paths as the system knows them. The user may start
+    /// from a link; below the start, none is followed. Of the folders to leave
+    /// out, only those below the start are kept, which cannot be told before. The
+    /// start itself is always read: somebody asked for it by name.
+    pub fn real(self) -> Result<Self, ScanError> {
+        let unreadable = |error: io::Error| ScanError::Root(error.into());
+        let root = real(&self.root).map_err(unreadable)?;
+        if !root.metadata().map_err(unreadable)?.is_dir() {
+            return Err(ScanError::NotAFolder);
+        }
+        let enter = self.enter.iter().filter_map(|path| real(path).ok());
+        let mut leave_out = self.leave_out;
+        leave_out.retain(|path| path.starts_with(&root) && *path != root);
+        Ok(Self {
+            enter: enter.collect(),
+            root,
+            leave_out,
+        })
+    }
+}
+
+impl Request {
+    /// The same for a folder below its start.
+    pub fn below(&self, folder: &Path) -> Self {
+        let inside = |paths: &[PathBuf]| {
+            let paths = paths.iter();
+            paths
+                .filter(|path| path.starts_with(folder) && *path != folder)
+                .cloned()
+                .collect()
+        };
+        Self {
+            root: folder.to_path_buf(),
+            enter: inside(&self.enter),
+            leave_out: inside(&self.leave_out),
         }
     }
 }
@@ -54,12 +108,26 @@ pub struct Progress {
     pub unreadable: u64,
 }
 
+impl Progress {
+    /// Both together, for folders that are read one after the other.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            files: self.files + other.files,
+            folders: self.folders + other.folders,
+            size: self.size + other.size,
+            unreadable: self.unreadable + other.unreadable,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScanError {
     Cancelled,
     NotAFolder,
     /// The starting point cannot be read.
     Root(Problem),
+    /// The disk that has to be read again is not there.
+    Away(PathBuf),
     /// The analysis stopped before the end.
     Stopped(Problem),
 }
@@ -67,8 +135,8 @@ pub enum ScanError {
 /// A sign of what a folder is, given by the name of something in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
-    /// `.rustc_info.json`: a cargo build folder.
-    CargoTarget,
+    /// A `CACHEDIR.TAG` file: maybe a cargo build folder.
+    CacheTag,
     NodeModules,
     SteamShaders,
     /// A `.git` folder, or the `.git` file of a worktree or submodule.
@@ -80,33 +148,64 @@ pub enum Mark {
     LilypadVault,
     /// A file that cargo locks while it builds.
     CargoLock,
+    /// A file that Firefox or Chromium keeps in each profile.
+    BrowserProfile,
+    /// A `system.reg` file: maybe a Wine prefix.
+    WinePrefix,
+    /// A `compatdata` folder: maybe the Wine prefixes of Steam.
+    SteamPrefixes,
+    /// A `userdata` folder: maybe the saved games of Steam.
+    SteamSaves,
+    VirtualDisk,
+    /// Maybe the disk of a virtual machine, or a photo.
+    DiskImage,
 }
 
 impl Mark {
     /// The sign that `name` gives, and whether it is about the folder that
     /// holds it, not about the entry itself.
-    fn of(name: &OsStr, is_folder: bool) -> Option<(Self, bool)> {
+    pub fn of(name: &OsStr, is_folder: bool) -> Option<(Self, bool)> {
         // First, because its name may not be valid text.
         if !is_folder && is_vault(Path::new(name)) {
             return Some((Self::LilypadVault, true));
+        }
+        if let Some(disk) = Self::of_disk(Path::new(name)).filter(|_| !is_folder) {
+            return Some((disk, false));
         }
         match (name.to_str()?, is_folder) {
             (".git", _) => Some((Self::Git, true)),
             ("snapshots", true) => Some((Self::Snapshots, true)),
             ("node_modules", true) => Some((Self::NodeModules, false)),
             ("shadercache", true) => Some((Self::SteamShaders, false)),
-            (".rustc_info.json", false) => Some((Self::CargoTarget, true)),
+            ("CACHEDIR.TAG", false) => Some((Self::CacheTag, true)),
             ("HEAD", false) => Some((Self::Head, true)),
+            ("places.sqlite" | "Login Data", false) => Some((Self::BrowserProfile, true)),
+            ("system.reg", false) => Some((Self::WinePrefix, true)),
+            ("compatdata", true) => Some((Self::SteamPrefixes, false)),
+            ("userdata", true) => Some((Self::SteamSaves, false)),
             (".cargo-lock" | ".cargo-build-lock" | ".cargo-artifact-lock", false) => {
                 Some((Self::CargoLock, true))
             }
             _ => None,
         }
     }
+
+    /// Whether the name of a file is one of a whole disk.
+    fn of_disk(path: &Path) -> Option<Self> {
+        const DISKS: [&str; 6] = ["qcow2", "qcow", "vdi", "vmdk", "vhd", "vhdx"];
+        const MAYBE: [&str; 2] = ["img", "raw"];
+        let end = path.extension()?;
+        let is_one_of = |ends: &[&str]| ends.iter().any(|known| end.eq_ignore_ascii_case(known));
+        if is_one_of(&DISKS) {
+            Some(Self::VirtualDisk)
+        } else {
+            is_one_of(&MAYBE).then_some(Self::DiskImage)
+        }
+    }
 }
 
 /// Whether a file is a Lilypad vault, wherever it was copied.
-fn is_vault(path: &Path) -> bool {
+pub fn is_vault(path: &Path) -> bool {
     path.extension()
         .is_some_and(|end| end.eq_ignore_ascii_case("lily"))
 }
@@ -118,12 +217,23 @@ pub struct Scan {
     /// The folders that could not be read, whole or in part, and why.
     pub unreadable: BTreeMap<PathBuf, Problem>,
     pub marks: Vec<(Mark, NodeId)>,
+    /// It was stopped before the end: there is more than what it says.
+    pub is_partial: bool,
+}
+
+/// What a scan tells while it runs.
+#[derive(Debug, Clone)]
+pub enum Told {
+    Counts(Progress),
+    /// The two rings of the circle, as far as they are known.
+    Circle(Vec<LivePart>),
 }
 
 /// Where the scan stops.
 struct Limits {
     mount_points: HashSet<PathBuf>,
     entered: HashSet<PathBuf>,
+    left_out: HashSet<PathBuf>,
     /// The device of the root and of every entered part. Empty where the
     /// system does not number them.
     devices: HashSet<u64>,
@@ -141,6 +251,7 @@ impl Limits {
         Self {
             mount_points,
             entered: request.enter.iter().cloned().collect(),
+            left_out: request.leave_out.iter().cloned().collect(),
             devices,
         }
     }
@@ -148,6 +259,9 @@ impl Limits {
     /// Why a folder is not entered, if it is not.
     fn stop_at(&self, entry: &Entry) -> Option<Kind> {
         let path = entry.path();
+        if self.left_out.contains(&path) {
+            return Some(Kind::LeftOut);
+        }
         if self.entered.contains(&path) {
             return None;
         }
@@ -175,10 +289,49 @@ impl Limits {
 pub fn scan(
     request: &Request,
     cancelled: &AtomicBool,
+    report: impl FnMut(Progress),
+) -> Result<Scan, ScanError> {
+    scan_with(threads(), request, cancelled, report)
+}
+
+fn threads() -> usize {
+    thread::available_parallelism().map_or(4, |count| count.get().min(16))
+}
+
+/// The same on this many threads.
+pub fn scan_with(
+    threads: usize,
+    request: &Request,
+    cancelled: &AtomicBool,
     mut report: impl FnMut(Progress),
 ) -> Result<Scan, ScanError> {
+    let scan = read(threads, request, cancelled, |told| {
+        if let Told::Counts(progress) = told {
+            report(progress);
+        }
+    })?;
+    if scan.is_partial {
+        return Err(ScanError::Cancelled);
+    }
+    Ok(scan)
+}
+
+/// The same for somebody who watches. Stopping it gives what was read so far.
+pub fn scan_live(
+    request: &Request,
+    cancelled: &AtomicBool,
+    report: impl FnMut(Told),
+) -> Result<Scan, ScanError> {
+    read(threads(), request, cancelled, report)
+}
+
+fn read(
+    threads: usize,
+    request: &Request,
+    cancelled: &AtomicBool,
+    mut report: impl FnMut(Told),
+) -> Result<Scan, ScanError> {
     let limits = std::sync::Arc::new(Limits::new(request));
-    let threads = thread::available_parallelism().map_or(4, |count| count.get().min(16));
     let descend = {
         let limits = std::sync::Arc::clone(&limits);
         // Without its metadata, a folder gets no node to hold what is in it.
@@ -200,6 +353,7 @@ pub fn scan(
         None => return Err(ScanError::Cancelled),
     };
     let mut reported = Instant::now();
+    let mut drawn = reported;
     while let Some(entry) = walk.next_cancellable(cancelled) {
         match entry {
             Ok(entry) => reader.add(&entry, &limits),
@@ -211,26 +365,30 @@ pub fn scan(
         // Reading the clock for each entry would cost more than the entry.
         if reader.progress.files % 256 == 0 && reported.elapsed() >= REPORT_EVERY {
             reported = Instant::now();
-            report(reader.progress);
+            report(Told::Counts(reader.progress));
+            if drawn.elapsed() >= DRAW_EVERY {
+                drawn = reported;
+                report(Told::Circle(reader.totals.circle()));
+            }
         }
     }
-    if cancelled.load(Ordering::Relaxed) {
-        return Err(ScanError::Cancelled);
-    }
-    report(reader.progress);
+    report(Told::Counts(reader.progress));
     reader.tree.finish();
     Ok(Scan {
         tree: reader.tree,
         unreadable: reader.unreadable,
         marks: reader.marks,
+        is_partial: cancelled.load(Ordering::Relaxed),
     })
 }
 
 /// Turns the entries of a walk into a tree.
 struct Reader {
     tree: Tree,
-    /// The node of each folder, by the number the walk gave it.
-    folders: Vec<NodeId>,
+    /// The node of each folder, and its part of the circle, by the number the walk
+    /// gave it.
+    folders: Vec<(NodeId, Branch)>,
+    totals: Totals,
     unreadable: BTreeMap<PathBuf, Problem>,
     marks: Vec<(Mark, NodeId)>,
     progress: Progress,
@@ -253,8 +411,12 @@ impl Reader {
         if kind == Kind::File && is_vault(path) {
             marks.push((Mark::LilypadVault, tree.root()));
         }
+        if let Some(disk) = Mark::of_disk(path).filter(|_| kind == Kind::File) {
+            marks.push((disk, tree.root()));
+        }
         Ok(Self {
-            folders: vec![tree.root()],
+            folders: vec![(tree.root(), Branch::WHOLE)],
+            totals: Totals::default(),
             tree,
             unreadable: BTreeMap::new(),
             marks,
@@ -264,9 +426,11 @@ impl Reader {
 
     fn add(&mut self, entry: &Entry, limits: &Limits) {
         // The walk gives a folder before what it holds, so it is known here.
-        let folder = entry
+        let (folder, branch) = entry
             .parent_directory_id
-            .map_or(self.tree.root(), |id| self.folders[id.index()]);
+            .map_or((self.tree.root(), Branch::WHOLE), |id| {
+                self.folders[id.index()]
+            });
         let metadata = match &entry.metadata {
             Some(Ok(metadata)) => metadata,
             Some(Err(error)) => {
@@ -285,13 +449,15 @@ impl Reader {
                 found.size = 0;
             }
             self.progress.size += found.size;
+            let branch = self.totals.add_folder(branch, found.name, found.size);
             let node = self.tree.add(folder, found);
             if let (Some(id), Some(node)) = (entry.directory_id, node) {
                 let id = id.index();
                 if self.folders.len() <= id {
-                    self.folders.resize(id + 1, self.tree.root());
+                    let whole = (self.tree.root(), Branch::WHOLE);
+                    self.folders.resize(id + 1, whole);
                 }
-                self.folders[id] = node;
+                self.folders[id] = (node, branch);
             }
             node
         } else {
@@ -299,12 +465,15 @@ impl Reader {
             let found = found(entry, Kind::File, metadata);
             let size = found.size;
             if let Some((identity, names)) = shared_identity(metadata) {
-                if self.tree.add_link(folder, found, identity, names) {
+                let (node, is_new) = self.tree.add_link(folder, found, identity, names);
+                if is_new {
                     self.progress.size += size;
+                    self.totals.add_file(branch, &entry.file_name, size);
                 }
-                None
+                node
             } else {
                 self.progress.size += size;
+                self.totals.add_file(branch, &entry.file_name, size);
                 self.tree.add(folder, found)
             }
         };
@@ -337,19 +506,30 @@ fn found<'a>(entry: &'a Entry, kind: Kind, metadata: &Metadata) -> Found<'a> {
     } else {
         modified
     };
-    // DefaultHasher::new always gives the same sum in one run of the program,
-    // and a seal is never saved.
-    let mut seal = DefaultHasher::new();
-    entry.file_name.hash(&mut seal);
-    (is_folder, entry.file_type.is_symlink()).hash(&mut seal);
-    (length, sealed_date).hash(&mut seal);
+    let sort = (is_folder, entry.file_type.is_symlink());
     Found {
         name: &entry.file_name,
         kind,
         size: allocated(metadata),
         modified,
-        seal: seal.finish(),
+        seal: seal(&entry.file_name, sort, length, sealed_date),
     }
+}
+
+/// `sort` is whether it is a folder, and whether it is a link.
+fn seal(name: &OsStr, sort: (bool, bool), length: u64, modified: i64) -> u64 {
+    // DefaultHasher::new always gives the same sum in one run of the program,
+    // and a seal is never saved.
+    let mut seal = DefaultHasher::new();
+    name.hash(&mut seal);
+    sort.hash(&mut seal);
+    (length, modified).hash(&mut seal);
+    seal.finish()
+}
+
+/// The seal that an analysis gives to a file with this name, length and date.
+pub fn seal_of_file(name: &OsStr, length: u64, modified: SystemTime) -> u64 {
+    seal(name, (false, false), length, nanoseconds(modified))
 }
 
 /// The space a file takes, as opposed to its length.
@@ -572,6 +752,37 @@ pub mod tests {
     }
 
     #[test]
+    fn a_folder_that_was_left_out_is_seen_and_not_read() {
+        let folder = Folder::new("scan-left-out");
+        let top = &real(&folder.0).unwrap();
+        write(&top.join("a/deep/file"), 300_000);
+        write(&top.join("a/file"), 200_000);
+        let list = [top.join("a/deep"), top.clone(), "/elsewhere".into()];
+        let request = Request::folder(top).without(list).real().unwrap();
+        assert_eq!(request.leave_out, [top.join("a/deep")]);
+
+        let scan = scan(&request, &AtomicBool::new(false), |_| ()).unwrap();
+        let node = scan.tree.find(&top.join("a/deep")).unwrap();
+        let node = scan.tree.node(node);
+        assert_eq!((node.kind, node.size, node.files), (Kind::LeftOut, 0, 0));
+        assert!((200_000..300_000).contains(&total(&scan)));
+        assert_eq!(scan.tree.find(&top.join("a/deep/file")), None);
+
+        // Leaving it out of an analysis that is there gives the same tree.
+        let mut whole = read(top).tree;
+        let node = whole.find(&top.join("a/deep")).unwrap();
+        whole.leave_out(node);
+        let list = |tree: &Tree| -> Vec<_> {
+            let nodes = tree.below(tree.root());
+            nodes
+                .map(|id| (tree.path(id), tree.node(id)))
+                .map(|(path, node)| (path, node.size, node.files, node.kind))
+                .collect()
+        };
+        assert_eq!(list(&whole), list(&scan.tree));
+    }
+
+    #[test]
     fn a_cancelled_scan_gives_nothing() {
         let folder = Folder::new("scan-cancel");
         write(&folder.0.join("a/file"), 10);
@@ -692,8 +903,8 @@ pub mod tests {
         assert_eq!(shown(&read(root)), (Kind::Mount, 0));
 
         let request = Request {
-            root: root.into(),
             enter: vec!["/dev/pts".into()],
+            ..Request::folder(root)
         };
         let entered = scan(&request, &AtomicBool::new(false), |_| ()).unwrap();
         assert_eq!(shown(&entered).0, Kind::Folder);

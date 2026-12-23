@@ -1,13 +1,13 @@
 //! The Preferences page: the categories of the Colony kit, then what is never
 //! thrown away.
 
-use super::name;
+use super::{name, over_time};
 use crate::app::{App, Message, PAGE};
 use crate::i18n::{t, t_with};
 use crate::logging;
 use crate::preferences::{Language, damaged_path};
 use crate::ui::Look;
-use crate::ui::controls::{choice, link, outline, scroll, words};
+use crate::ui::controls::{choice, field, link, outline, scroll, words};
 use crate::ui::look::typography;
 use crate::ui::reach::Reach;
 use crate::wording;
@@ -15,42 +15,56 @@ use colony_ui::Typography;
 use colony_ui::theme::Palette;
 use colony_ui::widgets::{self, ABOUT_CATEGORY, PreferencesView, STANDARD_CATEGORIES};
 use iced::alignment::Vertical;
-use iced::widget::{Column, Row, column, container, row, space, text, text_input};
-use iced::{Element, Length, Padding, border};
+use iced::widget::{Column, Row, column, container, row, space, text};
+use iced::{Element, Length, Padding};
 
 /// The keys of the program's own sections in General.
 const LANGUAGE_SECTION: &str = "language";
 const SHORTCUTS_SECTION: &str = "shortcuts";
+const DRAWING_SECTION: &str = "drawing";
 
 /// The place of Protection in the list of categories.
 pub const PROTECTION: usize = STANDARD_CATEGORIES.len();
+const OVER_TIME: usize = PROTECTION + 1;
 
 /// The field for the list of protected folders.
 pub const ENTRY: &str = "entry";
 
 /// The shortcuts, as pairs of string keys: what to press, what happens.
-const SHORTCUTS: [(&str, &str); 17] = [
+const SHORTCUTS: [(&str, &str); 29] = [
     ("keys_arrows", "shortcut_arrows"),
     ("keys_pages", "shortcut_pages"),
     ("keys_ends", "shortcut_ends"),
     ("keys_tab", "shortcut_tab"),
     ("keys_enter", "shortcut_enter"),
     ("keys_backspace", "shortcut_backspace"),
+    ("keys_walk", "shortcut_walk"),
+    ("keys_find", "shortcut_find"),
+    ("keys_find_next", "shortcut_find_next"),
     ("keys_digits", "shortcut_digits"),
     ("keys_space", "shortcut_space"),
     ("keys_delete", "shortcut_delete"),
+    ("keys_drag", "shortcut_drag"),
+    ("keys_drag_escape", "shortcut_drag_escape"),
+    ("keys_menu", "shortcut_menu"),
+    ("keys_undo", "shortcut_undo"),
     ("keys_letters_list", "shortcut_list"),
     ("keys_letters_large", "shortcut_large"),
     ("keys_letters_caches", "shortcut_caches"),
     ("keys_letters_bin", "shortcut_bin"),
+    ("keys_letters_time", "shortcut_time"),
+    ("keys_time_arrows", "shortcut_time_arrows"),
+    ("keys_time_escape", "shortcut_time_escape"),
     ("keys_open", "shortcut_open"),
     ("keys_again", "shortcut_again"),
+    ("keys_read_again", "shortcut_read_again"),
+    ("keys_parts", "shortcut_parts"),
     ("keys_preferences", "shortcut_preferences"),
     ("keys_escape", "shortcut_escape"),
 ];
 
 /// General (with Language), Appearance and Accessibility from the Colony kit,
-/// then Protection and About.
+/// then Protection, Over time and About.
 pub fn view<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
     // The page has the sizes of the kit, whatever the window.
     let typo = typography();
@@ -65,22 +79,36 @@ pub fn view<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
         0 => kit
             .general()
             .push(language(app, &typo))
+            .push(drawing(app, &typo))
             .push(shortcuts(app, &typo))
             .into(),
         1 => kit.appearance().into(),
         2 => kit.accessibility().into(),
         PROTECTION => protection(app, &typo, look),
+        // The controls of the window at the size of this page.
+        OVER_TIME => over_time::view(app, &typo, &look.with_text(typo)),
         _ => about(app, &typo).into(),
     };
     let labels: Vec<&'static str> = STANDARD_CATEGORIES
         .iter()
         .map(|key| t(key))
-        .chain([t("preferences_cat_protection"), t(ABOUT_CATEGORY)])
+        .chain([
+            t("preferences_cat_protection"),
+            t("preferences_cat_time"),
+            t(ABOUT_CATEGORY),
+        ])
         .collect();
 
+    // The controls of the window know the keyboard, and would be reached twice.
+    let is_own = [PROTECTION, OVER_TIME].contains(&app.category);
+    let content = if is_own {
+        content
+    } else {
+        Reach::new(content, look).into()
+    };
     let content = scroll(
         look,
-        container(Reach::new(content, look)).padding(Padding::ZERO.right(12.0).bottom(24.0)),
+        container(content).padding(Padding::ZERO.right(12.0).bottom(24.0)),
     )
     .id(PAGE)
     .height(Length::Fill);
@@ -139,6 +167,22 @@ fn language<'a>(app: &App, typo: &Typography) -> Element<'a, Message> {
     section(app, typo, LANGUAGE_SECTION, title, content.into())
 }
 
+fn drawing<'a>(app: &App, typo: &Typography) -> Element<'a, Message> {
+    let is_on = app.prefs.software_drawing;
+    let content = column![
+        widgets::section_description(typo, t("drawing_desc")),
+        widgets::functional_toggle(
+            typo,
+            t("drawing_software"),
+            "",
+            is_on,
+            Message::SoftwareDrawing(!is_on),
+        ),
+    ];
+    let title = "preferences_section_drawing";
+    section(app, typo, DRAWING_SECTION, title, content.into())
+}
+
 fn shortcuts<'a>(app: &App, typo: &Typography) -> Element<'a, Message> {
     let line = |content: &str, color| {
         text(content.to_string())
@@ -167,29 +211,14 @@ fn protection<'a>(app: &'a App, typo: &Typography, look: &Look) -> Element<'a, M
         let color = look.text_in(look.error);
         words(look, error.message(), 12.0, color)
     });
-    let field = text_input(t("protection_example"), &app.entry)
-        .id(ENTRY)
-        .on_input(Message::TypeEntry)
-        .on_submit(Message::AddEntry)
-        .size(typo.sz(13))
-        .font(typo.regular)
-        .padding([9, 12])
-        .style({
-            let look = *look;
-            move |_theme, status| {
-                let focused = matches!(status, text_input::Status::Focused { .. });
-                text_input::Style {
-                    background: Palette::BG_INPUT().into(),
-                    border: border::rounded(8)
-                        .color(if focused { look.accent } else { look.line })
-                        .width(if focused { 2.0 } else { 1.0 }),
-                    icon: look.muted,
-                    placeholder: look.faint,
-                    value: look.heading,
-                    selection: crate::ui::look::mix(look.ground, look.accent, 0.35),
-                }
-            }
-        });
+    let field = field(
+        look,
+        t("protection_example"),
+        &app.entry,
+        Message::TypeEntry,
+    )
+    .id(ENTRY)
+    .on_submit(Message::AddEntry);
     let entries = app.prefs.protected.iter().map(|entry| {
         let is_bad = app.places.as_ref().is_some_and(|places| {
             crate::engine::protection::Protection::check_entry(entry, &places.home).is_err()

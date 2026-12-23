@@ -4,22 +4,83 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     // Command line
     (
         "usage",
-        "Usage: {bin} [OPTION]\n\n\
-         With no option, {name} opens its window.\n\n\
+        "Usage: {bin} [FOLDER [--show FOLDER]]\n\
+         \x20      {bin} scan FOLDER [--json]\n\
+         \x20      {bin} growth [FOLDER] [--since 7d] [--json]\n\
+         \x20      {bin} status [--json]\n\n\
+         With no argument, {name} opens its window. With a folder, it analyses\n\
+         that folder at once, and --show goes to a folder inside it.\n\n\
+         Commands:\n\
+         \x20 scan      Read a folder and print what it holds\n\
+         \x20 growth    Print what took space, from the analyses that are kept.\n\
+         \x20           Without a folder: the home folder. --since takes a span\n\
+         \x20           (7d, 2w, 3m, 1y) or a day (2026-12-01)\n\
+         \x20 status    Print what is kept and how the daily measure went\n\
+         \x20 measure   What the daily timer runs: adds the places chosen in\n\
+         \x20           Preferences to the history\n\n\
          Options:\n\
+         \x20 --json         Print JSON, with a version number\n\
          \x20 -h, --help     Print this help and exit\n\
-         \x20 -V, --version  Print the version and exit",
+         \x20 -V, --version  Print the version and exit\n\n\
+         No command moves or deletes a file. Exit codes: 0 done, 1 failed,\n\
+         2 wrong use, 3 done without the folders that cannot be read.",
     ),
     ("unknown_argument", "Unknown argument: {arg}"),
     (
         "no_display",
         "{name} opens a window, and there is no display here. Start it from your desktop.",
     ),
+    ("option_needs_value", "{option} needs a value."),
+    (
+        "option_needs_folder",
+        "{option} needs the folder to analyse before it.",
+    ),
+    ("path_not_a_folder", "This is not a folder: {path}"),
+    ("scan_needs_folder", "Name the folder to read: scan FOLDER."),
+    ("scan_unreadable", "Not read: {path}. {reason}"),
+    (
+        "wrong_since",
+        "“{since}” is not a span such as 7d, 2w, 3m or 1y, nor a day such as 2026-12-01.",
+    ),
+    (
+        "growth_no_history",
+        "No analysis of {path} is kept. Analyse it in the window first: commands add nothing to the history.",
+    ),
+    (
+        "growth_one_analysis",
+        "Only one analysis of {path} is kept, so there is nothing to compare yet.",
+    ),
+    (
+        "growth_unknown",
+        "No size of {path} is kept in the analyses of {place}. It is under 100 MiB, or it was not read.",
+    ),
+    ("growth_in_bin", "{size} are in the bin, to be emptied."),
+    ("growth_from", "From the analyses of {place}."),
+    ("growth_head", "{path}, from {from} to {to}"),
+    ("growth_nothing", "No folder of 100 MiB or more changed."),
+    (
+        "growth_uneven_one",
+        "{n} folder is not compared: something in it only counted on one of the two days.",
+    ),
+    (
+        "growth_uneven_many",
+        "{n} folders are not compared: something in them only counted on one of the two days.",
+    ),
+    ("status_nothing", "No place has been analysed yet."),
+    (
+        "status_last_window",
+        "Last analysis: {day} at {time}, in the window",
+    ),
+    (
+        "status_last_timer",
+        "Last analysis: {day} at {time}, by the daily measure",
+    ),
+    ("status_free", "{free} free of {total}"),
     // Under the name
     ("analysed_today", "Analysed at {time}"),
     ("analysed", "Analysed {day} at {time}"),
-    ("not_read_one", "{n} folder left out"),
-    ("not_read_many", "{n} folders left out"),
+    ("not_read_one", "{n} folder not counted"),
+    ("not_read_many", "{n} folders not counted"),
     ("home_folder", "Home folder"),
     // The circle
     ("hint_up", "click: go up"),
@@ -27,7 +88,18 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("hint_enter", "click: go in"),
     ("hint_analyse", "click: analyse"),
     ("hint_list", "click: list"),
-    ("hint_cancel", "click: cancel"),
+    ("hint_stop", "click: stop"),
+    ("hint_next", "Enter: next one"),
+    ("hint_close", "Esc: close"),
+    ("hint_gone", "gone since"),
+    ("hint_why", "click: why"),
+    ("incomplete", "incomplete"),
+    ("rest_of_reading", "small parts"),
+    ("hint_today", "click: today"),
+    ("without_folders_one", "without {n} folder"),
+    ("without_folders_many", "without {n} folders"),
+    ("not_recorded", "not kept"),
+    ("gone_since", "gone since"),
     ("small_parts_one", "{n} small item"),
     ("small_parts_many", "{n} small items"),
     // The line at the bottom
@@ -35,6 +107,43 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("show_list", "List"),
     ("show_large", "Large files"),
     ("analyse_again", "Analyse again"),
+    ("read_again", "Read again"),
+    ("read_around", "Read around it again"),
+    ("stop_again_at", "Stop reading ({size})"),
+    ("find", "Find"),
+    ("find_close", "Stop searching"),
+    (
+        "find_how",
+        "Write a part of a name. * stands for any letters and ? for one of them. Capitals and accents do not matter.",
+    ),
+    ("read_changed_one", "{n} change: read again"),
+    ("read_changed_many", "{n} changes: read again"),
+    ("stop_again", "Stop reading"),
+    ("again_less", "{name}: {size} less than before."),
+    ("again_more", "{name}: {size} more than before."),
+    ("again_same", "{name}: the same size as before."),
+    (
+        "again_cancelled",
+        "Reading stopped. The analysis stays as it was.",
+    ),
+    (
+        "disk_is_away",
+        "{path} is no longer there, its disk may be unmounted. The analysis stays as it was.",
+    ),
+    ("stopped_at", "Stopped {day} at {time}"),
+    ("find_name", "a name"),
+    ("found_one", "{n} found"),
+    ("found_many", "{n} found"),
+    ("found_size", "{count}, {size}"),
+    ("found_nothing_title", "Not found"),
+    (
+        "found_nothing",
+        "No file or folder of this analysis has “{name}” in its name.",
+    ),
+    (
+        "find_limit",
+        "Files under 64 KiB are counted without their names, so they cannot be found here.",
+    ),
     // The call-out
     ("has_grown", "took {size} {span}"),
     ("has_shrunk", "gave back {size} {span}"),
@@ -46,6 +155,103 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "takes {size}. The next analysis will show what grew.",
     ),
     ("chart_point", "{day}: {size}"),
+    ("chart_go", "click: see this day"),
+    ("since_then", "since then"),
+    ("since_day", "since {day}"),
+    ("culprit_one", "{size} in {path}"),
+    ("culprit_several", "mostly:"),
+    ("culprit_no_detail", "In files or folders under 100 MiB."),
+    ("moved_from", "maybe moved from {path}"),
+    ("moved_to", "maybe moved to {path}"),
+    ("moved_to_the_bin", "maybe in the bin"),
+    ("holds_the_bin", "{size} in the bin, to be emptied"),
+    ("to_be_emptied", "{size} to be emptied"),
+    ("other_analysis", "See {day} ({size})"),
+    (
+        "uneven_left_out",
+        "No comparison: {name} only counted on one of the two days.",
+    ),
+    (
+        "uneven_unreadable",
+        "No comparison: {name} could only be read on one of the two days.",
+    ),
+    ("past_took", "was {size} {day}"),
+    ("past_unknown", "has no known size {day}"),
+    ("past_less", "{size} less than today."),
+    ("past_more", "{size} more than today."),
+    ("past_same", "As much as today."),
+    (
+        "no_past",
+        "Only one analysis knows {name}, so it has no past to show yet.",
+    ),
+    (
+        "no_past_of_files",
+        "Only folders have a past. Choose one, then press T.",
+    ),
+    ("past_fact", "You are looking at the past."),
+    ("past_after", "Go back to today to choose or move."),
+    ("past_is_compared", "Today is compared with this day."),
+    ("compare_with_day", "Compare with this day"),
+    ("go_back", "Go back in time"),
+    ("compare_as_usual", "Forget the comparison"),
+    ("back_to_today", "Back to today"),
+    ("is_left_out", "left out, {size} before"),
+    ("left_out_fact", "No analysis reads it."),
+    (
+        "left_out_after",
+        "It is not in the totals. The folders around it are not compared with days when it counted.",
+    ),
+    ("is_gone", "is no longer there, took {size}"),
+    ("took_then", "took {size} at the analysis"),
+    ("gone_short", "gone"),
+    ("gone_fact", "It has gone since the analysis."),
+    ("gone_after", "The totals no longer count it."),
+    ("read_now_fact", "Gigas is reading it again."),
+    ("read_now_after", "Its numbers are still those of before."),
+    ("changed_fact", "It has changed since the analysis."),
+    ("changed_after", "Its size may be another one now."),
+    ("has_changed_short", "changed"),
+    ("takes_at_least", "at least {size}"),
+    ("partial_fact", "The analysis was stopped before the end."),
+    (
+        "partial_after",
+        "You can look around. Nothing can go to the bin, and nothing is kept for the comparisons.",
+    ),
+    ("prefix_fact", "The Windows folders of one Steam game."),
+    (
+        "prefix_after",
+        "They may hold your saves. To put them in the bin, you will have to write the name of the folder.",
+    ),
+    ("shaders_fact", "The shaders of one Steam game."),
+    ("game_fact", "A game that Steam installed."),
+    (
+        "game_after",
+        "Steam removes it cleanly and can install it again.",
+    ),
+    ("uninstall", "Uninstall in Steam"),
+    (
+        "steam_asks",
+        "Steam opens and asks before it removes the game. Read the folder again afterwards.",
+    ),
+    ("steam_failed", "Steam did not open. {error}"),
+    ("unknown_game", "Game {number}, not installed"),
+    ("do_not_count", "Leave out of the count"),
+    ("count_again", "Count it again"),
+    (
+        "now_left_out",
+        "{name} no longer counts, in this analysis and the next ones.",
+    ),
+    ("daily_ask", "Measure every day?"),
+    (
+        "daily_ask_why",
+        "Gigas will read “{place}” once a day and can then tell what grew, even when you do not open it.",
+    ),
+    ("daily_yes", "Every day"),
+    ("daily_no", "No, thank you"),
+    (
+        "daily_started",
+        "The first measure comes within a day. To stop it: Preferences, Over time.",
+    ),
     ("inside", "in {folder}"),
     ("changed", "Last change: {ago}."),
     ("changed_short", "changed {ago}"),
@@ -78,8 +284,16 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("enter", "Go in"),
     ("open_folder", "File manager"),
     ("open_its_folder", "Open its folder"),
-    ("move_to_bin", "Move to the bin"),
-    ("move_to_bin_ask", "Move to the bin…"),
+    ("set_aside", "Set aside"),
+    ("take_out", "Take off the waiting list"),
+    ("protect", "Protect"),
+    ("own_list_show", "See your list"),
+    (
+        "only_its_content",
+        "This folder stays. What it holds can go.",
+    ),
+    ("is_building", "Recent build."),
+    ("choose_before", "Choose a part first, then press Delete."),
     // The lists
     ("go_up", "Go up"),
     ("new", "new"),
@@ -104,6 +318,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("ticked_one", "{n} ticked"),
     ("ticked_many", "{n} ticked"),
     ("ticked_at_most", "{count}, {size} at most"),
+    ("items_one", "{n} item"),
+    ("items_many", "{n} items"),
     ("nothing_ticked", "Nothing is ticked."),
     // What can go
     ("what_can_go", "What can go"),
@@ -114,18 +330,339 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("own_list_empty", "Your list of protected folders is empty."),
     ("own_list_fill", "Add to it"),
+    (
+        "cache_busy",
+        "A build runs, or ended less than 5 minutes ago.",
+    ),
     ("no_cache_here", "No known cache here."),
     ("no_cache", "No known cache in {folder}."),
     ("see_all_caches", "Look in the whole analysis"),
+    ("parts_one", "{n} part"),
+    ("parts_many", "{n} parts"),
+    ("part_profile", "Only {name}"),
+    ("part_incremental", "Only {name}"),
+    ("to_others", "In a terminal"),
+    (
+        "to_others_desc",
+        "The program that made them knows what is in use. Gigas runs none of these commands.",
+    ),
+    ("advice_unused", "The command removes what no project uses."),
+    (
+        "advice_programs",
+        "To keep: programs that pnpm installed need it.",
+    ),
+    ("advice_toolchain_name", "Rust {name}"),
+    (
+        "advice_toolchain",
+        "rustup downloads it again if a project asks for it.",
+    ),
+    (
+        "advice_toolchain_default",
+        "The version used by default, to keep.",
+    ),
+    ("advice_pacman_name", "Packages of pacman"),
+    (
+        "advice_pacman",
+        "Removes old versions. You can no longer go back to them without a download.",
+    ),
+    ("advice_journal_name", "Journal of the system"),
+    ("advice_journal", "Keeps the last 500 MiB."),
+    ("advice_crashes_name", "Crash reports"),
+    (
+        "advice_crashes",
+        "Copies of programs at the moment they crashed. Removes all of them.",
+    ),
     ("caches_kept_one", "{n} protected folder"),
     ("caches_kept_many", "{n} protected folders"),
     ("caches_kept_size", "{count} not listed, {size}."),
+    // Files with the same content
+    ("copies", "Duplicates"),
+    ("copies_at", "Duplicates: {n}%"),
+    ("copies_running", "Duplicates: searching"),
+    ("copies_found", "Duplicates ({n})"),
+    ("copies_in", "Look for duplicates here"),
+    ("copies_title", "Identical files"),
+    (
+        "copies_how",
+        "Tick the folders to look into. A click on a part of the circle goes to its line. The whole content is compared, never the name.",
+    ),
+    ("copies_no_folder", "No folder is ticked."),
+    ("count_and_size", "{count}, {size}"),
+    ("copies_search", "Search"),
+    ("copies_back", "Back to the results"),
+    (
+        "copies_not_there",
+        "Gigas does not look into protected folders, known caches, .git folders and Windows prefixes. The home folder and whole disks are not on the list: programs have thousands of identical files there.",
+    ),
+    ("copies_place_inside", "with the folder around it"),
+    (
+        "copies_place_locked",
+        "protected, Gigas does not look into it",
+    ),
+    (
+        "copies_place_cache",
+        "a known cache, Gigas does not look into it",
+    ),
+    ("copies_place_git", "Git sorts its own copies here"),
+    ("copies_among", "In {folders}, from {size}."),
+    ("copies_lengths", "Sorting by length"),
+    ("files_seen_one", "{n} file seen"),
+    ("files_seen_many", "{n} files seen"),
+    ("copies_edges", "Comparing the start and the end"),
+    ("copies_edges_done", "{done} of {total} files"),
+    ("copies_contents", "Comparing the whole content"),
+    ("copies_contents_done", "{done} of {total} read"),
+    (
+        "copies_goes_on",
+        "The search goes on when you close this list. Stopping it shows what is already certain.",
+    ),
+    (
+        "copies_stopped",
+        "The search for duplicates stopped before anything was certain.",
+    ),
+    ("copies_ready_one", "Search done: {n} file has duplicates."),
+    (
+        "copies_ready_many",
+        "Search done: {n} files have duplicates.",
+    ),
+    ("files_compared_one", "{n} file compared."),
+    ("files_compared_many", "{n} files compared."),
+    ("copies_again", "Another search"),
+    (
+        "copies_partial",
+        "The search was stopped early: some may be missing.",
+    ),
+    ("copies_unreadable_one", "{n} file could not be read."),
+    ("copies_unreadable_many", "{n} files could not be read."),
+    ("copies_none", "No duplicates"),
+    (
+        "copies_nothing",
+        "No file of {size} or more has its content elsewhere in these folders.",
+    ),
+    ("copies_groups_one", "{n} file with duplicates"),
+    ("copies_groups_many", "{n} files with duplicates"),
+    ("copies_take", "The spare copies take {size}."),
+    ("copies_double", "Spare"),
+    ("same_files_one", "{n} copy"),
+    ("same_files_many", "{n} copies"),
+    ("copies_shared", "shared"),
+    ("copies_open_one", "Open a line to choose the copy to keep."),
+    ("tick_all", "Tick all"),
+    ("share", "Share the space"),
+    (
+        "share_how",
+        "Sharing the space removes nothing: the copies use the same blocks of the disk and stay separate files.",
+    ),
+    (
+        "share_gives",
+        "Sharing gives back up to {size} and removes nothing: these files will use the same blocks of the disk.",
+    ),
+    (
+        "share_is_done",
+        "These files already use the same blocks: removing one gives nothing back.",
+    ),
+    (
+        "share_all_done",
+        "All these copies already share their space.",
+    ),
+    ("share_at", "{done} of {total} compared"),
+    (
+        "share_returned",
+        "{size} shared. The space comes back within a minute, except what a snapshot of the disk keeps.",
+    ),
+    ("share_done", "Up to {size} come back. No file has moved."),
+    ("share_stopped", "Sharing stopped. The files are intact."),
+    (
+        "share_nothing",
+        "Nothing could be shared. The reason is under each file.",
+    ),
+    ("share_changed", "It changed since the search."),
+    (
+        "share_not_supported",
+        "This disk cannot share the space of these two files.",
+    ),
+    (
+        "share_not_here",
+        "Gigas can only share the space on Linux, on btrfs and XFS.",
+    ),
+    (
+        "share_no_format",
+        "These files are on a disk with {format}, which cannot share the space between two files. btrfs and XFS can.",
+    ),
+    (
+        "share_other_disk",
+        "These files are on different disks: they cannot share their space.",
+    ),
+    ("copies_each", "{count} of {size}, the same to the byte."),
+    ("copies_to_list", "Back to the list"),
+    ("copies_to_bin", "Set aside"),
+    ("copies_to_bin_n", "Set {n} aside"),
+    ("copies_bin_short", "Aside"),
+    ("copies_bin_short_n", "Aside ({n})"),
+    ("share_short", "Share"),
+    ("size_and_original", "{size}, copy of {path}"),
+    (
+        "copies_free",
+        "Up to {size} will come back when the bin is emptied.",
+    ),
+    (
+        "copies_free_nothing",
+        "Nothing will come back: a copy that stays uses the same blocks of the disk.",
+    ),
+    (
+        "copies_go_one",
+        "The ticked copy will first wait next to the bin.",
+    ),
+    (
+        "copies_go_many",
+        "The {n} ticked copies will first wait next to the bin.",
+    ),
+    ("copies_tick_others", "Tick all the others"),
+    ("copies_untick", "Untick all"),
+    (
+        "copies_tick",
+        "Or tick the copies that you no longer need. The one with the star stays.",
+    ),
+    (
+        "copies_none_goes",
+        "None of the other copies can go to the bin.",
+    ),
+    (
+        "copies_none_goes_yet",
+        "None of the other copies can go to the bin. Keep one that has the lock, and this one is free to go.",
+    ),
+    ("copies_oldest", "It is the oldest."),
+    ("copies_kept", "To keep"),
+    ("copies_keep", "Keep this one"),
+    (
+        "copies_shares_it",
+        "It already uses the blocks of the one to keep.",
+    ),
+    ("waits_here", "It waits next to the bin."),
+    (
+        "copies_wait_one",
+        "{n} copy waits next to the bin. Nothing has moved.",
+    ),
+    (
+        "copies_wait_many",
+        "{n} copies wait next to the bin. Nothing has moved.",
+    ),
+    (
+        "copies_kept_waits",
+        "The copy to keep waits next to the bin itself, with {path}. Take it off the list first.",
+    ),
+    (
+        "copy_stays_steam",
+        "It belongs to Steam, which would download it again.",
+    ),
+    ("copy_stays_program", "It is in the folder of a program."),
+    ("copy_stays_repository", "It is in a Git repository."),
+    ("copy_stays_names", "Its other names keep the space."),
     // What was left out
-    ("not_read_title", "Left out"),
+    ("not_read_title", "Not counted"),
     (
         "not_read_desc",
         "Nothing below these folders counts in the total.",
     ),
+    ("copy_list", "Copy the list"),
+    ("list_copied", "The list is copied."),
+    ("rest_title", "Where the rest is"),
+    ("rest_hidden", "Not in the files"),
+    ("rest_name", "Rest"),
+    ("rest_more", "The files take less by"),
+    ("rest_used", "Used on the disk"),
+    ("rest_left", "{size} left the count"),
+    (
+        "rest_left_text",
+        "It went to the bin or is gone since the analysis. What is in the bin takes its space until the bin is emptied.",
+    ),
+    ("rest_found", "Size of the files"),
+    ("rest_compressed", "Compression"),
+    (
+        "rest_compressed_text",
+        "This disk compresses files. They take less than the size that Gigas shows, and Linux tells the real one to the administrator only.",
+    ),
+    ("rest_see_one", "See it"),
+    ("rest_see_many", "See them"),
+    ("rest_apart_one", "{n} folder is not counted"),
+    ("rest_apart_many", "{n} folders are not counted"),
+    (
+        "rest_apart_text_one",
+        "Another disk or volume starts there, or you left it out.",
+    ),
+    (
+        "rest_apart_text_many",
+        "Other disks or volumes start there, or you left them out.",
+    ),
+    (
+        "rest_closed_text_one",
+        "What it holds takes space and is not counted.",
+    ),
+    (
+        "rest_closed_text_many",
+        "What they hold takes space and is not counted.",
+    ),
+    ("rest_held", "{size} in deleted files"),
+    (
+        "rest_held_text",
+        "These programs still have them open: {programs}. The space comes back when they close.",
+    ),
+    ("rest_snapshots", "Snapshots"),
+    (
+        "rest_snapshots_text",
+        "Snapshots and volumes that are not mounted keep files that no folder shows. This command gives their names:",
+    ),
+    ("rest_btrfs", "Space set aside by btrfs"),
+    (
+        "rest_btrfs_fine",
+        "Nothing to do here. btrfs sets space aside in blocks before it writes: it has {left} left to set aside, and the index of your files takes {percent}% of its share.",
+    ),
+    (
+        "rest_btrfs_tight",
+        "This disk may soon say that it is full although {free} are free. btrfs sets space aside in blocks before it writes: only {left} are left to set aside, and the index of your files already takes {percent}% of its share. This command frees half empty blocks:",
+    ),
+    ("rest_unknown", "The disk itself"),
+    (
+        "rest_unknown_text",
+        "What is still missing is mostly what the disk writes about its own files.",
+    ),
+    (
+        "rest_unknown_alone",
+        "Gigas found nothing hidden. The difference is what the disk writes about its own files.",
+    ),
+    // What waits next to the bin
+    ("waiting_one", "{n} item waiting"),
+    ("waiting_many", "{n} items waiting"),
+    ("up_to", "up to {size}, nothing has moved"),
+    ("waiting_title", "Waiting for the bin"),
+    (
+        "waiting_desc",
+        "Nothing has moved yet. This list is forgotten when the window closes.",
+    ),
+    ("waiting_gain", "{count}, up to {size}."),
+    ("ask_to_move_one", "Move {n} item to the bin…"),
+    ("ask_to_move_many", "Move {n} items to the bin…"),
+    ("take_all_out", "Take everything off the list"),
+    ("see_bin", "See the bin ({size})"),
+    (
+        "waits_already",
+        "It is already waiting, alone or with the folder it is in.",
+    ),
+    (
+        "no_longer_waiting_one",
+        "{n} item no longer waits: it is gone or protected now.",
+    ),
+    (
+        "no_longer_waiting_many",
+        "{n} items no longer wait: they are gone or protected now.",
+    ),
+    (
+        "refusal_on_screen",
+        "This is the folder on screen. Choose something inside it.",
+    ),
+    ("drag_here", "Drag a part here."),
+    ("drop_here", "Drop it here. Nothing moves yet."),
+    ("let_go", "Let go to put it with what waits."),
     // The confirmation
     ("ask_title_one", "Move {n} item to the bin?"),
     ("ask_title_many", "Move {n} items to the bin?"),
@@ -139,12 +676,73 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("reasons_below", "The reasons are below."),
     ("stay_one", "{n} stays in place."),
     ("stay_many", "{n} stay in place."),
+    ("leave_out", "Leave out"),
+    ("write_its_name", "To confirm, write its name: {name}"),
+    (
+        "caution_whole_folder",
+        "This is a whole folder of yours, or everything a program keeps.",
+    ),
+    (
+        "caution_assistant",
+        "This belongs to a coding assistant, with your conversations.",
+    ),
+    (
+        "caution_wine",
+        "Windows programs live in {path}, often with the saves of your games.",
+    ),
+    (
+        "caution_virtual_disk",
+        "{path} is the whole disk of a virtual machine.",
+    ),
+    (
+        "caution_virtual_disks",
+        "These are the whole disks of virtual machines: {path}.",
+    ),
+    (
+        "caution_browser",
+        "There is a browser profile in {path}, with bookmarks and passwords.",
+    ),
+    (
+        "caution_browsers",
+        "There are browser profiles in {path}, with bookmarks and passwords.",
+    ),
+    ("caution_saves", "There are saved Steam games in {path}."),
+    (
+        "caution_large",
+        "This is more than 50 GiB or 100,000 files, and Gigas does not know what it is.",
+    ),
+    (
+        "ignored_by_git",
+        "Git ignores these, so no server has them: {names}",
+    ),
+    (
+        "copy_of",
+        "Copy of {path}, which stays. Both are compared one last time right before.",
+    ),
+    ("and_more_one", "and {n} other"),
+    ("and_more_many", "and {n} others"),
+    ("counting_shared", "Looking for what other files share…"),
+    (
+        "shared_may_stay",
+        "{size} are also used by other files and may stay taken.",
+    ),
+    ("nothing_shared", "No other file shares this space."),
+    (
+        "last_time",
+        "Last time, {announced} announced gave back about {returned}.",
+    ),
     ("size_and_files", "{size}, {files}"),
     ("cancel", "Cancel"),
-    ("move_items_one", "Move {n} item"),
-    ("move_items_many", "Move {n} items"),
+    ("move_items_one", "Move {n} item to the bin"),
+    ("move_items_many", "Move {n} items to the bin"),
+    ("move_short", "Move to the bin"),
     ("moving_title", "To the bin…"),
     ("moving", "{done} of {total}"),
+    (
+        "comparing",
+        "Each copy is first compared in full with the one that stays: {read} of {all} read.",
+    ),
+    ("handled", "Items done: {done} of {total}."),
     ("stop", "Stop"),
     ("moved_title_one", "{n} item is in the bin"),
     ("moved_title_many", "{n} items are in the bin"),
@@ -154,6 +752,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("in_the_bin", "In the bin."),
     ("put_all_back", "Put back"),
+    ("see_the_bin", "See the bin"),
     ("close", "Close"),
     (
         "basket_stopped",
@@ -161,28 +760,59 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     // The bin
     ("bin", "Bin"),
-    ("bin_empty", "Gigas put nothing in it"),
-    ("bin_holds", "{size} from Gigas, recoverable"),
+    ("bin_empty", "empty"),
+    ("bin_empty_own", "Gigas put nothing in it"),
+    ("bin_measuring", "adding up the sizes…"),
+    ("bin_holds", "{size}, all recoverable"),
     ("bin_short", "Bin: {size}"),
     (
         "bin_desc",
+        "The bins of all your disks. Gigas never deletes: they are emptied in your file manager.",
+    ),
+    (
+        "bin_desc_own",
         "What Gigas moved here. Gigas never deletes: the bin is emptied in your file manager.",
     ),
-    ("bin_nothing", "Nothing yet."),
+    ("bin_total", "{size} in all."),
+    ("bin_at_least", "{size} so far, still adding up…"),
+    ("bin_nothing", "The bin is empty."),
     ("bin_entry", "{size}, {ago}, from {folder}"),
+    ("bin_entry_no_place", "{size}, {ago}. Old place unknown."),
+    ("bin_entry_no_place_short", "Old place unknown."),
+    (
+        "place_is_taken",
+        "Its place is taken. It will get a second name.",
+    ),
+    ("place_is_taken_short", "Its place is taken."),
     (
         "bin_unreadable",
         "Gigas cannot read the list of what it moved. {error} The system’s bin still has everything. To start a new list, rename {path}.",
     ),
     ("open_bin", "Open the system’s bin"),
+    (
+        "empty_there",
+        "Empty the bin in the window that opened. Gigas looks at what comes back.",
+    ),
+    ("coming_back", "About {size} came back so far…"),
+    ("came_back", "About {size} came back."),
+    (
+        "no_bin_program",
+        "No file manager here shows the bin. In a terminal, this command empties all of it, also what Gigas did not put there:",
+    ),
+    ("copy_command", "Copy"),
+    ("command_copied", "The command is copied."),
     ("put_back", "Put back"),
+    ("put_back_beside", "Put back beside"),
+    ("put_own_back_one", "Put back what Gigas moved ({n})"),
+    ("put_own_back_many", "Put back what Gigas moved ({n})"),
+    ("was_put_back_as", "It is back under the name {name}."),
     (
         "was_put_back_one",
-        "{n} item is back in its place. Choose “Analyse again” to see it here.",
+        "{n} item is back in its place. It is read again here.",
     ),
     (
         "was_put_back_many",
-        "{n} items are back in their place. Choose “Analyse again” to see them here.",
+        "{n} items are back in their place. They are read again here.",
     ),
     ("put_back_not_done", "{path} stays in the bin. {reason}"),
     // The start
@@ -206,6 +836,15 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "compressed_disk",
         "On a compressed disk, the files can add up to more than the space used.",
     ),
+    (
+        "disk_known",
+        "Gigas analysed “{place}”, {size}. It does not know what else the disk holds.",
+    ),
+    ("not_analysed", "Not analysed"),
+    ("free_space", "Free"),
+    ("analyse_disk", "Analyse the whole disk"),
+    ("back_to", "Back to “{place}”"),
+    ("all_disks", "All disks"),
     ("choose_folder", "Choose a folder…"),
     ("last_folder", "Last folder: {path}"),
     ("pick_folder", "Choose a folder"),
@@ -216,8 +855,14 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     // The analysis
     ("reading_title", "Analysing…"),
-    ("closed_folders_one", "{n} folder cannot be read"),
-    ("closed_folders_many", "{n} folders cannot be read"),
+    ("stop_shows", "Stopping shows what was read so far."),
+    (
+        "stop_keeps_other",
+        "Stopping shows what was read so far. The analysis of “{place}” stays at hand, with Alt+Left.",
+    ),
+    ("stop_keeps", "Stopping keeps the analysis of before."),
+    ("closed_folders_one", "{n} unreadable folder"),
+    ("closed_folders_many", "{n} unreadable folders"),
     ("failed_title", "It did not work"),
     ("try_again", "Try again"),
     ("choose_other", "Choose something else"),
@@ -227,6 +872,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("open_failed", "The file manager did not open. {error}"),
     ("dismiss", "OK"),
+    ("undo", "Undo"),
+    ("nothing_to_undo", "There is nothing to undo."),
     // Sizes and dates
     ("size_units", "B KiB MiB GiB TiB"),
     (
@@ -240,6 +887,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("today", "today"),
     ("yesterday", "yesterday"),
     ("unknown_date", "unknown date"),
+    ("today_at", "today at {time}"),
+    ("on_day", "on {day}"),
+    ("seconds_one", "{n} second"),
+    ("seconds_many", "{n} seconds"),
+    ("minutes_one", "{n} minute"),
+    ("minutes_many", "{n} minutes"),
     ("days_ago_one", "{n} day ago"),
     ("days_ago_many", "{n} days ago"),
     ("months_ago_one", "{n} month ago"),
@@ -264,6 +917,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("cache_from_node_modules", "{size} are JavaScript packages."),
     ("cache_from_npm", "{size} are npm downloads."),
+    ("cache_from_pnpm", "{size} are packages kept by pnpm."),
+    ("cache_from_pip", "{size} are downloads of pip."),
     ("cache_from_uv", "{size} are Python packages kept by uv."),
     ("cache_from_go_build", "{size} come from Go builds."),
     ("cache_from_ccache", "{size} come from C and C++ builds."),
@@ -276,6 +931,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("cache_from_steam_shaders", "{size} are Steam shaders."),
     // Analysis
     ("scan_cancelled", "The analysis was cancelled."),
+    (
+        "scan_stopped_early",
+        "The analysis was stopped. This is what was read so far.",
+    ),
     (
         "problem_not_allowed",
         "You do not have the right to access it.",
@@ -306,6 +965,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "{error} Choose another folder, or check its access rights and its disk.",
     ),
     (
+        "scan_away",
+        "{path} is no longer the folder that was read, its disk may be unmounted. Nothing has changed here. Mount this disk, or start a new analysis.",
+    ),
+    (
         "scan_stopped",
         "The analysis stopped before the end. {error} Try again.",
     ),
@@ -317,11 +980,63 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "history_not_saved",
         "The sizes of this analysis are not saved, so the next one will not show the growth. {error} They go to {path}.",
     ),
+    (
+        "history_restarted",
+        "The past sizes could not be read. The old file is now {path}, and a new history starts with this analysis.",
+    ),
+    (
+        "history_newer",
+        "A later version of Gigas wrote the past sizes. They stay as they are, and this analysis is not added.",
+    ),
+    ("daily_on", "The daily measure is on."),
+    ("daily_off", "The daily measure is off."),
+    (
+        "daily_broken",
+        "The daily measure is on, but its timer is not running.",
+    ),
+    (
+        "daily_unsupported",
+        "The daily measure needs Linux with systemd, which is not here.",
+    ),
+    ("daily_last", "Last measure: {day} at {time}, in {took}."),
+    ("daily_failed", "{path}: {reason}"),
+    (
+        "daily_skipped",
+        "Nothing to do {day} at {time}: a recent analysis was there, or a window was analysing.",
+    ),
+    (
+        "daily_not_yet",
+        "No measure yet. The first one comes within a day.",
+    ),
+    (
+        "daily_timer_failed",
+        "The timer of the daily measure is not in place. The system says: {error}",
+    ),
+    (
+        "daily_untold",
+        "A warning could not be shown {day} at {time}: “{warning}”. The system answered: {error}",
+    ),
+    (
+        "measure_waits",
+        "The measure waits until you confirm the list of the folders left out, which was damaged.",
+    ),
+    ("warning_grew", "{name} took {size}"),
+    ("warning_full", "{free} left on the disk"),
+    (
+        "warning_low",
+        "{free} are free on this disk, less than your limit of {limit}.",
+    ),
+    ("warning_left", "{free} are free on this disk."),
+    ("warning_open", "Open Gigas"),
     // Known caches
     ("cache_cargo_target", "Rust builds"),
+    ("cache_cargo_profile", "One profile of a Rust build"),
+    ("cache_cargo_incremental", "Incremental Rust builds"),
     ("cache_cargo_registry", "Rust packages"),
     ("cache_node_modules", "JavaScript packages of a project"),
     ("cache_npm", "npm downloads"),
+    ("cache_pnpm", "Packages of pnpm"),
+    ("cache_pip", "Downloads of pip"),
     ("cache_uv", "Python packages (uv)"),
     ("cache_go_build", "Go builds"),
     ("cache_ccache", "C and C++ builds (ccache)"),
@@ -336,6 +1051,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "cache_after_build",
         "They rebuild by themselves. The next build takes longer.",
+    ),
+    (
+        "cache_after_incremental",
+        "Only the next build is a little longer.",
     ),
     (
         "cache_after_download",
@@ -357,11 +1076,45 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "cache_after_shaders",
         "They are made again. A game may stutter at first.",
     ),
+    (
+        "proof_cargo_target",
+        "Known by the label that cargo puts in it.",
+    ),
+    (
+        "proof_cargo_profile",
+        "Known by the locks that cargo puts in it.",
+    ),
+    (
+        "proof_node_modules",
+        "Known by the package.json and the lock file next to it.",
+    ),
+    ("proof_package", "Known by its PKGBUILD."),
+    (
+        "proof_steam_shaders",
+        "Known by its place in a Steam library.",
+    ),
+    (
+        "proof_place",
+        "Known by its place, the one its program always uses.",
+    ),
     // Why something does not go to the bin
     (
         "refusal_home",
         "This is your home folder, or a folder that holds it.",
     ),
+    (
+        "refusal_base",
+        "Programs rely on this folder, or on one that it holds. Choose something inside it.",
+    ),
+    (
+        "refusal_personal",
+        "This is one of your own folders, such as Documents, or it holds one. Choose something inside it.",
+    ),
+    (
+        "refusal_assistant",
+        "It holds the notes, settings or keys of your coding assistant.",
+    ),
+    ("refusal_saves", "It holds your saved Steam games."),
     (
         "refusal_colony",
         "It holds the files of the Colony programs.",
@@ -392,8 +1145,28 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "It is the inside of a Git repository. Choose the whole project.",
     ),
     (
+        "refusal_worktree",
+        "{worktree} works with the Git repository {path} and would no longer find its commits.",
+    ),
+    (
+        "refusal_browser",
+        "Your browser keeps a profile in {path}, with your bookmarks and passwords.",
+    ),
+    (
+        "refusal_bound_from",
+        "This folder is only shown here. Move it from its real place: {path}",
+    ),
+    (
+        "refusal_bound",
+        "A folder from elsewhere is shown at {path}. Its bin would be made inside your files.",
+    ),
+    (
         "refusal_other_disk",
         "Another disk or volume starts at {path}.",
+    ),
+    (
+        "refusal_left_out",
+        "{path} does not count, so Gigas does not know what it holds. Count it again first.",
     ),
     (
         "refusal_unreadable",
@@ -401,14 +1174,46 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("refusal_missing", "It is no longer there."),
     (
+        "refusal_partial",
+        "The analysis was stopped before the end, so Gigas does not know all that it holds. Analyse again first.",
+    ),
+    (
         "refusal_changed",
-        "It has changed since the analysis. Choose “Analyse again”.",
+        "It has changed since the analysis. Read it again first.",
+    ),
+    (
+        "refusal_swapped",
+        "Something else took its place during the move. It is in the bin, where you can put it back.",
+    ),
+    (
+        "refusal_not_a_copy",
+        "Its content is no longer that of {path}.",
+    ),
+    (
+        "refusal_no_original",
+        "The copy to keep, {path}, changed or is gone.",
+    ),
+    (
+        "refusal_one_file",
+        "It is the same file as {path}, seen at another place: one does not go without the other. It is back in its place.",
+    ),
+    (
+        "refusal_both_gone",
+        "The copy to keep, {path}, disappeared during the move. This one is in the bin, and you can put it back.",
+    ),
+    (
+        "refusal_kept_for",
+        "It is the copy that stays in the place of {path}, or the folder around it.",
     ),
     (
         "refusal_not_a_cache",
-        "It no longer looks like a cache. Choose “Analyse again”.",
+        "It no longer looks like a cache, or git follows it. Read it again first.",
     ),
     ("refusal_in_use", "{program} is using it. Close it first."),
+    (
+        "refusal_building",
+        "A build works in it, or wrote in it less than 5 minutes ago. Five minutes after it ends, read it again.",
+    ),
     (
         "refusal_not_allowed",
         "You do not have the right to move it.",
@@ -437,6 +1242,14 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "Its old folder is now a link to another place. Take it out of the system's bin instead.",
     ),
     (
+        "put_back_other_disk",
+        "Its old place is on another disk. Take it out in your file manager.",
+    ),
+    (
+        "put_back_no_place",
+        "The bin does not say where it was, or names a place that is not on its disk. Take it out in your file manager.",
+    ),
+    (
         "put_back_use_system_bin",
         "On this system, open the bin to put it back.",
     ),
@@ -459,7 +1272,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("protection_desc", "Folders that never go to the bin."),
     (
         "protection_always",
-        "Always protected: your home folder itself, Colony folders, keys and keyrings, Lilypad vaults, restic backups, and Git repositories with work that is only on this computer.",
+        "Always protected: your home folder and the folders in it that programs expect, your own folders such as Documents (what they hold can go), Colony folders, keys and keyrings, browser profiles, Steam saves, the notes and settings of coding assistants, Lilypad vaults, restic backups, and Git repositories with work that is only on this computer.",
     ),
     (
         "protection_example",
@@ -469,6 +1282,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("protection_pick", "Choose a folder…"),
     ("protection_remove", "Remove"),
     ("protection_none", "Your list is empty."),
+    ("now_protected", "{entry} is now protected."),
     (
         "protection_entry_ignored",
         "This line of your list protects nothing: {entry}",
@@ -479,7 +1293,60 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("protection_lost_file", "The old file is kept here: {path}"),
     ("protection_complete", "My list is complete"),
+    ("preferences_cat_time", "Over time"),
+    (
+        "time_desc",
+        "What counts as growth, the daily measure, and the folders left out.",
+    ),
+    ("growth_title", "What has grown"),
+    ("growth_size", "Orange from"),
+    (
+        "growth_size_desc",
+        "What the folder took since the day it is compared with.",
+    ),
+    ("growth_percent", "And at least"),
+    ("growth_percent_desc", "As a part of its size."),
+    ("percent", "{n}%"),
+    ("daily_title", "The daily measure"),
+    ("daily_switch", "Measure every day"),
+    (
+        "daily_switch_desc",
+        "Reads the places below once a day, not on battery. It only adds their sizes to the history.",
+    ),
+    ("daily_kept", "Kept for the next time: {places}"),
+    ("daily_repair", "Repair"),
+    ("daily_also", "Also measure {path}"),
+    ("warn_switch", "Warn me"),
+    (
+        "warn_switch_desc",
+        "One notification a day at most, for little free space or a folder that took more than 20 GiB since the measure before.",
+    ),
+    ("warn_free", "Little free space"),
+    (
+        "warn_free_desc",
+        "Less than this. On a small disk, less than a fifth of it.",
+    ),
+    ("left_out_title", "Folders left out"),
+    (
+        "left_out_desc",
+        "No analysis reads them. One that you take off this list counts again in the next analysis.",
+    ),
+    (
+        "left_out_none",
+        "None. A right click on a part of the circle leaves it out.",
+    ),
+    (
+        "left_out_lost",
+        "Your list of folders left out was damaged, and a part of it is missing. Gigas reads those folders again. Complete the list, then confirm it in Preferences, Over time.",
+    ),
+    ("left_out_entry", "{path} ({size})"),
     ("preferences_section_shortcuts", "Keyboard shortcuts"),
+    ("preferences_section_drawing", "Drawing"),
+    (
+        "drawing_desc",
+        "If the window stays empty or shows errors, let the processor draw it from the next start of Gigas. It is slower on a large screen.",
+    ),
+    ("drawing_software", "Draw with the processor"),
     ("keys_arrows", "Arrows"),
     ("shortcut_arrows", "Move in the circle or the list"),
     ("keys_pages", "Page up / down"),
@@ -492,12 +1359,35 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("shortcut_enter", "Go into the chosen folder"),
     ("keys_backspace", "Backspace"),
     ("shortcut_backspace", "Go up"),
+    ("keys_walk", "Alt+Left, Alt+Right"),
+    (
+        "shortcut_walk",
+        "The view before, the view after, as the side buttons of a mouse",
+    ),
+    ("keys_find", "/, Ctrl+F"),
+    ("shortcut_find", "Find a name"),
+    ("keys_find_next", "Enter, Down, Up"),
+    ("shortcut_find_next", "The next one found, the one before"),
     ("keys_digits", "1 to 9"),
     ("shortcut_digits", "Choose by size, the largest first"),
     ("keys_space", "Space"),
     ("shortcut_space", "Tick a line"),
     ("keys_delete", "Delete"),
-    ("shortcut_delete", "Ask to move to the bin"),
+    (
+        "shortcut_delete",
+        "Put the chosen part with what waits for the bin",
+    ),
+    ("keys_drag", "Drag"),
+    ("shortcut_drag", "Take a part or a line to the bin"),
+    ("keys_drag_escape", "Esc while dragging"),
+    ("shortcut_drag_escape", "Leave it where it is"),
+    ("keys_menu", "Menu, Shift+F10"),
+    (
+        "shortcut_menu",
+        "What can be done with the chosen part, as a right click",
+    ),
+    ("keys_undo", "Ctrl+Z"),
+    ("shortcut_undo", "Put back what moved last"),
     ("keys_letters_list", "L"),
     ("shortcut_list", "Circle or list"),
     ("keys_letters_large", "F"),
@@ -506,6 +1396,15 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("shortcut_caches", "What can go"),
     ("keys_letters_bin", "B"),
     ("shortcut_bin", "The bin"),
+    ("keys_letters_time", "T"),
+    (
+        "shortcut_time",
+        "The handle of the curve, which goes back in time",
+    ),
+    ("keys_time_arrows", "Arrows, on the curve"),
+    ("shortcut_time_arrows", "Go to the analysis before or after"),
+    ("keys_time_escape", "Esc, in the past"),
+    ("shortcut_time_escape", "Back to today"),
     ("keys_open", "Ctrl+O"),
     (
         "shortcut_open",
@@ -515,6 +1414,16 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("shortcut_preferences", "Preferences"),
     ("keys_again", "F5"),
     ("shortcut_again", "Analyse again"),
+    ("keys_read_again", "Ctrl+R"),
+    (
+        "shortcut_read_again",
+        "Read the chosen folder again, or the one on screen",
+    ),
+    ("keys_parts", "Right, Left"),
+    (
+        "shortcut_parts",
+        "Show or hide the parts of a Rust build, in the list of what can go",
+    ),
     ("keys_escape", "Esc"),
     ("shortcut_escape", "Close or cancel"),
     ("preferences_section_language", "Language"),
