@@ -3,6 +3,7 @@
 
 use crate::engine::analysis::Report;
 use crate::engine::bin::Guard;
+use crate::engine::places::Places;
 use crate::engine::scan::{Mark, is_vault};
 use crate::engine::tree::{NodeId, Tree};
 use crate::i18n::t;
@@ -95,12 +96,14 @@ impl<'a> Rules<'a> {
             None => {
                 let around: Vec<_> = path.ancestors().skip(1).collect();
                 let mut around = around.into_iter().rev();
-                around.find_map(|folder| self.belongs_to(folder))
+                around.find_map(|folder| belongs_to(folder, &self.guard.places))
             }
         };
         let own = || {
-            self.belongs_to(&path).or_else(|| {
-                let is_personal = self.guard.places.personal.contains(&path);
+            belongs_to(&path, &self.guard.places).or_else(|| {
+                let Places { home, personal, .. } = &self.guard.places;
+                // A lone library there says nothing about the rest.
+                let is_personal = personal.contains(&path) || home.starts_with(&path);
                 (!is_personal && holds_a_library(tree, folder)).then_some(Stays::Program)
             })
         };
@@ -108,48 +111,51 @@ impl<'a> Rules<'a> {
         self.stays.insert(folder, stays);
         stays
     }
+}
 
-    fn belongs_to(&self, folder: &Path) -> Option<Stays> {
-        /// Where the system and its programs are.
-        const SYSTEM: [&str; 9] = [
-            "/usr",
-            "/opt",
-            "/etc",
-            "/var",
-            "/nix",
-            "/boot",
-            "/Applications",
-            "/Library",
-            "/System",
-        ];
-        /// The same on Windows, and what Python installs.
-        const NAMES: [&str; 6] = [
-            "Program Files",
-            "Program Files (x86)",
-            "ProgramData",
-            "Windows",
-            "AppData",
-            "site-packages",
-        ];
-        let places = &self.guard.places;
-        let name = folder.file_name().unwrap_or_default();
-        let is_hidden = name.as_encoded_bytes().starts_with(b".");
-        let of_programs = [&places.config, &places.data, &places.cache, &places.cargo];
-        if name == "steamapps" {
-            Some(Stays::Steam)
-        } else if of_programs.contains(&&folder.to_path_buf())
-            || is_hidden && folder.parent() == Some(&places.home)
-            || folder == places.home.join("Library")
-            || SYSTEM.iter().any(|system| folder == Path::new(system))
-            || NAMES.iter().any(|known| name == *known)
-        {
-            Some(Stays::Program)
-        } else {
-            // Some keep their settings in a repository that is the home folder.
-            let is_repository =
-                !places.home.starts_with(folder) && folder.join(".git").symlink_metadata().is_ok();
-            is_repository.then_some(Stays::Repository)
-        }
+/// Who a folder belongs to, when it is not the user.
+fn belongs_to(folder: &Path, places: &Places) -> Option<Stays> {
+    /// Where the system and its programs are.
+    const SYSTEM: [&str; 9] = [
+        "/usr",
+        "/opt",
+        "/etc",
+        "/var",
+        "/nix",
+        "/boot",
+        "/Applications",
+        "/Library",
+        "/System",
+    ];
+    /// The same on Windows, and what Python installs.
+    const NAMES: [&str; 6] = [
+        "Program Files",
+        "Program Files (x86)",
+        "ProgramData",
+        "Windows",
+        "AppData",
+        "site-packages",
+    ];
+    // Some systems keep the home folders in /var/home, and some people keep their
+    // settings in a repository that is the home folder.
+    if places.home.starts_with(folder) {
+        return None;
+    }
+    let name = folder.file_name().unwrap_or_default();
+    let is_hidden = name.as_encoded_bytes().starts_with(b".");
+    let of_programs = [&places.config, &places.data, &places.cache, &places.cargo];
+    if name == "steamapps" {
+        Some(Stays::Steam)
+    } else if of_programs.contains(&&folder.to_path_buf())
+        || is_hidden && folder.parent() == Some(&places.home)
+        || folder == places.home.join("Library")
+        || SYSTEM.iter().any(|system| folder == Path::new(system))
+        || NAMES.iter().any(|known| name == *known)
+    {
+        Some(Stays::Program)
+    } else {
+        let is_repository = folder.join(".git").symlink_metadata().is_ok();
+        is_repository.then_some(Stays::Repository)
     }
 }
 
@@ -187,4 +193,20 @@ fn holds_a_library(tree: &Tree, folder: NodeId) -> bool {
     };
     let mut inside = tree.children(folder).iter();
     inside.any(|child| !tree.node(*child).is_folder() && is_library(tree.name(*child)))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_folders_around_the_home_folder_say_nothing_about_it() {
+        let places = Places::below(Path::new("/var/home/ada"));
+        let of = |folder: &str| belongs_to(Path::new(folder), &places);
+        assert_eq!((of("/var"), of("/var/home/ada")), (None, None));
+        assert_eq!(of("/usr"), Some(Stays::Program));
+        assert_eq!(of("/var/home/ada/.config"), Some(Stays::Program));
+        assert_eq!(of("/var/home/ada/Films"), None);
+        assert_eq!(of("/mnt/Jeux/steamapps"), Some(Stays::Steam));
+    }
 }

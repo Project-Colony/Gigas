@@ -182,7 +182,11 @@ fn nobody_looks_where_copies_are_normal_or_locked() {
         "Images/project/node_modules/library",
         "Images/vault.lily",
         ".ssh/key",
-        ".cache/uv/archive",
+        if cfg!(windows) {
+            ".cache/uv/cache/archive"
+        } else {
+            ".cache/uv/archive"
+        },
     ] {
         write(&home.path(path), &same);
     }
@@ -213,6 +217,7 @@ fn the_files_of_programs_and_repositories_stay() {
     }
     write(&home.path("Images/Jeu/engine.DLL"), &content(8, 100_000));
     write(&home.path("Recus/libfoo.so.1"), &content(9, 100_000));
+    write(&home.path("libbar.so"), &content(9, 100_000));
     fs::create_dir_all(home.path("Images/work/.git")).unwrap();
 
     let found = home.search(&["Images", "Recus", ".local/share/app", ".jeu"]);
