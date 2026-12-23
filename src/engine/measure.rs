@@ -406,6 +406,8 @@ mod tests {
             ("warning", include_str!("warning.rs")),
         ];
         for (name, source) in modules {
+            // Git writes other line ends on Windows.
+            let source = source.replace('\r', "");
             let code = source.split("#[cfg(test)]\nmod tests").next().unwrap();
             let code = code.split("#[cfg(test)]\npub mod tests").next().unwrap();
             let is_code = |line: &&str| !line.trim_start().starts_with("//");

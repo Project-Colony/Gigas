@@ -33,11 +33,16 @@ pub fn find(
     node: NodeId,
     change: impl Fn(NodeId) -> Option<Change>,
 ) -> Option<Culprit> {
-    let gain = |node| gain(tree, node, change(node));
-    let whole = gain(node);
+    let whole = gain(tree, node, change(node));
     if whole == 0 {
         return None;
     }
+    // A new folder may have held a little less than 100 MiB before: it did not
+    // take more than what is around it, as far as anybody knows.
+    let gain = |node| match change(node) {
+        Some(Change::Appeared) => tree.node(node).size.min(whole),
+        change => gain(tree, node, change),
+    };
     let gains_in = |folder: NodeId| {
         let folders = tree.children(folder).iter().copied();
         let folders = folders.filter(|child| tree.node(*child).is_folder());
@@ -117,6 +122,20 @@ mod tests {
         assert_eq!(culprit(&many), Some(("b c d".into(), vec![40, 30, 20])));
         assert_eq!(culprit(&[("", 100)]), Some((String::new(), Vec::new())));
         assert_eq!(culprit(&[("", 0), ("a", 10)]), None);
+    }
+
+    #[test]
+    fn a_new_folder_did_not_take_more_than_the_one_it_is_in() {
+        let tree = nested(&[("a", 660 * MIB)]);
+        let a = tree.children(tree.root())[0];
+        let found = find(&tree, tree.root(), |node| {
+            Some(if node == a {
+                Change::Appeared
+            } else {
+                Change::Grown(550 * MIB)
+            })
+        });
+        assert_eq!(found, Some(Culprit::One(a, 550 * MIB)));
     }
 
     /// Something was thrown away next to it: it gained more than the whole.

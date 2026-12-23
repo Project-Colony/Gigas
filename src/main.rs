@@ -11,7 +11,6 @@ mod screens;
 mod ui;
 mod wording;
 
-use i18n::t_with;
 use std::process::ExitCode;
 
 /// The program's name: a proper noun, the same in every language, and the
@@ -32,7 +31,7 @@ fn main() -> ExitCode {
     // The window library would stop with a stack trace.
     #[cfg(target_os = "linux")]
     if !has_display() {
-        eprintln!("{}", t_with("no_display", &[("name", NAME)]));
+        eprintln!("{}", i18n::t_with("no_display", &[("name", NAME)]));
         return ExitCode::FAILURE;
     }
     without_opengl();
