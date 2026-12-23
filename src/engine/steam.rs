@@ -4,10 +4,13 @@
 use super::places::{Places, real};
 use super::scan::{Mark, Scan};
 use super::storage::open_normal;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+
+/// The letters of a name that are kept. Anybody can write one of these files.
+const LONGEST: usize = 120;
 
 /// The folders of Steam where each game has its number for a name.
 const SHADERS: &str = "shadercache";
@@ -29,27 +32,32 @@ pub enum About {
 }
 
 impl Steam {
-    /// Every library that Steam lists, and those that the analysis met.
+    /// Every library that Steam lists, then those that the analysis met: an old copy
+    /// somewhere does not give another name to a game.
     pub fn of(scan: &Scan, places: &Places) -> Self {
-        let mut libraries: BTreeSet<PathBuf> = BTreeSet::new();
+        let mut listed = Vec::new();
         for steam in installations(places) {
             let list = steam.join("steamapps/libraryfolders.vdf");
-            let listed = read(&list).map(|text| libraries_in(&text));
-            let own = std::iter::once(steam).chain(listed.unwrap_or_default());
-            libraries.extend(own.map(|library| library.join("steamapps")));
+            let others = read(&list).map(|text| libraries_in(&text));
+            let own = std::iter::once(steam).chain(others.unwrap_or_default());
+            listed.extend(own.map(|library| library.join("steamapps")));
         }
+        let mut met = BTreeSet::new();
         for (mark, node) in &scan.marks {
             if matches!(mark, Mark::SteamShaders | Mark::SteamPrefixes)
                 && let Some(library) = scan.tree.parent(*node)
                 && scan.tree.name(library) == "steamapps"
             {
-                libraries.insert(scan.tree.path(library));
+                met.insert(scan.tree.path(library));
             }
         }
         let mut found = Self::default();
-        for library in libraries {
+        let mut read = HashSet::new();
+        for library in listed.into_iter().chain(met) {
             // An analysis gives real paths, and `~/.steam` is made of links.
-            if let Ok(library) = real(&library) {
+            if let Ok(library) = real(&library)
+                && read.insert(library.clone())
+            {
                 found.add(&library);
             }
         }
@@ -78,7 +86,8 @@ impl Steam {
                 continue;
             };
             if let Some(name) = value("name").filter(|name| !name.trim().is_empty()) {
-                self.names.insert(number, name.trim().to_string());
+                let name = name.trim().chars().take(LONGEST).collect();
+                self.names.entry(number).or_insert(name);
             }
             // A name, and never a way out of the library.
             let folder = value("installdir").map(Path::new);
@@ -86,7 +95,8 @@ impl Steam {
                 && let Some(folder) = folder.file_name()
             {
                 self.games
-                    .insert(library.join("common").join(folder), number);
+                    .entry(library.join("common").join(folder))
+                    .or_insert(number);
             }
         }
     }
@@ -253,6 +263,15 @@ pub mod tests {
         for other in ["common/570", "compatdata/570/570", "compatdata/pfx"] {
             assert_eq!(Steam::about(&games.join(other)), None, "{other}");
         }
+
+        // A folder that only looks like a library gives no other name to a game.
+        let copy = library(&home.join("copy"));
+        let another = format!("\"appid\" \"570\" \"name\" \"{}\"", "x".repeat(5000));
+        fs::write(copy.join("appmanifest_570.acf"), &another).unwrap();
+        let found = Steam::of(&scan(&home), &Places::below(&home));
+        assert_eq!(found.name(570), Some("Dota 2"));
+        let alone = Steam::of(&scan(&home), &Places::below(&top.join("nobody")));
+        assert_eq!(alone.name(570).unwrap().len(), LONGEST);
 
         // An old copy that no Steam lists is known from the analysis.
         let elsewhere = Places::below(&top.join("nobody"));
