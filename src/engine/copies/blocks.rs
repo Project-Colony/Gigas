@@ -1,30 +1,35 @@
 //! Which files of a group already use the same blocks of the disk.
 
+use super::Disk;
 use std::path::Path;
 
-/// A number for each path: files with the same number use the same blocks from the
-/// first byte to the last. Where the system does not tell, all of them differ.
-pub fn numbers<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<usize> {
-    let mut known: Vec<Option<Vec<Piece>>> = Vec::new();
-    let paths = paths.into_iter();
-    paths
-        .map(|path| {
-            let pieces = pieces(path);
-            let same = pieces.as_ref().and_then(|own| {
-                let mut known = known.iter();
-                known.position(|other| other.as_ref().is_some_and(|other| are_same(own, other)))
-            });
-            same.unwrap_or_else(|| {
-                known.push(pieces);
-                known.len() - 1
-            })
+/// A number for each file, from its disk and its pieces: those with the same number use
+/// the same blocks from the first byte to the last. Where the system does not tell, all
+/// of them differ.
+pub fn numbers<'a>(files: impl IntoIterator<Item = (&'a Disk, Option<Vec<Piece>>)>) -> Vec<usize> {
+    let mut known: Vec<(&Disk, Option<Vec<Piece>>)> = Vec::new();
+    let number = |(disk, pieces): (&'a Disk, Option<Vec<Piece>>)| {
+        let same = pieces.as_ref().and_then(|own| {
+            // A place only means something on its disk: a disk that was copied whole has
+            // its files at the same places.
+            let is_same = |(on, other): &(&Disk, Option<Vec<Piece>>)| {
+                *on == disk
+                    && disk.name.is_some()
+                    && other.as_ref().is_some_and(|other| are_same(own, other))
+            };
+            known.iter().position(is_same)
+        });
+        same.unwrap_or_else(|| {
+            known.push((disk, pieces));
+            known.len() - 1
         })
-        .collect()
+    };
+    files.into_iter().map(number).collect()
 }
 
 /// A part of a file in one piece on the disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Piece {
+pub struct Piece {
     /// Where it is in the file.
     start: u64,
     length: u64,
@@ -63,14 +68,14 @@ fn are_same(one: &[Piece], other: &[Piece]) -> bool {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn pieces(_: &Path) -> Option<Vec<Piece>> {
+pub fn pieces(_: &Path) -> Option<Vec<Piece>> {
     None
 }
 
 /// The kernel gives them without reading the file. `None` when one has no place of
 /// its own: a tiny file, or a disk that does not say.
 #[cfg(target_os = "linux")]
-fn pieces(path: &Path) -> Option<Vec<Piece>> {
+pub fn pieces(path: &Path) -> Option<Vec<Piece>> {
     use fiemap::{Fiemap, FiemapExtentFlags as Is, FiemapFlags};
     let file = crate::engine::storage::open_normal(path).ok()?;
     // What was just written has no place yet: it gets one first.
@@ -117,6 +122,25 @@ mod tests {
         for other in [&whole[..1], &moved, &hole] {
             assert!(!are_same(&whole, other) && !are_same(other, &whole));
         }
+    }
+
+    #[test]
+    fn the_same_place_on_two_disks_is_not_the_same_place() {
+        let disk = |name: &str| Disk {
+            name: Some(name.into()),
+            format: "btrfs".into(),
+        };
+        let (one, copied) = (disk("0:30"), disk("0:41"));
+        let pieces = || Some(vec![piece(0, 100, 5000)]);
+        let files = [
+            (&one, pieces()),
+            (&copied, pieces()),
+            (&one, pieces()),
+            (&copied, pieces()),
+            (&one, None),
+            (&one, None),
+        ];
+        assert_eq!(numbers(files), [0, 1, 0, 1, 2, 3]);
     }
 
     #[test]

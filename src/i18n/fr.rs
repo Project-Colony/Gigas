@@ -411,7 +411,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("copies_back", "Revenir aux résultats"),
     (
         "copies_not_there",
-        "Gigas ne regarde pas dans les dossiers protégés, les caches connus, les dépôts .git et les préfixes Windows.",
+        "Gigas ne regarde pas dans les dossiers protégés, les caches connus, les dépôts .git et les préfixes Windows. Le dossier personnel et les disques entiers ne sont pas dans la liste\u{a0}: les programmes y ont des milliers de fichiers identiques.",
     ),
     ("copies_place_inside", "avec le dossier qui le contient"),
     ("copies_place_locked", "protégé, Gigas n’y cherche pas"),
@@ -537,8 +537,22 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("size_and_original", "{size}, copie de {path}"),
     (
         "copies_free",
-        "À la corbeille, elles rendent {size} au plus. Gigas compare encore une fois avant de déplacer.",
+        "Jusqu’à {size} reviendront quand la corbeille sera vidée.",
     ),
+    (
+        "copies_free_nothing",
+        "Rien ne reviendra\u{a0}: une copie qui reste utilise les mêmes blocs du disque.",
+    ),
+    (
+        "copies_go_one",
+        "La copie cochée attendra d’abord à côté de la corbeille.",
+    ),
+    (
+        "copies_go_many",
+        "Les {n} copies cochées attendront d’abord à côté de la corbeille.",
+    ),
+    ("copies_tick_others", "Cocher toutes les autres"),
+    ("copies_untick", "Tout décocher"),
     (
         "copies_tick",
         "Ou cochez les copies dont vous n’avez plus besoin. Celle qui porte l’étoile reste.",
@@ -546,6 +560,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "copies_none_goes",
         "Aucune des autres copies ne peut aller à la corbeille.",
+    ),
+    (
+        "copies_none_goes_yet",
+        "Aucune des autres copies ne peut aller à la corbeille. Gardez-en une qui porte le cadenas pour libérer celle-ci.",
     ),
     ("copies_oldest", "C’est la plus ancienne."),
     ("copies_kept", "À garder"),
@@ -573,7 +591,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "copy_stays_program",
-        "Un programme en a besoin à cet endroit.",
+        "Elle est dans le dossier d’un programme.",
     ),
     ("copy_stays_repository", "Elle est dans un dépôt Git."),
     ("copy_stays_names", "Ses autres noms gardent la place."),
@@ -772,6 +790,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("move_short", "Mettre à la corbeille"),
     ("moving_title", "Vers la corbeille…"),
     ("moving", "{done} sur {total}"),
+    (
+        "comparing",
+        "Chaque copie est d’abord comparée en entier avec celle qui reste\u{a0}: {read} lus sur {all}.",
+    ),
+    ("handled", "Éléments traités\u{a0}: {done} sur {total}."),
     ("stop", "Arrêter"),
     ("moved_title_one", "{n} élément est dans la corbeille"),
     ("moved_title_many", "{n} éléments sont dans la corbeille"),
@@ -1269,6 +1292,14 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "refusal_no_original",
         "La copie à garder, {path}, a changé ou n’est plus là.",
+    ),
+    (
+        "refusal_one_file",
+        "C’est le même fichier que {path}, vu à un autre endroit\u{a0}: l’un ne part pas sans l’autre. Il est revenu à sa place.",
+    ),
+    (
+        "refusal_both_gone",
+        "La copie à garder, {path}, a disparu pendant le déplacement. Celle-ci est dans la corbeille, d’où vous pouvez la remettre.",
     ),
     (
         "refusal_kept_for",

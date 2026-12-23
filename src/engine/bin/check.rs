@@ -60,13 +60,24 @@ impl Original {
         self.stamp.identity
     }
 
-    /// Compares both files from the first byte to the last.
-    pub fn compare(&self, copy: &Path, cancelled: &AtomicBool) -> Result<(), Refusal> {
+    /// What there is to read to compare a copy with it.
+    pub fn bytes_to_compare(&self) -> u64 {
+        2 * self.stamp.length
+    }
+
+    /// Compares both files from the first byte to the last. `tell` gets the bytes that
+    /// were read.
+    pub fn compare(
+        &self,
+        copy: &Path,
+        cancelled: &AtomicBool,
+        tell: &mut dyn FnMut(u64),
+    ) -> Result<(), Refusal> {
         self.is_there(copy)?;
         let unreadable = |path: &Path| Refusal::Unreadable(path.to_path_buf());
         let own = open_normal(copy).map_err(|_| unreadable(copy))?;
         let original = open_normal(&self.path).map_err(|_| unreadable(&self.path))?;
-        match compare::are_same(own, original, cancelled) {
+        match compare::are_same(own, original, cancelled, tell) {
             // It could have been written in meanwhile.
             Ok(Some(true)) => self.is_there(copy),
             Ok(Some(false)) => Err(Refusal::NotACopy(self.path.clone())),

@@ -46,6 +46,8 @@ pub enum Ask {
     Keep(PathBuf),
     /// A file that goes to the bin.
     Tick(PathBuf),
+    /// All those of the group that can go, or none.
+    TickOthers,
     Share,
     StopSharing,
     SetAside,
@@ -108,6 +110,8 @@ pub struct Results {
     pub returned: u64,
     /// The files, and the folders around them.
     around: HashSet<NodeId>,
+    /// The same for the open group.
+    around_open: HashSet<NodeId>,
     pub weight: Weight,
 }
 
@@ -172,9 +176,25 @@ impl Results {
         }
     }
 
-    /// Whether `node` is one of the files, or holds one.
+    /// Whether `node` is one of the files on screen, or holds one.
     pub fn is_about(&self, node: NodeId) -> bool {
-        self.around.contains(&node)
+        match self.open {
+            Some(_) => self.around_open.contains(&node),
+            None => self.around.contains(&node),
+        }
+    }
+
+    /// Opens the group with this number.
+    fn enter(&mut self, tree: &Tree, number: u32) {
+        self.open = Some(number);
+        self.leaving.clear();
+        self.look_around_open(tree);
+    }
+
+    fn look_around_open(&mut self, tree: &Tree) {
+        let group = self.open.and_then(|open| self.group(open));
+        let twins = group.into_iter().flat_map(|group| &group.twins);
+        self.around_open = around(tree, twins);
     }
 
     /// Forgets the files that `is_gone` accepts, and the groups that are none any more.
@@ -187,28 +207,39 @@ impl Results {
         let paths: HashSet<_> = twins.clone().map(|twin| &twin.path).collect();
         self.leaving.retain(|path| paths.contains(path));
         self.troubles.retain(|path, _| paths.contains(path));
-        self.around.clear();
-        for node in twins.filter_map(|twin| twin.node) {
-            for one in std::iter::once(node).chain(tree.ancestors(node)) {
-                if !self.around.insert(one) {
-                    break;
-                }
-            }
-        }
+        self.around = around(tree, twins);
+        self.look_around_open(tree);
         self.weigh();
     }
 
-    /// Finds the files in a new tree. Those that it does not have are gone.
+    /// Finds the files in a new tree. Those that it does not have are gone, and those that
+    /// have another length or date are not what was compared any more.
     fn follow(&mut self, tree: &Tree) {
         let groups = &mut self.found.groups;
         let twins = groups.iter_mut().flat_map(|group| &mut group.twins);
         let mut twins: Vec<_> = twins.collect();
         let nodes = tree.find_each(twins.iter().map(|twin| twin.path.as_path()));
         for (twin, node) in twins.iter_mut().zip(nodes) {
-            twin.node = node;
+            let sealed = node.map(|node| (node, tree.node(node).seal));
+            let sealed = sealed.filter(|(_, seal)| twin.is_sealed(*seal));
+            twin.node = sealed.map(|(node, _)| node);
+            twin.seal = sealed.map_or(twin.seal, |(_, seal)| seal);
         }
         self.forget(tree, |twin| twin.node.is_none());
     }
+}
+
+/// The files, and the folders around them.
+fn around<'a>(tree: &Tree, twins: impl Iterator<Item = &'a Twin>) -> HashSet<NodeId> {
+    let mut around = HashSet::new();
+    for node in twins.filter_map(|twin| twin.node) {
+        for one in std::iter::once(node).chain(tree.ancestors(node)) {
+            if !around.insert(one) {
+                break;
+            }
+        }
+    }
+    around
 }
 
 impl Copies {
@@ -402,7 +433,7 @@ impl App {
                 self.go_to_line(0);
             }
             Ask::Point(number) => return self.point_at_group(number),
-            Ask::OpenGroup(number) => self.open_group(number),
+            Ask::OpenGroup(number) => return self.open_group(number),
             Ask::CloseGroup => return self.close_group(),
             Ask::TickGroup(number) => {
                 if let Some(results) = self.results_mut()
@@ -442,6 +473,7 @@ impl App {
                 }
             }
             Ask::Tick(path) => self.tick_copy(path),
+            Ask::TickOthers => self.tick_others(),
             Ask::Share => return self.share_copies(),
             Ask::StopSharing => {
                 if let Some(sharing) = self.results_mut().and_then(|one| one.sharing.as_ref()) {
@@ -520,8 +552,7 @@ impl App {
     fn point_at_group(&mut self, number: u32) -> Task<Message> {
         let line = self.line_of(number);
         if line.is_some_and(|line| matches!(self.side, Side::Copies(own) if own == line)) {
-            self.open_group(number);
-            return Task::none();
+            return self.open_group(number);
         }
         self.point_at(line)
     }
@@ -555,24 +586,28 @@ impl App {
         self.point_at(line)
     }
 
-    /// Lists the files of a group. The circle goes to a folder that holds them all.
-    fn open_group(&mut self, number: u32) {
+    /// Lists the files of a group, on the line of the one that stays: Enter there changes
+    /// nothing. The circle goes to a folder that holds them all.
+    fn open_group(&mut self, number: u32) -> Task<Message> {
         let Screen::Ready(explorer) = &mut self.screen else {
-            return;
+            return Task::none();
         };
+        let report = explorer.shared_report();
         let Some(results) = &mut explorer.copies.results else {
-            return;
+            return Task::none();
         };
         let Some(group) = results.group(number) else {
-            return;
+            return Task::none();
         };
         let nodes: Vec<_> = group.twins.iter().filter_map(|twin| twin.node).collect();
-        results.open = Some(number);
-        results.leaving.clear();
+        let kept = group.kept;
+        results.enter(&report.scan.tree, number);
+        drop(report);
         if explorer.stage == Stage::Circle {
             explorer.show_all_of(&nodes);
         }
         self.go_to_line(0);
+        self.point_at(Some(kept))
     }
 
     /// Back to the list, on the line of the group. False when none is open.
@@ -681,18 +716,42 @@ impl App {
         }
     }
 
-    fn tick_copy(&mut self, path: PathBuf) {
-        let is_waiting = self.waiting.holding(&path).is_some();
-        let Some(results) = self.results_mut() else {
-            return;
+    /// The files of a group that can still go to the bin.
+    pub fn free_to_go<'a>(&self, group: &'a Group) -> impl Iterator<Item = &'a Twin> {
+        let twins = group.others().filter(|twin| twin.stays.is_none());
+        twins.filter(|twin| self.waiting.holding(&twin.path).is_none())
+    }
+
+    fn free_paths(&self) -> HashSet<PathBuf> {
+        let page = match &self.screen {
+            Screen::Ready(explorer) => explorer.copies.page(),
+            _ => return HashSet::new(),
         };
-        let group = results.open.and_then(|open| results.group(open));
-        let can = group.is_some_and(|group| {
-            let twin = group.twins.iter().find(|twin| twin.path == path);
-            twin.is_some_and(|twin| twin.stays.is_none() && twin.path != group.kept().path)
-        });
-        if can && !is_waiting && !results.leaving.remove(&path) {
+        match page {
+            Page::Group(_, group) => self.free_to_go(group).map(|twin| twin.path.clone()),
+            _ => return HashSet::new(),
+        }
+        .collect()
+    }
+
+    fn tick_copy(&mut self, path: PathBuf) {
+        let can = self.free_paths().contains(&path);
+        if let Some(results) = self.results_mut()
+            && can
+            && !results.leaving.remove(&path)
+        {
             results.leaving.insert(path);
+        }
+    }
+
+    fn tick_others(&mut self) {
+        let all = self.free_paths();
+        if let Some(results) = self.results_mut() {
+            results.leaving = if results.leaving == all {
+                HashSet::new()
+            } else {
+                all
+            };
         }
     }
 
@@ -794,9 +853,9 @@ impl App {
             path: kept.path.clone(),
             stamp: kept.stamp.clone(),
         };
-        let leaving = group.twins.iter().filter(|twin| {
-            results.leaving.contains(&twin.path) && twin.path != kept.path && twin.stays.is_none()
-        });
+        let leaving = group.others();
+        let leaving =
+            leaving.filter(|twin| results.leaving.contains(&twin.path) && twin.stays.is_none());
         let items: Vec<_> = leaving
             .filter_map(|twin| {
                 let node = twin.node?;
@@ -811,7 +870,30 @@ impl App {
         if let Some(refused) = refused {
             return self.tell(refused);
         }
-        self.close_group()
+        match self.next_to_sort() {
+            Some(next) => self.open_group(next),
+            None => self.close_group(),
+        }
+    }
+
+    pub fn copies_that_wait(&self) -> u64 {
+        let items = self.waiting.items().iter();
+        let copies = items.filter(|item| item.candidate.copy_of.is_some());
+        copies.count() as u64
+    }
+
+    /// The group after the open one that takes space for nothing and has a file that can
+    /// go.
+    fn next_to_sort(&self) -> Option<u32> {
+        let Screen::Ready(explorer) = &self.screen else {
+            return None;
+        };
+        let results = explorer.copies.results.as_ref()?;
+        let mut groups = results.found.groups.iter();
+        groups.find(|group| Some(group.number) == results.open)?;
+        let next =
+            groups.find(|group| !group.is_shared() && self.free_to_go(group).next().is_some());
+        next.map(|group| group.number)
     }
 
     /// Why a part cannot wait next to the bin: a copy that waits needs it.

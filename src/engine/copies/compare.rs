@@ -49,13 +49,18 @@ impl Stamp {
     }
 }
 
-/// Whether both files hold the same bytes. `None` when it was stopped.
+/// Whether both files hold the same bytes. `None` when it was stopped. `tell` gets how
+/// many bytes of the two were read.
 pub fn are_same(
     mut one: impl Read,
     mut other: impl Read,
     cancelled: &AtomicBool,
+    tell: &mut dyn FnMut(u64),
 ) -> io::Result<Option<bool>> {
+    /// A disk that turns goes from one file to the other for each piece.
+    const PIECE: usize = 16 << 20;
     let (mut left, mut right) = (vec![0; PIECE], vec![0; PIECE]);
+    let mut done = 0;
     loop {
         if cancelled.load(Ordering::Relaxed) {
             return Ok(None);
@@ -64,6 +69,8 @@ pub fn are_same(
         if fill(&mut other, &mut right)? != read || left[..read] != right[..read] {
             return Ok(Some(false));
         }
+        done += 2 * read as u64;
+        tell(done);
         if read < PIECE {
             return Ok(Some(true));
         }

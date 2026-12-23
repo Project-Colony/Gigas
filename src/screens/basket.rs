@@ -5,7 +5,7 @@ use crate::app::basket::{Basket, DEAF, Item, Phase, Shared, State};
 use crate::app::{App, CANCEL, Message, NAME_FIELD, SIDE};
 use crate::engine::bin::{CAN_PUT_BACK, Ignored, Naming};
 use crate::i18n::{t, t_with};
-use crate::screens::{short_path, with_short_paths};
+use crate::screens::{copies, short_path, with_short_paths};
 use crate::ui::Look;
 use crate::ui::controls::{bold, field, link, outline, pill, pill_not_yet, scroll, words};
 use crate::ui::fit::measure;
@@ -46,7 +46,12 @@ pub fn view<'a>(app: &App, basket: &'a Basket, look: &Look, size: Size) -> Eleme
     let summary = words(look, summary(basket), 13.0, look.muted);
     // Always there, even empty: the buttons under it keep the keyboard only as long
     // as they keep their rank.
-    let back = space_back(basket, look).unwrap_or_else(|| space().into());
+    let back = match (basket.phase, basket.compared) {
+        (Phase::Moving, Some((read, all))) => {
+            copies::bar(look, (read as f64 / all.max(1) as f64) as f32)
+        }
+        _ => space_back(basket, look).unwrap_or_else(|| space().into()),
+    };
     let page = if is_low {
         // The list has to be seen: the rest scrolls with it, after the names to
         // write.
@@ -91,7 +96,14 @@ fn summary(basket: &Basket) -> String {
             let (files, size) = (wording::count("files", files), wording::size(basket.gain));
             t_with("frees_at_most", &[("files", &files), ("size", &size)]) + &stay
         }
-        Phase::Moving => step("moving"),
+        Phase::Moving => match basket.compared {
+            Some((read, all)) => {
+                let (read, all) = (wording::size(read), wording::size(all));
+                let compared = t_with("comparing", &[("read", &read), ("all", &all)]);
+                format!("{compared} {}", step("handled"))
+            }
+            None => step("moving"),
+        },
         Phase::Done => t("moved_after").to_string() + &stay,
     }
 }

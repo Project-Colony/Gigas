@@ -6,7 +6,7 @@
 use super::again::ToRead;
 use super::basket::{Shared, State};
 use super::copies::{Ask, Copies};
-use super::copies_tests::{found as copies_found, on_the_line_of};
+use super::copies_tests::{found as copies_found, on_the_line_of, one_large_group};
 use super::demo::{self, HOME, app, app_with, report, with_globals};
 use super::explorer::{Explorer, Filter, Stage, Step};
 use super::{App, Message, Notice, Reading, Screen, Side, live};
@@ -1258,7 +1258,8 @@ fn shots_of_the_copies() {
         still(&group("ext4", 1), "copies-pair-ext4");
         still(&group("btrfs", 6), "copies-pair-shared");
         still(&group("btrfs", 4), "copies-pair-of-a-program");
-        let leave = |path: &str| Ask::Tick(PathBuf::from(HOME).join(path));
+        let home = |path: &str| PathBuf::from(HOME).join(path);
+        let leave = |path: &str| Ask::Tick(home(path));
         let leaving = || {
             let two = [COPY_DOWNLOADED, COPY_OF_FILMS].map(leave);
             ask(group("btrfs", 0), two)
@@ -1266,7 +1267,15 @@ fn shots_of_the_copies() {
         still(&leaving(), "copies-group-ticked");
         still(&sized(leaving(), 400.0, 640.0), "copies-group-400x640");
         still(&group("btrfs", 2), "copies-group-of-five");
+        still(&one_large_group(300), "copies-group-300");
+        let locked = ask(group("btrfs", 4), [Ask::Keep(home(COPY_OF_A_GAME))]);
+        still(&locked, "copies-none-goes");
+        still(&sized(locked, 400.0, 640.0), "copies-none-goes-400x640");
+        let one = ask(group("btrfs", 4), [Ask::Tick(home(COPY_OF_A_GAME))]);
+        still(&one, "copies-one-ticked");
         let waiting = ask(leaving(), [Ask::SetAside]);
+        still(&waiting, "copies-next-group");
+        let waiting = ask(waiting, [Ask::CloseGroup]);
         still(&waiting, "copies-wait");
         let list = with(waiting, [Message::ShowBin]);
         still(&list, "copies-waiting-list");
@@ -1278,6 +1287,13 @@ fn shots_of_the_copies() {
             asked = with(asked, answers.collect::<Vec<_>>());
         }
         still(&asked, "copies-confirmation");
+        if let Side::Basket(basket) = &mut asked.side {
+            basket.send();
+            let (_, all) = basket.compared.unwrap();
+            basket.compared = Some((all / 3, all));
+        }
+        still(&asked, "copies-comparing");
+        still(&sized(asked, 400.0, 640.0), "copies-comparing-400x640");
         let mut sharing = ask(copies_found("btrfs"), [Ask::TickGroup(0), Ask::Share]);
         let number = sharing.number;
         let half = copies_share::Event::Progress {
@@ -1333,4 +1349,5 @@ fn shots_of_the_copies() {
 }
 
 const COPY_DOWNLOADED: &str = "Téléchargements/mariage (1).mkv";
+const COPY_OF_A_GAME: &str = "Téléchargements/textures.bsa";
 const COPY_OF_FILMS: &str = "Vidéos/mariage.mkv";

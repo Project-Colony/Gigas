@@ -1,7 +1,7 @@
 //! What was asked to go to the bin, from the check to the result.
 
 use crate::engine::bin::emptying::Returned;
-use crate::engine::bin::{Candidate, Entry, Refusal, Review};
+use crate::engine::bin::{Candidate, Entry, Original, Refusal, Review};
 use crate::engine::tree::NodeId;
 use crate::wording;
 use std::path::PathBuf;
@@ -108,6 +108,9 @@ pub struct Basket {
     pub ready_at: Option<Instant>,
     /// The items being moved, in the order they were sent.
     sent: Vec<usize>,
+    /// The bytes that were read to compare the copies, and all there are. `None` when no
+    /// copy goes.
+    pub compared: Option<(u64, u64)>,
     pub cancelled: Arc<AtomicBool>,
 }
 
@@ -136,6 +139,7 @@ impl Basket {
             asked_at: Instant::now(),
             ready_at: None,
             sent: Vec::new(),
+            compared: None,
             cancelled: Arc::default(),
         }
     }
@@ -187,6 +191,10 @@ impl Basket {
         self.sent = (0..self.items.len())
             .filter(|index| self.items[*index].is_accepted())
             .collect();
+        let copies = self.sent.iter().map(|index| &self.items[*index].candidate);
+        let copies = copies.filter_map(|copy| copy.copy_of.as_ref());
+        let bytes = copies.map(Original::bytes_to_compare).sum();
+        self.compared = (bytes > 0).then_some((0, bytes));
         self.sent
             .iter()
             .map(|index| {

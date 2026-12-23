@@ -15,6 +15,7 @@ pub mod tests;
 pub use compare::Stamp;
 pub use rules::Stays;
 
+use super::scan::seal_of_file;
 use super::tree::NodeId;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -28,6 +29,8 @@ pub struct Twin {
     pub node: Option<NodeId>,
     /// What it was when it was read.
     pub stamp: Stamp,
+    /// The seal of its node then. The analysis can be older than the search.
+    pub seal: u64,
     /// The space it takes when it shares nothing.
     pub taken: u64,
     pub disk: Disk,
@@ -45,6 +48,16 @@ pub struct Disk {
     pub name: Option<String>,
     /// `btrfs`, `ext4`.
     pub format: String,
+}
+
+impl Twin {
+    /// Whether an analysis with this seal saw the file that was compared.
+    pub fn is_sealed(&self, seal: u64) -> bool {
+        let name = self.path.file_name().unwrap_or_default();
+        let own = self.stamp.modified;
+        let own = own.map(|date| seal_of_file(name, self.stamp.length, date));
+        seal == self.seal || own == Some(seal)
+    }
 }
 
 impl Disk {
@@ -81,6 +94,14 @@ impl Group {
 
     pub fn kept(&self) -> &Twin {
         &self.twins[self.kept]
+    }
+
+    /// All but the one that stays.
+    pub fn others(&self) -> impl Iterator<Item = &Twin> {
+        let twins = self.twins.iter().enumerate();
+        twins
+            .filter(|(index, _)| *index != self.kept)
+            .map(|(_, twin)| twin)
     }
 
     /// Those that can use the blocks of the kept one and do not yet.
@@ -148,11 +169,13 @@ fn space_of<'a>(twins: impl Iterator<Item = &'a Twin>) -> u64 {
     sizes.values().sum()
 }
 
-/// The oldest one that is not in the downloads, then the one with the shortest way.
+/// One that cannot go anyway, so that the others can. Then the oldest one that is not in
+/// the downloads, then the one with the shortest way.
 fn proposed(twins: &[Twin]) -> usize {
     let order = |twin: &Twin| {
         let depth = twin.path.components().count();
-        (twin.is_downloaded, twin.stamp.modified, depth)
+        let (is_free, modified) = (twin.stays.is_none(), twin.stamp.modified);
+        (is_free, twin.is_downloaded, modified, depth)
     };
     let indices = 0..twins.len();
     indices

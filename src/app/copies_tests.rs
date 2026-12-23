@@ -408,16 +408,182 @@ fn a_real_copy_waits_with_the_file_that_stays() {
         // Reading a folder again keeps the results, and what waits is still a copy.
         run(&mut app, Message::ReadAgain(vec![home.join("project")]));
         assert_eq!(view(&app).copies.results().unwrap().found.groups.len(), 1);
-        fs::write(&kept, b"something else").unwrap();
+        fs::write(&kept, content(2, 5 << 20)).unwrap();
         run(&mut app, Message::AskToMove);
         assert_eq!(accepted(&app), 0, "the other file is not the same any more");
         send(&mut app, Message::CloseSide);
 
-        // One of the two is gone: nothing is double.
-        fs::remove_file(&kept).unwrap();
-        let around = kept.parent().unwrap().to_path_buf();
-        run(&mut app, Message::ReadAgain(vec![around]));
-        assert!(view(&app).copies.results().unwrap().found.groups.is_empty());
+        // A new analysis sees it too: nothing is double any more.
+        run(&mut app, Message::AnalyseAgain);
+        let results = view(&app).copies.results().unwrap();
+        assert!(results.found.groups.is_empty());
+        assert_eq!(results.weight, Default::default());
+    });
+}
+
+/// Of three files, one is written again and one goes. The file that nobody read again
+/// since the search stays what the search saw, though the analysis is older.
+#[test]
+fn a_reading_keeps_only_the_files_that_were_compared() {
+    with_globals(|| {
+        let folder = Folder::new("app-copies-changed");
+        let mut app = real_app(&folder);
+        let home = folder.0.canonicalize().unwrap().join("home");
+        let film = content(1, 3 << 20);
+        let places = ["project/film", "project/deep/film", "other/film"];
+        for place in places {
+            fs::write(home.join(place), content(3, 3 << 20)).unwrap();
+        }
+        run(&mut app, Message::AnalyseAgain);
+        for place in places {
+            fs::write(home.join(place), &film).unwrap();
+        }
+        run(&mut app, Message::Copies(Ask::Open));
+        for place in ["project", "other"] {
+            run(&mut app, Message::Copies(Ask::Folder(home.join(place))));
+        }
+        run(&mut app, Message::Copies(Ask::Search));
+        let twins = |app: &App| {
+            let groups = &view(app).copies.results().unwrap().found.groups;
+            groups.iter().map(|group| group.twins.len()).sum::<usize>()
+        };
+        assert_eq!(twins(&app), 3);
+        // The date alone, as after a save of the same text.
+        let file = fs::File::options().write(true).open(home.join(places[1]));
+        file.unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        run(&mut app, Message::ReadAgain(vec![home.join("project")]));
+        assert_eq!(twins(&app), 2);
+        fs::remove_file(home.join(places[0])).unwrap();
+        run(&mut app, Message::ReadAgain(vec![home.join("project")]));
+        assert_eq!(twins(&app), 0);
+    });
+}
+
+/// 300 copies are one click, and the next group follows.
+#[test]
+fn the_others_are_ticked_together_and_the_next_group_comes() {
+    with_globals(|| {
+        let mut app = found("btrfs");
+        ask(&mut app, Ask::OpenGroup(0));
+        let kept = group(&app).1;
+        let files = group(&app).0;
+        assert_eq!(files[line(&app)], kept, "Enter changes nothing here");
+        named(&mut app, Named::Enter);
+        assert_eq!(group(&app).1, kept);
+
+        ask(&mut app, Ask::TickOthers);
+        assert_eq!(leaving(&app), 2);
+        ask(&mut app, Ask::TickOthers);
+        assert_eq!(leaving(&app), 0);
+        ask(&mut app, Ask::Tick(files[1].clone()));
+        ask(&mut app, Ask::TickOthers);
+        assert_eq!(leaving(&app), 2);
+        ask(&mut app, Ask::SetAside);
+        assert_eq!(app.waiting.items().len(), 2);
+        assert!(matches!(view(&app).copies.page(), Page::Group(_, group) if group.number == 1));
+        assert_eq!(leaving(&app), 0, "nothing is ticked there");
+
+        // The last one with something to choose leads back to the list. The one after it
+        // shares its space already.
+        ask(&mut app, Ask::OpenGroup(5));
+        ask(&mut app, Ask::TickOthers);
+        ask(&mut app, Ask::SetAside);
+        assert!(matches!(view(&app).copies.page(), Page::Groups(_)));
+        // What waits is not ticked again.
+        ask(&mut app, Ask::OpenGroup(0));
+        ask(&mut app, Ask::TickOthers);
+        assert_eq!(leaving(&app), 0);
+    });
+}
+
+/// One file for each of `count` names, in four folders.
+pub fn one_large_group(count: usize) -> App {
+    let sides = ["Documents", "Vidéos", "Musique", "Jeux"];
+    let names: Vec<&'static str> = (0..count)
+        .map(|index| &*Box::leak(format!("{index}.jpg").into_boxed_str()))
+        .collect();
+    let of = |side: usize| names.iter().skip(side).step_by(sides.len());
+    let items = sides.iter().enumerate().map(|(side, name)| {
+        let files: Vec<_> = of(side).map(|name| demo::Item::of(name, 1)).collect();
+        demo::Item::with(name, files.len() as u64, files)
+    });
+    let mut report = demo::report(false);
+    report.scan.tree = demo::tree_of(HOME.as_ref(), &items.collect::<Vec<_>>());
+    report.caches.clear();
+    let mut found = demo::copies("btrfs");
+    let mut group = found.groups.remove(0);
+    let model = group.twins[0].clone();
+    let twins = names.iter().enumerate().map(|(index, name)| {
+        let mut twin = model.clone();
+        twin.path = path(sides[index % sides.len()]).join(name);
+        (twin.blocks, twin.seal) = (index, GIB / 10);
+        twin
+    });
+    group = crate::engine::copies::Group::new(0, group.length, twins.collect());
+    found.groups = vec![group];
+    let mut app = app_with(report);
+    if let Screen::Ready(explorer) = &mut app.screen {
+        explorer.copies = Copies::with(found, explorer.tree());
+    }
+    ask(&mut app, Ask::Open);
+    ask(&mut app, Ask::OpenGroup(0));
+    app
+}
+
+#[test]
+fn a_large_group_draws_one_line_for_two_parts() {
+    with_globals(|| {
+        let lines = |app: &App| {
+            let explorer = view(app);
+            let (ties, _) = screens::copies::ties(app, explorer, &explorer.rings().slices);
+            ties.len()
+        };
+        let app = one_large_group(4);
+        assert_eq!(lines(&app), 3);
+        let app = one_large_group(300);
+        assert!((4..=40).contains(&lines(&app)), "{}", lines(&app));
+        let mut live = Live::new(one_large_group(5000));
+        live.draw();
+        let start = std::time::Instant::now();
+        (0..3).for_each(|_| live.draw());
+        let took = start.elapsed() / 3;
+        println!("a frame with 5000 files in a group: {took:?}");
+        assert!(took < Duration::from_millis(300), "{took:?}");
+        let start = std::time::Instant::now();
+        ask(&mut live.app, Ask::TickOthers);
+        ask(&mut live.app, Ask::SetAside);
+        let took = start.elapsed();
+        assert_eq!(live.app.waiting.items().len(), 4999);
+        println!("4999 copies set aside: {took:?}");
+        assert!(took < Duration::from_secs(4), "{took:?}");
+    });
+}
+
+/// Two films are 25 GiB to read before the first one moves.
+#[test]
+fn the_window_says_how_far_the_comparison_is() {
+    with_globals(|| {
+        let mut app = found("btrfs");
+        ask(&mut app, Ask::OpenGroup(0));
+        let length = view(&app).copies.results().unwrap().found.groups[0].length;
+        ask(&mut app, Ask::TickOthers);
+        ask(&mut app, Ask::SetAside);
+        drop(app.ask_to_move());
+        let Side::Basket(basket) = &mut app.side else {
+            panic!("the question is asked");
+        };
+        for position in 0..2 {
+            basket.reviewed(position, Ok(Default::default()));
+        }
+        let number = basket.number;
+        assert_eq!(basket.compared, None);
+        basket.send();
+        assert_eq!(basket.compared, Some((0, 4 * length)));
+        send(&mut app, Message::Compared(number, length, 4 * length));
+        // An answer for a question that was closed.
+        send(&mut app, Message::Compared(number + 1, 0, 1));
+        assert!(matches!(&app.side, Side::Basket(basket)
+            if basket.compared == Some((length, 4 * length))));
     });
 }
 
@@ -443,6 +609,7 @@ fn a_large_result_does_not_stop_the_window() {
                 group.number = index;
                 for (twin, side) in group.twins.iter_mut().zip(["a", "b"]) {
                     twin.path = path(side).join(format!("{index}.jpg"));
+                    twin.seal = GIB / 10;
                 }
                 group
             })

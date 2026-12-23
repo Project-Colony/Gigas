@@ -46,6 +46,10 @@ pub enum Refusal {
     NotACopy(PathBuf),
     /// This file was to stay in its place, and is gone or changed.
     NoOriginal(PathBuf),
+    /// The file that was to stay is this one, seen at another place. Nothing moved.
+    OneFile(PathBuf),
+    /// The file that was to stay is gone, and this one could not be put back.
+    BothGone(PathBuf),
     /// It is, or holds, the file that stays in the place of this copy.
     KeptFor(PathBuf),
     /// This program uses it.
@@ -109,6 +113,8 @@ impl Refusal {
             Self::Swapped => t("refusal_swapped").to_string(),
             Self::NotACopy(path) => with_path("refusal_not_a_copy", path),
             Self::NoOriginal(path) => with_path("refusal_no_original", path),
+            Self::OneFile(path) => with_path("refusal_one_file", path),
+            Self::BothGone(path) => with_path("refusal_both_gone", path),
             Self::KeptFor(path) => with_path("refusal_kept_for", path),
             Self::NotACache => t("refusal_not_a_cache").to_string(),
             Self::Building => t("refusal_building").to_string(),
@@ -134,7 +140,12 @@ impl Refusal {
     pub fn is_outdated(&self) -> bool {
         matches!(
             self,
-            Self::Missing | Self::Changed | Self::Swapped | Self::NotACache | Self::Stopped
+            Self::Missing
+                | Self::Changed
+                | Self::Swapped
+                | Self::BothGone(_)
+                | Self::NotACache
+                | Self::Stopped
         )
     }
 }
@@ -224,6 +235,8 @@ mod tests {
             Refusal::NotACache,
             Refusal::NotACopy(path.clone()),
             Refusal::NoOriginal(path.clone()),
+            Refusal::OneFile(path.clone()),
+            Refusal::BothGone(path.clone()),
             Refusal::KeptFor(path.clone()),
             Refusal::InUse("cargo".into()),
             Refusal::Building,

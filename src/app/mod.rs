@@ -391,6 +391,8 @@ pub enum Message {
     AskForName,
     Move,
     Moved(u64, usize, Result<Entry, Refusal>),
+    /// The bytes that were read to compare the copies before they go, and all of them.
+    Compared(u64, u64, u64),
     BasketEnded(u64),
     PutBack(Vec<Entry>, Naming),
     WasPutBack(Vec<PutBackAnswer>),
@@ -893,6 +895,11 @@ impl App {
             Message::Move => return self.move_basket(),
             Message::Moved(number, position, answer) => {
                 return self.moved(number, position, answer);
+            }
+            Message::Compared(number, done, total) => {
+                if let Some(basket) = self.basket(number) {
+                    basket.compared = Some((done, total));
+                }
             }
             Message::BasketEnded(number) => return self.basket_ended(number),
             Message::PutBack(entries, naming) => return self.put_back(entries, naming),

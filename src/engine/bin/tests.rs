@@ -71,6 +71,7 @@ impl Home {
             &self.guard,
             &self.journal,
             &AtomicBool::new(false),
+            &mut |_| (),
             |path| self.trash(path),
         )
     }
@@ -200,7 +201,14 @@ fn what_takes_the_place_of_the_item_during_the_move_comes_back() {
             Ok(place)
         };
         let go = AtomicBool::new(false);
-        move_with(&candidate, &home.guard, &home.journal, &go, trash)
+        move_with(
+            &candidate,
+            &home.guard,
+            &home.journal,
+            &go,
+            &mut |_| (),
+            trash,
+        )
     };
     let swap = || {
         fs::rename(home.path("w/a"), home.path("w/saved")).unwrap();
@@ -316,6 +324,7 @@ fn a_bin_that_refuses_leaves_everything_in_place() {
         &home.guard,
         &home.journal,
         &AtomicBool::new(false),
+        &mut |_| (),
         |_| Err(io::Error::from(io::ErrorKind::CrossesDevices)),
     );
     assert!(matches!(result, Err(Refusal::NoBin(_))));
@@ -536,7 +545,14 @@ fn everything_that_asks_for_a_name_is_told_and_agreed_to_at_once() {
     let go = AtomicBool::new(false);
     let move_it = |candidate: &Candidate| {
         let trash = |path: &Path| home.trash(path);
-        move_with(candidate, &home.guard, &home.journal, &go, trash)
+        move_with(
+            candidate,
+            &home.guard,
+            &home.journal,
+            &go,
+            &mut |_| (),
+            trash,
+        )
     };
     assert_eq!(move_it(&partly), Err(Refusal::Changed));
     assert!(move_it(&candidate).is_ok());
@@ -632,7 +648,14 @@ fn nothing_that_asks_for_its_name_moves_without_it() {
     let move_it = |candidate: &Candidate| {
         let go = AtomicBool::new(false);
         let trash = |path: &Path| home.trash(path);
-        move_with(candidate, &home.guard, &home.journal, &go, trash)
+        move_with(
+            candidate,
+            &home.guard,
+            &home.journal,
+            &go,
+            &mut |_| (),
+            trash,
+        )
     };
     assert_eq!(move_it(&candidate), Err(Refusal::Changed));
     assert!(home.path("a/file").exists());
@@ -864,7 +887,14 @@ fn what_happens_while_git_works_stops_the_move() {
                 }
             });
             let trash = |path: &Path| home.trash(path);
-            let answer = move_with(&candidate, &home.guard, &home.journal, &cancelled, trash);
+            let answer = move_with(
+                &candidate,
+                &home.guard,
+                &home.journal,
+                &cancelled,
+                &mut |_| (),
+                trash,
+            );
             is_over.store(true, Ordering::Relaxed);
             answer
         })
@@ -940,6 +970,7 @@ fn the_real_bin_takes_a_folder_and_gives_it_back() {
         &home.guard,
         &home.journal,
         &AtomicBool::new(false),
+        &mut |_| (),
     )
     .unwrap();
     assert!(!home.path("a").exists());
@@ -970,7 +1001,12 @@ fn a_copy_goes_once_both_files_were_compared_again() {
     let home = Home::new("bin-copy", &[]);
     let candidate = a_copy(&home);
     assert!(home.check(&candidate).is_ok());
-    let entry = home.put_in_bin(&candidate).unwrap();
+    let (go, mut read) = (AtomicBool::new(false), 0);
+    let (candidate, trash) = (home.agreed(&candidate), |path: &Path| home.trash(path));
+    let compared = &mut |bytes| read = bytes;
+    let entry = move_with(&candidate, &home.guard, &home.journal, &go, compared, trash);
+    let entry = entry.unwrap();
+    assert_eq!(read, candidate.copy_of.unwrap().bytes_to_compare());
     assert!(home.path("Documents/film").exists() && !home.path("Recus/film").exists());
     assert_eq!(entry.original, home.path("Recus/film"));
 }
@@ -1011,6 +1047,42 @@ fn a_file_is_no_copy_of_itself() {
     let refused = Err(Refusal::NoOriginal(home.path("Documents/film")));
     assert_eq!(home.put_in_bin(&own), refused);
     assert!(home.path("Documents/film").exists());
+}
+
+/// One file that is seen at two places, as with mergerfs or the view of a mod manager,
+/// has two numbers. Two windows can also each keep what the other one moves.
+#[test]
+#[cfg(unix)]
+fn a_copy_comes_back_when_the_file_that_stays_went_with_it() {
+    let home = Home::new("bin-both-gone", &[]);
+    let candidate = home.agreed(&a_copy(&home));
+    let original = home.path("Documents/film");
+    let move_and = |then: &dyn Fn()| {
+        let trash = |path: &Path| {
+            let place = home.trash(path)?;
+            fs::rename(&original, home.path("Documents/elsewhere"))?;
+            then();
+            Ok(place)
+        };
+        let go = AtomicBool::new(false);
+        move_with(
+            &candidate,
+            &home.guard,
+            &home.journal,
+            &go,
+            &mut |_| (),
+            trash,
+        )
+    };
+    assert_eq!(move_and(&|| ()), Err(Refusal::NoOriginal(original.clone())));
+    assert!(home.path("Recus/film").exists(), "it is back");
+    assert_eq!(home.journal.in_bin().unwrap(), []);
+
+    // Its place is taken: the bin keeps it, and Gigas can put it back later.
+    fs::rename(home.path("Documents/elsewhere"), &original).unwrap();
+    let taken = || write(&home.path("Recus/film"), 10);
+    assert_eq!(move_and(&taken), Err(Refusal::BothGone(original.clone())));
+    assert_eq!(home.journal.in_bin().unwrap().len(), 1);
 }
 
 /// The kept file, or the folder around it, waits next to the bin too.

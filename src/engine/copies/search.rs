@@ -167,20 +167,36 @@ pub(super) fn find(
         &files,
         stopped,
         &mut || tell(progress(done.load(Ordering::Relaxed))),
-        |(_, file)| content(file, stopped, &done),
+        |(_, file)| {
+            let hash = content(file, stopped, &done);
+            // Here, because the disk can take its time for this too.
+            let pieces = matches!(hash, Ok(Some(_))).then(|| blocks::pieces(&file.twin.path));
+            (hash, pieces.flatten())
+        },
     );
     found.is_partial = stopped.load(Ordering::Relaxed);
+    let (files, contents): (Vec<_>, Vec<_>) = files
+        .into_iter()
+        .zip(contents)
+        .map(|((class, file), answer)| {
+            let (hash, pieces) = answer.unzip();
+            ((class, file, pieces.flatten()), hash)
+        })
+        .unzip();
     let same = group_by(
         files,
         contents,
         &mut found.unreadable,
-        |(class, _), hash| (*class, *hash),
+        |(class, ..), hash| (*class, *hash),
     );
     let same = same.into_iter().filter(|files| files.len() > 1);
     for (number, files) in same.enumerate() {
         let length = files[0].1.length;
-        let mut twins: Vec<_> = files.into_iter().map(|(_, file)| file.twin).collect();
-        let numbers = blocks::numbers(twins.iter().map(|twin| twin.path.as_path()));
+        let (mut twins, pieces): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .map(|(_, file, pieces)| (file.twin, pieces))
+            .unzip();
+        let numbers = blocks::numbers(twins.iter().map(|twin| &twin.disk).zip(pieces));
         for (twin, number) in twins.iter_mut().zip(numbers) {
             twin.blocks = number;
         }
@@ -200,7 +216,7 @@ fn of_same_length(
     tell: &mut dyn FnMut(Progress),
 ) -> Option<(Vec<OneFile>, u64)> {
     let tree = &report.scan.tree;
-    let mut rules = Rules::new(report, guard);
+    let mut rules = Rules::new(report, guard, &wanted.folders);
     let mut seen = HashSet::new();
     let mut lengths: HashMap<u64, Vec<Seen>> = HashMap::new();
     let mut count = 0;
@@ -229,7 +245,8 @@ fn of_same_length(
         let kind = tree.node(node).kind;
         let is_a_file = matches!(kind, Kind::File | Kind::SharedFile)
             || cfg!(unix) && kind == Kind::CountedElsewhere;
-        if !is_a_file || rules.skips_file(node) {
+        let folder = tree.parent(node);
+        if !is_a_file || folder.is_none_or(|folder| rules.skips(folder)) {
             continue;
         }
         let path = tree.path(node);
@@ -237,7 +254,9 @@ fn of_same_length(
             continue;
         };
         let stamp = Stamp::of(&data);
-        if !data.is_file() || stamp.length < wanted.minimum.max(1) {
+        // The length first: a path is compared with every rule.
+        let is_long = data.is_file() && stamp.length >= wanted.minimum.max(1);
+        if !is_long || rules.skips_file(node) {
             continue;
         }
         // Several names of one file are one file.
@@ -260,14 +279,19 @@ fn of_same_length(
 
     let disk = disks();
     let downloads = guard.places.downloads.as_deref();
-    let files = lengths.into_values().filter(|files| files.len() > 1);
-    let files = files.flatten().map(|seen| {
+    let same = lengths.into_values().filter(|files| files.len() > 1);
+    let mut files = Vec::new();
+    for seen in same.flatten() {
+        if stopped.load(Ordering::Relaxed) {
+            return None;
+        }
         let folder = tree.parent(seen.node).unwrap_or(seen.node);
         let names = seen.has_names.then_some(Stays::SeveralNames);
-        OneFile {
+        files.push(OneFile {
             length: seen.stamp.length,
             twin: Twin {
                 node: Some(seen.node),
+                seal: tree.node(seen.node).seal,
                 taken: seen.taken,
                 disk: disk(&seen.path),
                 blocks: 0,
@@ -276,9 +300,8 @@ fn of_same_length(
                 path: seen.path,
                 stamp: seen.stamp,
             },
-        }
-    });
-    let mut files: Vec<_> = files.collect();
+        });
+    }
     // Neighbours on the disk, most of the time.
     files.sort_by(|a, b| a.twin.path.cmp(&b.twin.path));
     Some((files, count))

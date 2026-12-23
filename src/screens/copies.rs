@@ -7,8 +7,8 @@ use crate::app::copies::{Ask, Copies, Page, Place, Results, Searching, Sharing};
 use crate::app::explorer::Explorer;
 use crate::app::{App, Message, SIDE};
 use crate::engine::copies::search::Step;
-use crate::engine::copies::share::IS_KNOWN;
-use crate::engine::copies::{Group, Twin};
+use crate::engine::copies::share::{IS_KNOWN, Trouble};
+use crate::engine::copies::{Group, Stays, Twin};
 use crate::engine::tree::NodeId;
 use crate::i18n::{t, t_with};
 use crate::ui::Look;
@@ -29,7 +29,8 @@ use iced::{Element, Length, Padding, Rectangle, Size};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::TAU;
 
-/// The groups whose lines are drawn. More of them would be a ball of wool.
+/// How many lines are drawn: one for each group, or for the parts that hold the open one.
+/// More of them would be a ball of wool.
 const MOST_TIES: usize = 40;
 
 fn ask(ask: Ask) -> Message {
@@ -75,7 +76,7 @@ fn group_height(look: &Look) -> f32 {
 
 /// A path, its date, and what there is to know about it.
 fn twin_height(app: &App, results: &Results, group: &Group, index: usize, look: &Look) -> f32 {
-    let details = 1 + u8::from(about(app, results, group, index).is_some());
+    let details = 1 + u8::from(known(app, results, group, index).is_some());
     let line = 15.0 * f32::from(look.detail_lines);
     look.px(33.0 + line * f32::from(details)).round()
 }
@@ -356,7 +357,7 @@ fn searching<'a>(
 }
 
 /// How far something is.
-fn bar<'a>(look: &Look, part: f32) -> Element<'a, Message> {
+pub(super) fn bar<'a>(look: &Look, part: f32) -> Element<'a, Message> {
     struct Bar {
         look: Look,
         part: f32,
@@ -473,9 +474,7 @@ fn main_of_groups<'a>(results: &Results, look: &Look) -> Element<'a, Message> {
 
 /// What sharing is, what it gave, or why it cannot be done.
 fn about_sharing(app: &App, results: &Results) -> String {
-    let waiting = app.waiting.items().iter();
-    let waiting = waiting.filter(|item| item.candidate.copy_of.is_some());
-    let waiting = waiting.count() as u64;
+    let waiting = app.copies_that_wait();
     if waiting > 0 {
         wording::count("copies_wait", waiting)
     } else if results.returned > 0 {
@@ -499,13 +498,22 @@ fn ways_of_groups<'a>(
         let all = link(look, t("tick_all"), Some(ask(Ask::TickAllGroups)));
         all.into()
     });
+    links(
+        look,
+        all.into_iter()
+            .chain([again])
+            .chain(waiting_link(app, look)),
+    )
+}
+
+/// The way to what waits next to the bin.
+fn waiting_link<'a>(app: &App, look: &Look) -> Option<Element<'a, Message>> {
     let count = app.waiting.items().len() as u64;
-    let waiting = (count > 0).then(|| {
+    (count > 0).then(|| {
         let text = wording::count("waiting", count);
         let color = look.text_in(look.accent);
         controls::link_in(look, text, color, Some(Message::ShowBin)).into()
-    });
-    links(look, all.into_iter().chain([again]).chain(waiting))
+    })
 }
 
 fn progress_of<'a>(sharing: &Sharing, look: &Look) -> Element<'a, Message> {
@@ -589,7 +597,7 @@ fn group_line<'a>(
     } else {
         (wording::size(group.doubled()), look.heading)
     };
-    let mut twins = group.twins.iter().filter(|twin| **twin != *group.kept());
+    let mut twins = group.others();
     let first = folder_of(app, group.kept());
     let second = twins.next().map(|twin| folder_of(app, twin));
     let more = twins.count();
@@ -707,9 +715,16 @@ fn one_group<'a>(
         why_not_shared(std::iter::once(group))
     };
     let removed = if leaving > 0 {
-        t_with("copies_free", &[("size", &wording::size(free))])
-    } else if group.twins.iter().any(|twin| is_free(group, twin)) {
+        let waits = wording::count("copies_go", leaving as u64);
+        let gives = match free {
+            0 => t("copies_free_nothing").to_string(),
+            _ => t_with("copies_free", &[("size", &wording::size(free))]),
+        };
+        format!("{waits} {gives}")
+    } else if group.others().any(|twin| twin.stays.is_none()) {
         t("copies_tick").to_string()
+    } else if group.kept().stays.is_none() {
+        t("copies_none_goes_yet").to_string()
     } else {
         t("copies_none_goes").to_string()
     };
@@ -717,6 +732,21 @@ fn one_group<'a>(
     let about = std::iter::once(shared).chain(removed);
     let about = about.map(|text| words(&look, text, 12.0, look.muted).into());
     let told = words(&look, told, 13.0, look.muted);
+    // Where one click for each of them would be tedious.
+    let several = app.free_to_go(group).nth(1).is_some() && results.sharing.is_none();
+    let all = several.then(|| {
+        let are_ticked = app
+            .free_to_go(group)
+            .all(|twin| results.leaving.contains(&twin.path));
+        let text = t(if are_ticked {
+            "copies_untick"
+        } else {
+            "copies_tick_others"
+        });
+        link(&look, text, Some(ask(Ask::TickOthers))).into()
+    });
+    let ways: Vec<_> = all.into_iter().chain(waiting_link(app, &look)).collect();
+    let ways = (!ways.is_empty()).then(|| links(&look, ways));
     let line_of = |index: usize| twin_line(app, results, group, &look, width, index, index == line);
     if is_low(&look, size) {
         let after = std::iter::once(told.into()).chain(about);
@@ -727,18 +757,20 @@ fn one_group<'a>(
             line_of,
             Some(after_the_list(&look, after)),
         );
-        return column![title, list, main].spacing(look.px(10.0)).into();
+        return column![title, list]
+            .push(ways)
+            .push(main)
+            .spacing(look.px(10.0))
+            .into();
     }
     let list = rows(app, explorer, &look, line_of, None);
     let about = iced::widget::Column::with_children(about).spacing(look.px(4.0));
-    column![title, told, list, main, about]
+    column![title, told, list]
+        .push(ways)
+        .push(main)
+        .push(about)
         .spacing(look.px(10.0))
         .into()
-}
-
-/// Whether a file can be ticked for the bin.
-fn is_free(group: &Group, twin: &Twin) -> bool {
-    twin.stays.is_none() && *twin != *group.kept()
 }
 
 fn twin_line<'a>(
@@ -792,14 +824,12 @@ fn twin_line<'a>(
         keep.padding(0.0).into()
     };
     let date = whole_detail(look, [&long, &short], room - side);
-    let about = about(app, results, group, index);
-    let about = about.map(|(text, is_trouble)| {
-        let color = if is_trouble {
-            look.text_in(look.grown)
-        } else {
-            look.muted
+    let about = known(app, results, group, index).map(|known| {
+        let color = match known {
+            Known::Trouble(_) => look.text_in(look.grown),
+            _ => look.muted,
         };
-        detail(look, &text, room).color(color)
+        detail(look, &known.message(), room).color(color)
     });
     let path = short_path(app, &twin.path);
     let content = row![
@@ -822,25 +852,41 @@ fn twin_line<'a>(
     list_line(look, content, height, is_pointed, message).into()
 }
 
-/// What there is to know about a file of the group, and whether something went wrong
-/// with it.
-fn about(app: &App, results: &Results, group: &Group, index: usize) -> Option<(String, bool)> {
+/// What there is to know about a file of the group.
+enum Known<'a> {
+    /// It could not share its space.
+    Trouble(&'a Trouble),
+    Waits,
+    Stays(Stays),
+    SharesItsBlocks,
+}
+
+impl Known<'_> {
+    fn message(&self) -> String {
+        match self {
+            Self::Trouble(trouble) => trouble.message(),
+            Self::Waits => t("waits_here").to_string(),
+            Self::Stays(stays) => stays.message().to_string(),
+            Self::SharesItsBlocks => t("copies_shares_it").to_string(),
+        }
+    }
+}
+
+/// Asked for every file of the group and each frame, to know the heights: no text here.
+fn known<'a>(app: &App, results: &'a Results, group: &Group, index: usize) -> Option<Known<'a>> {
     let twin = &group.twins[index];
     if let Some(trouble) = results.troubles.get(&twin.path) {
-        return Some((trouble.message(), true));
-    }
-    let told = if app.waiting.holding(&twin.path).is_some() {
-        t("waits_here")
+        Some(Known::Trouble(trouble))
+    } else if app.waiting.holding(&twin.path).is_some() {
+        Some(Known::Waits)
     } else if index == group.kept {
-        return None;
+        None
     } else if let Some(stays) = twin.stays {
-        stays.message()
-    } else if twin.blocks == group.kept().blocks {
-        t("copies_shares_it")
+        Some(Known::Stays(stays))
     } else {
-        return None;
-    };
-    Some((told.to_string(), false))
+        let shares = twin.blocks == group.kept().blocks;
+        shares.then_some(Known::SharesItsBlocks)
+    }
 }
 
 /// In the place of a box: this file stays.
@@ -879,10 +925,7 @@ pub fn is_dimmed(explorer: &Explorer, node: NodeId) -> bool {
             !folders.is_empty() && !chosen.any(|one| is_in(node, one) || is_in(one, node))
         }
         Page::Groups(results) => !results.found.groups.is_empty() && !results.is_about(node),
-        Page::Group(_, group) => {
-            let mut files = group.twins.iter().filter_map(|twin| twin.node);
-            !files.any(|file| is_in(file, node))
-        }
+        Page::Group(results, _) => !results.is_about(node),
     }
 }
 
@@ -929,11 +972,18 @@ pub fn ties(
     let mut ends = Vec::new();
     let mut about = Vec::new();
     for group in groups {
+        let is_pointed = pointed == Some(group.number);
         let Some(kept) = place(group.kept()) else {
             continue;
         };
-        for twin in group.twins.iter().filter(|twin| **twin != *group.kept()) {
-            let Some(other) = place(twin) else {
+        // One line for all the files that two parts share.
+        let mut parts = HashSet::new();
+        for twin in group.others() {
+            let drawn = if is_pointed { parts.len() } else { about.len() };
+            if drawn >= MOST_TIES {
+                break;
+            }
+            let Some(other) = place(twin).filter(|other| parts.insert(*other)) else {
                 continue;
             };
             ends.push(End { slice: kept, other });

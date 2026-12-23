@@ -82,10 +82,27 @@ impl Home {
         stopped: &AtomicBool,
         tell: &mut dyn FnMut(Progress),
     ) -> Option<Found> {
+        self.search_from(&self.0.0, folders, stopped, tell)
+    }
+
+    /// In an analysis of this folder alone.
+    fn search_below(&self, top: &str, folders: &[&str]) -> Found {
+        let go = AtomicBool::new(false);
+        let found = self.search_from(&self.path(top), folders, &go, &mut |_| ());
+        found.unwrap()
+    }
+
+    fn search_from(
+        &self,
+        top: &Path,
+        folders: &[&str],
+        stopped: &AtomicBool,
+        tell: &mut dyn FnMut(Progress),
+    ) -> Option<Found> {
         let guard = self.guard();
-        let request = Request::folder(&self.0.0);
+        let request = Request::folder(top);
         let past = (History::new(&request), None);
-        let report = Report::new(request, read(&self.0.0), &guard, 0, past);
+        let report = Report::new(request, read(top), &guard, 0, past);
         let wanted = Wanted {
             folders: folders.iter().map(|path| self.path(path)).collect(),
             minimum: MIB as u64,
@@ -209,6 +226,29 @@ fn the_files_of_programs_and_repositories_stay() {
         ("Images/work/assets/film", Some(Stays::Repository)),
         (".local/share/app/film", Some(Stays::Program)),
         (".jeu/film", Some(Stays::Program)),
+        // The libraries are beside, and not around.
+        ("Images/Jeu A/Content/Paks/base.pak", Some(Stays::Program)),
+        ("Images/Jeu B/Content/Paks/base.pak", Some(Stays::Program)),
+        ("Images/Jeu C/data.pck", Some(Stays::Program)),
+        (
+            "Images/blender-4.5/4.5/datafiles/matcap",
+            Some(Stays::Program),
+        ),
+        ("Images/appli/share/data.bin", Some(Stays::Program)),
+        ("Images/outil/share/data", Some(Stays::Program)),
+        ("Images/venv/share/model.bin", Some(Stays::Program)),
+        (
+            "Images/Outil.app/Contents/Resources/film",
+            Some(Stays::Program),
+        ),
+        // A repository, an environment or a cache beside it is about itself.
+        ("Images/projet/film", None),
+        // A program somewhere below what the user ticked says nothing about the rest.
+        ("Divers/film", None),
+        ("Divers/Jeu/Data/film", Some(Stays::Program)),
+        // Unless that is the folder of the program.
+        ("Seul/blender-4.4/4.4/film", Some(Stays::Program)),
+        ("Seul/Jeu D/Content/film", Some(Stays::Program)),
         // A library that was downloaded makes no program of the whole folder.
         ("Recus/film", None),
     ];
@@ -218,9 +258,42 @@ fn the_files_of_programs_and_repositories_stay() {
     write(&home.path("Images/Jeu/engine.DLL"), &content(8, 100_000));
     write(&home.path("Recus/libfoo.so.1"), &content(9, 100_000));
     write(&home.path("libbar.so"), &content(9, 100_000));
+    let program = [b"\x7fELF".to_vec(), content(10, 100_000)].concat();
+    for (index, path) in [
+        "Images/Jeu A/Binaries/Win64/engine.dll",
+        "Images/Jeu B/Engine/Binaries/Linux/libengine.so",
+        "Images/Jeu C/Jeu C.x86_64",
+        "Images/blender-4.5/lib/libcycles.so.4",
+        "Images/appli/lib/libx.so",
+        "Images/projet/depot/build/lib.so",
+        "Images/projet/env/lib/lib.so",
+        "Divers/setup.exe",
+        "Divers/Jeu/jeu.exe",
+        "Seul/blender-4.4/lib/libcycles.so",
+        "Seul/Jeu D/Binaries/jeu.exe",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        write(&home.path(path), &content(20 + index as u64, 100_000));
+    }
+    write(&home.path("Images/outil/bin/outil"), &program);
+    // An empty note on the disk, too small for the analysis.
+    write(&home.path("Images/venv/pyvenv.cfg"), b"");
+    write(&home.path("Images/projet/env/pyvenv.cfg"), b"");
+    fs::create_dir_all(home.path("Images/projet/depot/.git")).unwrap();
     fs::create_dir_all(home.path("Images/work/.git")).unwrap();
 
-    let found = home.search(&["Images", "Recus", ".local/share/app", ".jeu"]);
+    let found = home.search(&[
+        "Images",
+        "Recus",
+        ".local/share/app",
+        ".jeu",
+        "Divers",
+        "Seul/blender-4.4",
+        // Its libraries are in a folder that nobody ticked.
+        "Seul/Jeu D/Content",
+    ]);
     let group = &found.groups[0];
     let names = home.names(group);
     assert_eq!(names.len(), places.len());
@@ -252,6 +325,34 @@ fn the_oldest_one_outside_of_the_downloads_is_proposed() {
     assert!(!group.forget(|twin| twin.is_downloaded), "one is no group");
 }
 
+/// Keeping it is the only way to let the other one go.
+#[test]
+fn a_file_that_cannot_go_is_proposed_first() {
+    let home = Home::new("copies-kept-locked");
+    let same = content(1, 2 * MIB);
+    for (path, days) in [("Images/old", 300), ("Images/work/film", 10)] {
+        write(&home.path(path), &same);
+        age(&home.path(path), days);
+    }
+    fs::create_dir_all(home.path("Images/work/.git")).unwrap();
+    let group = home.search(&["Images"]).groups.remove(0);
+    assert_eq!(home.names(&group)[group.kept], "Images/work/film");
+    assert!(group.others().all(|twin| twin.stays.is_none()));
+}
+
+/// An analysis of the folders of a game, started inside of it.
+#[test]
+fn the_folders_around_the_analysis_can_be_those_of_a_program() {
+    let home = Home::new("copies-inside");
+    let same = content(1, 2 * MIB);
+    write(&home.path("Jeu/Content/a"), &same);
+    write(&home.path("Jeu/Content/b"), &same);
+    write(&home.path("Jeu/Binaries/Linux/jeu"), b"");
+    let found = home.search_below("Jeu/Content", &["Jeu/Content"]);
+    let mut twins = found.groups[0].twins.iter();
+    assert!(twins.all(|twin| twin.stays == Some(Stays::Program)));
+}
+
 /// The files of a group by their blocks.
 fn group(blocks: &[usize]) -> Group {
     let twins = blocks.iter().enumerate().map(|(index, blocks)| Twin {
@@ -262,6 +363,7 @@ fn group(blocks: &[usize]) -> Group {
             length: 100,
             modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(index as u64)),
         },
+        seal: 0,
         taken: 100,
         disk: Disk {
             name: Some("0:30".into()),
@@ -364,6 +466,24 @@ fn the_stream_ends_with_what_was_found() {
     assert_eq!(Arc::strong_count(&report), 1, "nothing holds the analysis");
 }
 
+/// `cargo test --release -- --ignored many_small_files --nocapture`
+#[test]
+#[ignore = "writes 6 GiB, for a measure"]
+fn many_small_files_end_at_the_first_step() {
+    let home = Home::new("copies-small");
+    for folder in 0..300 {
+        let folder = home.path(&format!("Images/{folder}/deep/below"));
+        fs::create_dir_all(&folder).unwrap();
+        let bytes = content(1, 70_000);
+        for file in 0..300 {
+            fs::write(folder.join(format!("{file}.jpg")), &bytes).unwrap();
+        }
+    }
+    let start = std::time::Instant::now();
+    assert_eq!(home.search(&["Images"]).files, 0);
+    println!("90,000 files, with their analysis: {:?}", start.elapsed());
+}
+
 /// `cargo test --release -- --ignored a_large_search --nocapture`
 #[test]
 #[ignore = "writes 3 GiB, for a measure"]
@@ -414,19 +534,24 @@ mod on_a_real_disk {
     /// A group of files as the search gives it.
     fn found(paths: &[PathBuf]) -> Group {
         let mounts = crate::engine::disks::Mounts::now();
-        let numbers = blocks::numbers(paths.iter().map(PathBuf::as_path));
-        let twins = paths.iter().zip(numbers).map(|(path, blocks)| {
+        let disks = paths.iter().map(|path| {
             let (name, format) = mounts.disk(path).unwrap();
+            let name = Some(name);
+            Disk { name, format }
+        });
+        let disks: Vec<_> = disks.collect();
+        let pieces = paths.iter().map(|path| blocks::pieces(path));
+        let numbers = blocks::numbers(disks.iter().zip(pieces));
+        let twins = paths.iter().zip(numbers).zip(&disks);
+        let twins = twins.map(|((path, blocks), disk)| {
             let data = path.symlink_metadata().unwrap();
             Twin {
                 path: path.clone(),
                 node: None,
                 stamp: Stamp::of(&data),
                 taken: data.len(),
-                disk: Disk {
-                    name: Some(name),
-                    format,
-                },
+                seal: 0,
+                disk: disk.clone(),
                 blocks,
                 stays: None,
                 is_downloaded: false,
@@ -503,6 +628,45 @@ mod on_a_real_disk {
         fs::write(&paths[1], &changed).unwrap();
         assert_eq!(fs::read(&paths[0]).unwrap(), bytes);
         assert!(!found(&paths).is_shared());
+    }
+
+    /// A subvolume has numbers of its own for its files, and a snapshot holds the blocks of
+    /// before.
+    #[test]
+    #[ignore = "makes subvolumes with the program of btrfs, on a disk that has them"]
+    fn two_subvolumes_share_and_a_snapshot_shares_already() {
+        let folder = Beside::new("copies-subvolumes");
+        fs::create_dir_all(&folder.0).unwrap();
+        let btrfs = |arguments: &[&str]| {
+            let mut command = std::process::Command::new("btrfs");
+            let command = command.arg("subvolume").args(arguments);
+            assert!(command.current_dir(&folder.0).status().unwrap().success());
+        };
+        btrfs(&["create", "one"]);
+        btrfs(&["create", "two"]);
+        let paths = ["one/film", "two/film"].map(|name| folder.0.join(name));
+        let bytes = content(11, 17 * MIB);
+        paths.iter().for_each(|path| write(path, &bytes));
+        // On the disk first: a snapshot has what is there.
+        let sync = |path: &PathBuf| fs::File::open(path).unwrap().sync_all().unwrap();
+        paths.iter().for_each(sync);
+        btrfs(&["snapshot", "one", "before"]);
+
+        let number = |path: &PathBuf| Stamp::of(&path.metadata().unwrap()).identity.unwrap().0;
+        assert_ne!(
+            number(&paths[0]),
+            number(&paths[1]),
+            "two disks for the kernel"
+        );
+        let group = found(&paths);
+        assert_eq!(group.twins[0].disk, group.twins[1].disk, "one for Gigas");
+        assert!(!group.is_shared());
+        let shared = run(&group);
+        assert_eq!(shared.troubles, []);
+        assert!(found(&paths).is_shared());
+        assert_eq!(fs::read(&paths[1]).unwrap(), bytes);
+        let snapshot = [folder.0.join("before/film"), paths[0].clone()];
+        assert!(found(&snapshot).is_shared());
     }
 
     #[test]

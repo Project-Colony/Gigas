@@ -450,6 +450,7 @@ pub fn copies(format: &str) -> Copies {
                         ),
                 ),
             },
+            seal: length,
             taken: length,
             disk: disk.clone(),
             blocks: if number + 1 == COPIES.len() { 0 } else { index },

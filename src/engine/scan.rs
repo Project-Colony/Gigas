@@ -17,7 +17,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// How often the live counts are reported.
 const REPORT_EVERY: Duration = Duration::from_millis(100);
@@ -506,19 +506,30 @@ fn found<'a>(entry: &'a Entry, kind: Kind, metadata: &Metadata) -> Found<'a> {
     } else {
         modified
     };
-    // DefaultHasher::new always gives the same sum in one run of the program,
-    // and a seal is never saved.
-    let mut seal = DefaultHasher::new();
-    entry.file_name.hash(&mut seal);
-    (is_folder, entry.file_type.is_symlink()).hash(&mut seal);
-    (length, sealed_date).hash(&mut seal);
+    let sort = (is_folder, entry.file_type.is_symlink());
     Found {
         name: &entry.file_name,
         kind,
         size: allocated(metadata),
         modified,
-        seal: seal.finish(),
+        seal: seal(&entry.file_name, sort, length, sealed_date),
     }
+}
+
+/// `sort` is whether it is a folder, and whether it is a link.
+fn seal(name: &OsStr, sort: (bool, bool), length: u64, modified: i64) -> u64 {
+    // DefaultHasher::new always gives the same sum in one run of the program,
+    // and a seal is never saved.
+    let mut seal = DefaultHasher::new();
+    name.hash(&mut seal);
+    sort.hash(&mut seal);
+    (length, modified).hash(&mut seal);
+    seal.finish()
+}
+
+/// The seal that an analysis gives to a file with this name, length and date.
+pub fn seal_of_file(name: &OsStr, length: u64, modified: SystemTime) -> u64 {
+    seal(name, (false, false), length, nanoseconds(modified))
 }
 
 /// The space a file takes, as opposed to its length.

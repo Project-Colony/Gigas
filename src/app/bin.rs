@@ -404,8 +404,9 @@ impl App {
         let number = basket.number;
         let cancelled = Arc::clone(&basket.cancelled);
         let answers = bin::move_all(basket.send(), guards, journal, cancelled);
-        Task::run(answers, move |(position, answer)| {
-            Message::Moved(number, position, answer)
+        Task::run(answers, move |step| match step {
+            bin::Step::Compared { done, total } => Message::Compared(number, done, total),
+            bin::Step::Answer(position, answer) => Message::Moved(number, position, answer),
         })
         .chain(Task::done(Message::BasketEnded(number)))
     }

@@ -70,6 +70,16 @@ pub fn review_all(
     })
 }
 
+/// What happens during the moves.
+#[derive(Debug)]
+pub enum Step {
+    /// The bytes of the copies and of the files that stay that were compared, and all of
+    /// them.
+    Compared { done: u64, total: u64 },
+    /// The candidate at this position is in the bin, or is refused.
+    Answer(usize, Result<Entry, Refusal>),
+}
+
 /// Moves each candidate, as [`review_all`] checks them. Cancelling refuses
 /// those that have not moved yet.
 pub fn move_all(
@@ -77,13 +87,24 @@ pub fn move_all(
     guards: impl Guards,
     journal: Journal,
     cancelled: Arc<AtomicBool>,
-) -> impl Stream<Item = (usize, Result<Entry, Refusal>)> {
+) -> impl Stream<Item = Step> {
     background::run(move |send| {
+        let bytes = |candidate: &Candidate| {
+            let original = candidate.copy_of.as_ref();
+            original.map_or(0, Original::bytes_to_compare)
+        };
+        let total = candidates.iter().map(bytes).sum();
+        let mut before = 0;
         for (position, candidate) in candidates.iter().enumerate() {
+            let mut tell = |read| {
+                let done = before + read;
+                send(Step::Compared { done, total });
+            };
             let answer = is_free(candidate, &candidates)
                 .and_then(|()| guards())
-                .and_then(|guard| move_to_bin(candidate, &guard, &journal, &cancelled));
-            send((position, answer));
+                .and_then(|guard| move_to_bin(candidate, &guard, &journal, &cancelled, &mut tell));
+            before += bytes(candidate);
+            send(Step::Answer(position, answer));
         }
     })
 }
@@ -94,18 +115,21 @@ fn move_to_bin(
     guard: &Guard,
     journal: &Journal,
     cancelled: &AtomicBool,
+    compared: &mut dyn FnMut(u64),
 ) -> Result<Entry, Refusal> {
-    move_with(candidate, guard, journal, cancelled, |path| {
+    move_with(candidate, guard, journal, cancelled, compared, |path| {
         dua_trash::trash(path).map(|item| item.trashed_path)
     })
 }
 
-/// `trash` moves a path to a bin and gives its new place.
+/// `trash` moves a path to a bin and gives its new place. `compared` gets the bytes that
+/// were read to compare a copy.
 fn move_with(
     candidate: &Candidate,
     guard: &Guard,
     journal: &Journal,
     cancelled: &AtomicBool,
+    compared: &mut dyn FnMut(u64),
     trash: impl FnOnce(&Path) -> io::Result<PathBuf>,
 ) -> Result<Entry, Refusal> {
     // The folder that is checked, to compare with the one that moves.
@@ -119,7 +143,7 @@ fn move_with(
     let no_journal = |error| Refusal::NoJournal(journal.file().into(), Problem::from(&error));
     journal.is_writable().map_err(no_journal)?;
     if let Some(original) = &candidate.copy_of {
-        original.compare(&candidate.path, cancelled)?;
+        original.compare(&candidate.path, cancelled, compared)?;
     }
     // Last of all: git and the comparison can take seconds, in which a file is soon
     // saved.
@@ -148,6 +172,22 @@ fn move_with(
             Err(_) => {
                 let _ = journal.add(entry);
                 Refusal::Swapped
+            }
+        });
+    }
+    // One file can be seen at two places that look like two disks, and another window can
+    // move the one that was to stay.
+    if let Some(original) = &candidate.copy_of
+        && !original.stamp.holds(&original.path)
+    {
+        let path = original.path.clone();
+        tracing::warn!("{} is gone too: its copy goes back", path.display());
+        return Err(match put_back(&entry, journal, Naming::Same) {
+            Ok(_) if original.stamp.holds(&path) => Refusal::OneFile(path),
+            Ok(_) => Refusal::NoOriginal(path),
+            Err(_) => {
+                let _ = journal.add(entry);
+                Refusal::BothGone(path)
             }
         });
     }

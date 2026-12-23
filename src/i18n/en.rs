@@ -388,7 +388,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("copies_back", "Back to the results"),
     (
         "copies_not_there",
-        "Gigas does not look into protected folders, known caches, .git folders and Windows prefixes.",
+        "Gigas does not look into protected folders, known caches, .git folders and Windows prefixes. The home folder and whole disks are not on the list: programs have thousands of identical files there.",
     ),
     ("copies_place_inside", "with the folder around it"),
     (
@@ -499,8 +499,22 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("size_and_original", "{size}, copy of {path}"),
     (
         "copies_free",
-        "In the bin, they give back {size} at most. Gigas compares once more before the move.",
+        "Up to {size} will come back when the bin is emptied.",
     ),
+    (
+        "copies_free_nothing",
+        "Nothing will come back: a copy that stays uses the same blocks of the disk.",
+    ),
+    (
+        "copies_go_one",
+        "The ticked copy will first wait next to the bin.",
+    ),
+    (
+        "copies_go_many",
+        "The {n} ticked copies will first wait next to the bin.",
+    ),
+    ("copies_tick_others", "Tick all the others"),
+    ("copies_untick", "Untick all"),
     (
         "copies_tick",
         "Or tick the copies that you no longer need. The one with the star stays.",
@@ -508,6 +522,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "copies_none_goes",
         "None of the other copies can go to the bin.",
+    ),
+    (
+        "copies_none_goes_yet",
+        "None of the other copies can go to the bin. Keep one that has the lock, and this one is free to go.",
     ),
     ("copies_oldest", "It is the oldest."),
     ("copies_kept", "To keep"),
@@ -533,7 +551,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "copy_stays_steam",
         "It belongs to Steam, which would download it again.",
     ),
-    ("copy_stays_program", "A program needs it in this place."),
+    ("copy_stays_program", "It is in the folder of a program."),
     ("copy_stays_repository", "It is in a Git repository."),
     ("copy_stays_names", "Its other names keep the space."),
     // What was left out
@@ -716,6 +734,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("move_short", "Move to the bin"),
     ("moving_title", "To the bin…"),
     ("moving", "{done} of {total}"),
+    (
+        "comparing",
+        "Each copy is first compared in full with the one that stays: {read} of {all} read.",
+    ),
+    ("handled", "Items done: {done} of {total}."),
     ("stop", "Stop"),
     ("moved_title_one", "{n} item is in the bin"),
     ("moved_title_many", "{n} items are in the bin"),
@@ -1165,6 +1188,14 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "refusal_no_original",
         "The copy to keep, {path}, changed or is gone.",
+    ),
+    (
+        "refusal_one_file",
+        "It is the same file as {path}, seen at another place: one does not go without the other. It is back in its place.",
+    ),
+    (
+        "refusal_both_gone",
+        "The copy to keep, {path}, disappeared during the move. This one is in the bin, and you can put it back.",
     ),
     (
         "refusal_kept_for",

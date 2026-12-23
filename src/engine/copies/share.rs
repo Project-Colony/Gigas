@@ -3,7 +3,7 @@
 //! with its date. btrfs and XFS can do it, for the owner of the files.
 
 use super::compare::Stamp;
-use super::{Group, blocks};
+use super::{Disk, Group, blocks};
 use crate::engine::background;
 use crate::engine::problem::Problem;
 use crate::i18n::t;
@@ -26,20 +26,21 @@ pub struct Job {
     from: (PathBuf, Stamp),
     to: Vec<(PathBuf, Stamp)>,
     /// All the files of the group, to see afterwards which blocks they use.
-    all: Vec<PathBuf>,
+    all: Vec<(PathBuf, Disk)>,
 }
 
 impl Job {
     /// `None` when there is nothing to share.
     pub fn new(group: &Group) -> Option<Self> {
         let named = |twin: &super::Twin| (twin.path.clone(), twin.stamp.clone());
+        let on_its_disk = |twin: &super::Twin| (twin.path.clone(), twin.disk.clone());
         let to: Vec<_> = group.to_share().map(named).collect();
         (!to.is_empty()).then(|| Self {
             group: group.number,
             length: group.length,
             from: named(group.kept()),
             to,
-            all: group.twins.iter().map(|twin| twin.path.clone()).collect(),
+            all: group.twins.iter().map(on_its_disk).collect(),
         })
     }
 
@@ -113,11 +114,13 @@ pub fn start(jobs: Vec<Job>, stopped: Arc<AtomicBool>) -> impl Stream<Item = Eve
                 }
             }
             before += job.bytes();
-            let numbers = blocks::numbers(job.all.iter().map(PathBuf::as_path));
+            let all = job.all.iter();
+            let numbers = blocks::numbers(all.map(|(path, disk)| (disk, blocks::pieces(path))));
+            let paths = job.all.into_iter().map(|(path, _)| path);
             send(Event::Group(Shared {
                 group: job.group,
                 troubles,
-                blocks: job.all.into_iter().zip(numbers).collect(),
+                blocks: paths.zip(numbers).collect(),
             }));
         }
     })

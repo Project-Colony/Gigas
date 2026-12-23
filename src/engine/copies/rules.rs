@@ -3,13 +3,17 @@
 
 use crate::engine::analysis::Report;
 use crate::engine::bin::Guard;
+use crate::engine::disks;
 use crate::engine::places::Places;
 use crate::engine::scan::{Mark, is_vault};
+use crate::engine::storage::open_normal;
 use crate::engine::tree::{NodeId, Tree};
 use crate::i18n::t;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::path::Path;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 /// Why a file does not go to the bin, though another one has its content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,23 +40,45 @@ impl Stays {
     }
 }
 
+/// How far below its folder a program can have its libraries:
+/// `Game/Engine/Binaries/Linux`.
+const DEPTH: usize = 3;
+
 /// The rules for the folders of one analysis. Each folder is looked at once.
 pub struct Rules<'a> {
     report: &'a Report,
     guard: &'a Guard,
+    /// The folders that the user ticked.
+    chosen: &'a [PathBuf],
+    /// Where a disk starts.
+    tops: HashSet<PathBuf>,
     closed: HashSet<NodeId>,
     skipped: HashMap<NodeId, bool>,
     stays: HashMap<NodeId, Option<Stays>>,
+    owners: HashMap<NodeId, Option<Stays>>,
+    programs: HashMap<NodeId, Parts>,
+}
+
+/// What a folder has of a program, right in it.
+#[derive(Debug, Clone, Copy, Default)]
+struct Parts {
+    library: bool,
+    /// Something that can be started.
+    start: bool,
 }
 
 impl<'a> Rules<'a> {
-    pub fn new(report: &'a Report, guard: &'a Guard) -> Self {
+    pub fn new(report: &'a Report, guard: &'a Guard, chosen: &'a [PathBuf]) -> Self {
         Self {
             closed: closed(report),
             report,
             guard,
+            chosen,
+            tops: disks::mount_points(),
             skipped: HashMap::new(),
             stays: HashMap::new(),
+            owners: HashMap::new(),
+            programs: HashMap::new(),
         }
     }
 
@@ -60,11 +86,10 @@ impl<'a> Rules<'a> {
         &self.report.scan.tree
     }
 
-    /// Whether nobody looks at `file`, because of what it is or where it is.
-    pub fn skips_file(&mut self, file: NodeId) -> bool {
-        let folder = self.tree().parent(file);
+    /// Whether nobody looks at `file` because of what it is. [`Self::skips`] is for the
+    /// folder that it is in.
+    pub fn skips_file(&self, file: NodeId) -> bool {
         is_vault(Path::new(self.tree().name(file)))
-            || folder.is_none_or(|folder| self.skips(folder))
             // One file can be on the list of the user.
             || self.guard.protection.keeps_all_of(&self.tree().path(file))
     }
@@ -89,27 +114,113 @@ impl<'a> Rules<'a> {
             return *known;
         }
         let tree = self.tree();
-        let path = tree.path(folder);
         let above = match tree.parent(folder) {
             Some(above) => self.stays(above),
-            // The folders around the analysis count too.
-            None => {
-                let around: Vec<_> = path.ancestors().skip(1).collect();
-                let mut around = around.into_iter().rev();
-                around.find_map(|folder| belongs_to(folder, &self.guard.places))
-            }
+            None => self.stays_around(&tree.path(folder)),
         };
-        let own = || {
-            belongs_to(&path, &self.guard.places).or_else(|| {
-                let Places { home, personal, .. } = &self.guard.places;
-                // A lone library there says nothing about the rest.
-                let is_personal = personal.contains(&path) || home.starts_with(&path);
-                (!is_personal && holds_a_library(tree, folder)).then_some(Stays::Program)
-            })
-        };
-        let stays = above.or_else(own);
+        let stays = above.or_else(|| self.owner(folder)).or_else(|| {
+            let is_of_a_program = self.is_of_a_program(folder);
+            is_of_a_program.then_some(Stays::Program)
+        });
         self.stays.insert(folder, stays);
         stays
+    }
+
+    /// The same for the folders around the analysis.
+    fn stays_around(&self, root: &Path) -> Option<Stays> {
+        let around: Vec<_> = root.ancestors().skip(1).collect();
+        let mut owners = around.iter().rev();
+        let owner = owners.find_map(|folder| belongs_to(folder, &self.guard.places));
+        owner.or_else(|| {
+            let mut near = around.iter().take(DEPTH);
+            let holds = near.any(|folder| !self.is_a_top(folder) && lists_a_program(folder));
+            holds.then_some(Stays::Program)
+        })
+    }
+
+    fn owner(&mut self, folder: NodeId) -> Option<Stays> {
+        let path = || self.report.scan.tree.path(folder);
+        let owner = self.owners.entry(folder);
+        *owner.or_insert_with(|| belongs_to(&path(), &self.guard.places))
+    }
+
+    /// Whether a folder is too general for a program in it to say anything about the
+    /// rest: a disk, the home folder, the user's own folders.
+    fn is_a_top(&self, folder: &Path) -> bool {
+        let Places { home, personal, .. } = &self.guard.places;
+        folder.parent().is_none()
+            // Where macOS puts the other disks.
+            || folder.parent() == Some(Path::new("/Volumes"))
+            || home.starts_with(folder)
+            || personal.iter().any(|own| own == folder)
+            || self.tops.contains(folder)
+    }
+
+    /// Whether a program is in `folder`, which then needs what is around it. Two copies
+    /// of a game have the same files, and both need theirs.
+    fn is_of_a_program(&mut self, folder: NodeId) -> bool {
+        let path = self.tree().path(folder);
+        if self.is_a_top(&path) {
+            return false;
+        }
+        if !self.chosen.iter().any(|chosen| chosen.starts_with(&path)) {
+            return self.holds_a_program(folder, DEPTH);
+        }
+        // The user named this folder, or one in it. It can be a place for everything,
+        // with a program somewhere below: only what is laid out as a program counts.
+        let parts = self.parts(folder);
+        let is_named = self.chosen.contains(&path);
+        parts.library
+            || parts.start && !is_named
+            || self.folders_in(folder).into_iter().any(|inside| {
+                is_a_part(self.tree().name(inside)) && self.holds_a_program(inside, DEPTH - 1)
+            })
+    }
+
+    /// Whether a program is right in `folder`, or up to `depth` folders below.
+    fn holds_a_program(&mut self, folder: NodeId, depth: usize) -> bool {
+        let parts = self.parts(folder);
+        if parts.library || parts.start {
+            return true;
+        }
+        depth > 0
+            && self.folders_in(folder).into_iter().any(|inside| {
+                // A build, a repository or an environment is about itself.
+                let is_apart = self.closed.contains(&inside) || self.owner(inside).is_some();
+                !is_apart && self.holds_a_program(inside, depth - 1)
+            })
+    }
+
+    fn folders_in(&self, folder: NodeId) -> Vec<NodeId> {
+        let tree = self.tree();
+        let inside = tree.children(folder).iter().copied();
+        inside
+            .filter(|child| tree.node(*child).is_folder() && tree.name(*child) != ".git")
+            .collect()
+    }
+
+    fn parts(&mut self, folder: NodeId) -> Parts {
+        /// Folders with thousands of names without an end are caches of some kind.
+        const MOST_READ: usize = 64;
+        let tree = self.tree();
+        *self.programs.entry(folder).or_insert_with(|| {
+            let mut parts = Parts::default();
+            let mut nameless = Vec::new();
+            let inside = tree.children(folder).iter().copied();
+            for file in inside.filter(|child| !tree.node(*child).is_folder()) {
+                match Named::of(tree.name(file)) {
+                    Some(Named::Library) => parts.library = true,
+                    Some(Named::Start) => parts.start = true,
+                    Some(Named::Nothing) => nameless.push(file),
+                    None => {}
+                }
+            }
+            // The largest ones first.
+            let mut nameless = nameless.into_iter().take(MOST_READ);
+            parts.start = parts.start
+                || !parts.library && nameless.any(|file| starts_as_a_program(&tree.path(file)));
+            parts
+        })
     }
 }
 
@@ -136,6 +247,8 @@ fn belongs_to(folder: &Path, places: &Places) -> Option<Stays> {
         "AppData",
         "site-packages",
     ];
+    /// What says that a folder is an environment of Python or conda.
+    const ENVIRONMENTS: [&str; 2] = ["pyvenv.cfg", "conda-meta"];
     // Some systems keep the home folders in /var/home, and some people keep their
     // settings in a repository that is the home folder.
     if places.home.starts_with(folder) {
@@ -147,6 +260,9 @@ fn belongs_to(folder: &Path, places: &Places) -> Option<Stays> {
     if name == "steamapps" {
         Some(Stays::Steam)
     } else if of_programs.contains(&&folder.to_path_buf())
+        // An application of macOS, and what Python and conda install.
+        || name.as_encoded_bytes().ends_with(b".app")
+        || ENVIRONMENTS.iter().any(|sign| folder.join(sign).symlink_metadata().is_ok())
         || is_hidden && folder.parent() == Some(&places.home)
         || folder == places.home.join("Library")
         || SYSTEM.iter().any(|system| folder == Path::new(system))
@@ -181,18 +297,66 @@ fn closed(report: &Report) -> HashSet<NodeId> {
     caches.chain(advised).chain(marked).collect()
 }
 
-/// Whether a program is right in `folder`: its libraries are next to it. Two copies of
-/// a game have the same ones, and both need theirs.
-fn holds_a_library(tree: &Tree, folder: NodeId) -> bool {
-    let is_library = |name: &OsStr| {
+/// What the name of a file says about a program.
+enum Named {
+    Library,
+    Start,
+    /// It has no end: a program of Linux or macOS, or anything else.
+    Nothing,
+}
+
+impl Named {
+    fn of(name: &OsStr) -> Option<Self> {
+        const LIBRARIES: [&str; 3] = ["dll", "so", "dylib"];
+        const STARTS: [&str; 4] = ["exe", "x86_64", "x86", "appimage"];
         let name = name.to_string_lossy().to_lowercase();
-        [".dll", ".so", ".dylib"]
-            .iter()
-            .any(|end| name.ends_with(end))
-            || name.contains(".so.")
-    };
-    let mut inside = tree.children(folder).iter();
-    inside.any(|child| !tree.node(*child).is_folder() && is_library(tree.name(*child)))
+        let Some((_, end)) = name.rsplit_once('.') else {
+            return Some(Self::Nothing);
+        };
+        if LIBRARIES.contains(&end) || name.contains(".so.") {
+            Some(Self::Library)
+        } else if STARTS.contains(&end) {
+            Some(Self::Start)
+        } else {
+            // `blender-4.5`.
+            let is_a_number = end.bytes().all(|byte| byte.is_ascii_digit());
+            is_a_number.then_some(Self::Nothing)
+        }
+    }
+}
+
+/// Whether the first bytes are those of a program of Linux, macOS or Windows.
+fn starts_as_a_program(path: &Path) -> bool {
+    const SIGNS: [[u8; 4]; 3] = [
+        *b"\x7fELF",
+        [0xcf, 0xfa, 0xed, 0xfe],
+        // For several processors.
+        [0xca, 0xfe, 0xba, 0xbe],
+    ];
+    let mut first = [0; 4];
+    let read = open_normal(path).and_then(|mut file| file.read_exact(&mut first));
+    read.is_ok() && SIGNS.contains(&first)
+}
+
+/// Whether a folder has the name of a part of a program, as in `Game/Binaries`.
+fn is_a_part(name: &OsStr) -> bool {
+    const PARTS: [&str; 7] = ["bin", "bin64", "binaries", "engine", "lib", "lib64", "libs"];
+    let name = name.to_string_lossy().to_lowercase();
+    PARTS.contains(&name.as_str())
+}
+
+/// Whether a folder that no analysis read is laid out as the one of a program.
+fn lists_a_program(folder: &Path) -> bool {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    entries.into_iter().any(|entry| {
+        let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        let name = entry.file_name();
+        if is_folder {
+            is_a_part(&name)
+        } else {
+            matches!(Named::of(&name), Some(Named::Library | Named::Start))
+        }
+    })
 }
 
 #[cfg(all(test, unix))]
