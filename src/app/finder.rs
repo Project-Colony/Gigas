@@ -6,6 +6,7 @@ use crate::engine::find::{self, Found, Pattern};
 use crate::engine::tree::NodeId;
 use crate::ui::focus;
 use iced::Task;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -95,14 +96,54 @@ impl App {
         Task::run(found, move |found| Message::Found(number, found))
     }
 
-    pub(super) fn found(&mut self, number: u64, found: Found) {
-        if let Some(finder) = self.finder.as_mut().filter(|one| one.number == number) {
-            finder.found = Some(found);
+    /// Takes what left the tree out of what was found, until it is looked for again.
+    pub(super) fn prune_found(&mut self) {
+        if let (Some(finder), Screen::Ready(explorer)) = (&mut self.finder, &self.screen)
+            && let Some(found) = &mut finder.found
+        {
+            let tree = explorer.tree();
+            found.nodes.retain(|node| tree.is_there(*node));
         }
+    }
+
+    /// Whether a list is on screen: a small window has one in the place of the circle.
+    pub(super) fn shows_a_list(&self) -> bool {
+        self.home_stage() == Stage::List
+            || matches!(&self.screen, Screen::Ready(explorer) if explorer.stage != Stage::Circle)
+    }
+
+    pub(super) fn found(&mut self, number: u64, found: Found) {
+        let is_list = self.shows_a_list();
+        let Screen::Ready(explorer) = &mut self.screen else {
+            return;
+        };
+        let Some(finder) = self.finder.as_mut().filter(|one| one.number == number) else {
+            return;
+        };
+        if is_list && !explorer.ticked().is_empty() {
+            let nodes: HashSet<_> = found.nodes.iter().copied().collect();
+            explorer.keep_ticked(|node| nodes.contains(&node));
+        }
+        // The one that the user went to, or the largest: the explanation is about
+        // something that was found.
+        let chosen = explorer.chosen().filter(|_| explorer.is_picked());
+        finder.at = chosen.and_then(|chosen| found.nodes.iter().position(|one| *one == chosen));
+        if finder.at.is_none()
+            && let Some(first) = found.nodes.first()
+        {
+            if is_list {
+                finder.at = Some(0);
+                explorer.suggest(*first);
+            } else if let Some(part) = explorer.drawn_around(*first) {
+                explorer.suggest(part);
+            }
+        }
+        finder.found = Some(found);
     }
 
     /// Goes to the next one that has the name, largest first, and around.
     pub(super) fn find_next(&mut self, step: Step) -> Task<Message> {
+        let is_list = self.shows_a_list();
         let (Some(finder), Screen::Ready(explorer)) = (&mut self.finder, &mut self.screen) else {
             return Task::none();
         };
@@ -122,10 +163,10 @@ impl App {
         };
         finder.at = Some(next);
         let node = found.nodes[next];
-        if explorer.stage == Stage::Circle {
-            explorer.go_to(node);
-        } else {
+        if is_list {
             explorer.choose(Some(node));
+        } else {
+            explorer.go_to(node);
         }
         self.side = Side::About;
         self.follow_table()
@@ -148,10 +189,14 @@ impl App {
     pub(super) fn close_finder(&mut self) {
         self.finder = None;
         self.table_offset = 0.0;
+        let is_list = self.shows_a_list();
         if let Screen::Ready(explorer) = &mut self.screen {
-            // The list goes back to one folder, the one of the chosen part.
-            if let Some(chosen) = explorer.chosen().filter(|_| explorer.stage == Stage::List) {
-                explorer.go_to(chosen);
+            // The list goes back to one folder, the one of the part that the user chose.
+            if is_list {
+                match explorer.chosen().filter(|_| explorer.is_picked()) {
+                    Some(chosen) => explorer.go_to(chosen),
+                    None => explorer.choose_in_sight(),
+                }
             }
         }
     }

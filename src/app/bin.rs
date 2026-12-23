@@ -266,7 +266,8 @@ impl App {
             return Task::none();
         }
         self.menu = None;
-        // It would give other numbers to what is asked about.
+        // It would give other numbers to what is asked about, and begins again after
+        // the answer.
         self.again = None;
         self.number += 1;
         let number = self.number;
@@ -407,6 +408,7 @@ impl App {
             {
                 explorer.remove(node);
             }
+            self.prune_found();
             self.waiting.take_out(&path);
             self.weigh_waiting();
         }
@@ -438,7 +440,7 @@ impl App {
                 self.undo.push(Undo::Move(entries));
             }
         }
-        self.read_bin()
+        Task::batch([self.read_bin(), self.search_again()])
     }
 
     pub(super) fn take_back(&mut self) -> Task<Message> {
@@ -450,7 +452,7 @@ impl App {
             }
             Some(Undo::LeaveOut(path, inner)) => {
                 self.notice = None;
-                self.count_as_before(&path, inner)
+                self.count_again(&path, inner)
             }
             None => self.tell(t("nothing_to_undo").to_string()),
         }
@@ -529,15 +531,8 @@ impl App {
             (None, back) => self.tell(wording::count("was_put_back", back.len() as u64)),
         };
         // They are seen again where they were.
-        let around = back.iter().filter_map(|(_, place)| place.parent());
-        let around: Vec<_> = around
-            .filter(|folder| {
-                let explorer = self.analysis_at_hand();
-                explorer.is_some_and(|explorer| folder.starts_with(&explorer.report().request.root))
-            })
-            .map(Path::to_path_buf)
-            .collect();
-        let seen = self.read_again(around, super::again::Told::Nothing);
+        let places: Vec<_> = back.into_iter().map(|(_, place)| place).collect();
+        let seen = self.read_around(&places);
         Task::batch([told, self.read_bin(), seen])
     }
 

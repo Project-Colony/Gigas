@@ -7,6 +7,7 @@ use super::bin::{Guard, Kept};
 use super::caches::{self, Cache};
 use super::history::{self, Author, History};
 use super::live::LivePart;
+use super::presence::Top;
 use super::rest::Rest;
 use super::scan::{self, Progress, Request, Scan, ScanError, Told};
 use super::steam::Steam;
@@ -33,6 +34,8 @@ pub struct Report {
     /// When it ended, in seconds since 1970.
     pub date: i64,
     pub scan: Scan,
+    /// Where it was read: the start, and the disks entered from there.
+    pub tops: Vec<Top>,
     pub caches: Vec<Cache>,
     /// What another program cleans better.
     pub advice: Vec<Advice>,
@@ -58,7 +61,9 @@ impl Report {
         let has = |program: &str| advice::is_installed(program, places);
         // Something may be missing from each folder: none of it is offered.
         let is_whole = !scan.is_partial;
+        let tops = std::iter::once(&request.root).chain(&request.enter);
         Self {
+            tops: tops.map(|top| Top::of(top)).collect(),
             caches: if is_whole {
                 caches::find(&scan, places, protection)
             } else {
@@ -135,6 +140,7 @@ impl ScanError {
             Self::Cancelled => t("scan_cancelled").to_string(),
             Self::NotAFolder => t("scan_not_a_folder").to_string(),
             Self::Root(problem) => t_with("scan_root_unreadable", &[("error", &problem.message())]),
+            Self::Away(place) => t_with("scan_away", &[("path", &wording::short(place))]),
             Self::Stopped(problem) => t_with("scan_stopped", &[("error", &problem.message())]),
         }
     }
@@ -216,6 +222,7 @@ mod tests {
     #[test]
     fn an_analysis_that_cannot_end_says_why_and_records_nothing() {
         let folder = Folder::new("analysis-failed");
+        let home = folder.0.clone();
         let history = folder.0.join("history");
         write(&folder.0.join("file"), 10);
         let error = |events: Vec<Event>| match events.as_slice() {
@@ -232,6 +239,7 @@ mod tests {
             file,
             missing,
             ScanError::Cancelled,
+            ScanError::Away(home),
             ScanError::Stopped(crate::engine::problem::Problem::DiskAway),
         ] {
             assert!(error.message().contains(' '));

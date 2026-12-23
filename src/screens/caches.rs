@@ -5,13 +5,14 @@ use super::list::foot;
 use super::{folder_name, list_line, short_path, side_title};
 use crate::app::explorer::{CacheLine, Explorer};
 use crate::app::{App, Message, SIDE};
-use crate::engine::advice::What;
+use crate::engine::advice::{Advice, What};
 use crate::engine::caches::Rule;
 use crate::engine::tree::NodeId;
 use crate::i18n::{t, t_with};
 use crate::ui::Look;
 use crate::ui::controls::{
-    Tick, bold, command, detail, link, link_in, links, lock, one_line, outline, tick, waits, words,
+    Tick, bold, command, detail, link_in, links, lock, one_line, outline, tick, unfold, waits,
+    words,
 };
 use crate::ui::fit::measure;
 use crate::ui::rows::{Heights, Rows};
@@ -162,8 +163,9 @@ struct Entry {
     nodes: Vec<NodeId>,
     /// How far it is under the line of its kind.
     depth: u8,
-    /// The build folder whose parts it shows, and whether they are there.
-    parts: Option<(NodeId, bool)>,
+    /// The build folder whose parts it shows, whether they are there, and how many it
+    /// has.
+    parts: Option<(NodeId, bool, usize)>,
     /// What to type in a terminal.
     command: Option<String>,
 }
@@ -177,7 +179,10 @@ impl Entry {
             t_with("changed_short", &[("ago", &ago)])
         };
         let waits = |node: &&NodeId| app.waiting.holding(&tree.path(**node)).is_some();
-        let parts = build_folder(explorer, line).map(|node| (node, explorer.is_open(node)));
+        let parts = build_folder(explorer, line).map(|node| {
+            let count = explorer.parts_of_cache(node).len();
+            (node, explorer.is_open(node), count)
+        });
         let plain = Self {
             name: String::new(),
             details: Vec::new(),
@@ -268,10 +273,10 @@ impl Entry {
             }
             CacheLine::Advice(rank) => {
                 let advice = explorer.advice(*rank);
-                let (name, detail) = advised(&advice.what);
+                let (name, details) = advised(advice);
                 Self {
                     name,
-                    details: vec![detail],
+                    details,
                     size: tree.node(advice.node).size,
                     sign: Sign::Command,
                     command: advice.command.clone(),
@@ -332,11 +337,12 @@ impl Entry {
     ) -> Element<'a, Message> {
         let room = self.room(look, width);
         let size = if self.depth > 0 { 13.0 } else { 14.0 };
-        let ways = self.parts.map(|(node, is_open)| {
-            let label = t(if is_open { "hide_parts" } else { "show_parts" });
-            let taken = measure(label, look.typo.regular, look.px(12.0).round(), f32::MAX).width;
-            let way = link(look, label, Some(Message::OpenParts(node, !is_open)));
-            (way.padding([0.0, look.px(3.0)]), taken + look.px(16.0))
+        let ways = self.parts.map(|(node, is_open, count)| {
+            let label = wording::count("parts", count as u64);
+            let taken = measure(&label, look.typo.regular, look.px(12.0).round(), f32::MAX).width;
+            let message = Message::OpenParts(node, !is_open);
+            let way = unfold(look, &label, is_open, message);
+            (way, taken + look.px(12.0 + 16.0))
         });
         let taken = ways.as_ref().map_or(0.0, |(_, taken)| *taken);
         let name_room = room - look.px(84.0) - taken;
@@ -415,10 +421,19 @@ pub fn game(explorer: &Explorer, node: NodeId) -> String {
 }
 
 /// What another program cleans, and what that does.
-fn advised(what: &What) -> (String, String) {
-    let both = |name: &str, detail: &str| (t(name).to_string(), t(detail).to_string());
-    match what {
-        What::Uv => both("cache_uv", "advice_uv"),
+fn advised(advice: &Advice) -> (String, Vec<String>) {
+    let both = |name: &str, detail: &str| (t(name).to_string(), vec![t(detail).to_string()]);
+    match &advice.what {
+        What::Uv => both("cache_uv", "advice_unused"),
+        What::Pnpm { holds_programs } => {
+            let kept = holds_programs.then_some("advice_programs");
+            let cleaned = advice.command.as_ref().map(|_| "advice_unused");
+            let details = kept.into_iter().chain(cleaned);
+            (
+                t("cache_pnpm").to_string(),
+                details.map(|key| t(key).to_string()).collect(),
+            )
+        }
         What::Toolchain { name, is_default } => {
             let detail = if *is_default {
                 "advice_toolchain_default"
@@ -426,7 +441,7 @@ fn advised(what: &What) -> (String, String) {
                 "advice_toolchain"
             };
             let title = t_with("advice_toolchain_name", &[("name", name)]);
-            (title, t(detail).to_string())
+            (title, vec![t(detail).to_string()])
         }
         What::Pacman => both("advice_pacman_name", "advice_pacman"),
         What::Journal => both("advice_journal_name", "advice_journal"),

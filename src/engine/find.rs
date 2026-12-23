@@ -4,7 +4,7 @@
 
 use super::analysis::Report;
 use super::background;
-use super::tree::{NodeId, Tree};
+use super::tree::{Kind, NodeId, Tree};
 use crate::wording;
 use iced::futures::Stream;
 use std::borrow::Cow;
@@ -98,21 +98,26 @@ pub struct Found {
     pub size: u64,
 }
 
-/// Looks through `tree`. `None` when it was stopped.
+/// Looks through `tree`, without what is no longer on the disk. `None` when it was
+/// stopped: each letter that is typed stops the search before.
 pub fn search(tree: &Tree, pattern: &Pattern, cancelled: &AtomicBool) -> Option<Found> {
+    let is_stopped = |index: usize| index.is_multiple_of(4096) && cancelled.load(Ordering::Relaxed);
     let mut nodes = Vec::new();
     for (index, node) in tree.below(tree.root()).skip(1).enumerate() {
-        if index % 4096 == 0 && cancelled.load(Ordering::Relaxed) {
+        if is_stopped(index) {
             return None;
         }
-        if pattern.fits(&text(tree.name(node))) {
+        if tree.node(node).kind != Kind::Gone && pattern.fits(&text(tree.name(node))) {
             nodes.push(node);
         }
     }
     let matches: HashSet<_> = nodes.iter().copied().collect();
     let size = |node: &NodeId| tree.node(*node).size;
     let mut found = Found::default();
-    for node in &nodes {
+    for (index, node) in nodes.iter().enumerate() {
+        if is_stopped(index) {
+            return None;
+        }
         if !tree.ancestors(*node).any(|above| matches.contains(&above)) {
             found.size += size(node);
         }
@@ -123,7 +128,11 @@ pub fn search(tree: &Tree, pattern: &Pattern, cancelled: &AtomicBool) -> Option<
             }
         }
     }
-    nodes.sort_by_cached_key(|node| (Reverse(size(node)), tree.path(*node)));
+    if is_stopped(0) {
+        return None;
+    }
+    // Those of one size stay in the order of the tree.
+    nodes.sort_by_key(|node| Reverse(size(node)));
     found.nodes = nodes;
     Some(found)
 }

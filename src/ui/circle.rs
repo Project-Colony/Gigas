@@ -8,7 +8,7 @@ use super::fit::{fit, measure};
 use super::look::{Look, mix};
 use super::press::{DRAG_FROM, cover, paint};
 use super::ring::{self, Move, Slice};
-use colony_ui::effects_enabled;
+use colony_ui::{contrast_ratio, effects_enabled};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Tree, Widget, tree};
 use iced::advanced::{Clipboard, Shell, mouse, renderer};
@@ -46,7 +46,7 @@ pub struct Arc<What> {
     /// Out of the subject for now.
     pub dimmed: bool,
     /// What there is to know at a glance.
-    pub sign: Option<Sign>,
+    pub signs: Vec<Sign>,
     /// It waits next to the bin or is on its way there, alone or with what holds
     /// it.
     pub waits: bool,
@@ -72,7 +72,7 @@ impl<What> Arc<What> {
             size,
             grown: false,
             dimmed: false,
-            sign: None,
+            signs: Vec::new(),
             waits: false,
             hatched: false,
             gone: false,
@@ -90,6 +90,16 @@ pub enum Sign {
     Lock,
     /// It is not what the analysis saw any more.
     Changed,
+}
+
+/// What is written on a part.
+struct Label<'a> {
+    name: &'a str,
+    size: &'a (String, &'static str),
+    signs: &'a [Sign],
+    is_gone: bool,
+    /// The part has lines, which stop around the letters.
+    has_plate: bool,
 }
 
 /// The texts in the centre.
@@ -143,8 +153,9 @@ pub struct Circle<'a, What, Message> {
     pub centre: Centre,
     /// What the centre shows while the pointer is on the rest.
     pub rest: Centre,
-    /// The angle of what no file explains, and what the centre says about it.
-    pub hidden: Option<(f32, Centre)>,
+    /// The angle of what no file explains, its short name, and what the centre says
+    /// about it.
+    pub hidden: Option<(f32, &'static str, Centre)>,
     /// The explanation of it is on screen.
     pub is_hidden_chosen: bool,
     /// Nobody knows what the rest was: it has no tint.
@@ -320,7 +331,7 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
     }
 
     fn rests(&self) -> (Option<ring::Arc>, Option<ring::Arc>) {
-        let hidden = self.hidden.as_ref().map_or(0.0, |(sweep, _)| *sweep);
+        let hidden = self.hidden.as_ref().map_or(0.0, |(sweep, ..)| *sweep);
         ring::rest(self.slices(), hidden)
     }
 
@@ -484,6 +495,16 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
             for index in 0..self.arcs.len() {
                 self.draw_name(state, frame, at, index);
             }
+            if let Some(((_, name, centre), arc)) = self.hidden.as_ref().zip(hidden) {
+                let label = Label {
+                    name,
+                    size: &centre.size,
+                    signs: &[],
+                    is_gone: false,
+                    has_plate: true,
+                };
+                self.draw_label(frame, at, &label, arc, mix(look.ground, look.heading, 0.07));
+            }
         }
     }
 
@@ -532,26 +553,43 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
         if arc.dimmed {
             return;
         }
-        if arc.slice.ring != 0 {
-            self.draw_lock_alone(state, frame, at, index);
-            return;
+        let label = Label {
+            name: &arc.name,
+            size: &arc.size,
+            signs: &arc.signs,
+            is_gone: arc.gone,
+            // The stripes would run through the letters.
+            has_plate: arc.striped,
+        };
+        let place = (arc.slice.start, arc.slice.sweep);
+        let fill = self.fill_of(state, index);
+        if arc.slice.ring != 0 || !self.draw_label(frame, at, &label, place, fill) {
+            self.draw_signs_alone(state, frame, at, index);
         }
+    }
+
+    /// Returns whether it had room, in a part of the first ring.
+    fn draw_label(
+        &self,
+        frame: &mut Frame,
+        at: Point,
+        label: &Label,
+        arc: ring::Arc,
+        fill: Color,
+    ) -> bool {
         let scale = self.text_scale();
         let (big, small) = (14.0 * scale, 12.0 * scale);
         let (bold, regular) = (self.look.typo.bold, self.look.typo.regular);
-        let size = format!("{}\u{a0}{}", arc.size.0, arc.size.1);
+        let size = format!("{}\u{a0}{}", label.size.0, label.size.1);
         let width = |text: &str, font: Font, size: f32| measure(text, font, size, f32::MAX).width;
-        let whole = width(&arc.name, bold, big);
-        let lock = if arc.sign.is_some() {
-            LOCK * scale
-        } else {
-            0.0
-        };
-        let size_room = Size::new(width(&size, regular, small) + 1.6 * lock, small * 1.15);
+        let whole = width(label.name, bold, big);
+        let sign = LOCK * scale;
+        let signs = 1.6 * sign * label.signs.len() as f32;
+        let size_room = Size::new(width(&size, regular, small) + signs, small * 1.15);
 
         // A short name is written whole or not at all. Seven letters of a long
         // one say something, fewer do not.
-        let shortest = if arc.name.chars().count() <= 8 {
+        let shortest = if label.name.chars().count() <= 8 {
             whole
         } else {
             (big * 0.6 * 7.0).min(whole)
@@ -560,21 +598,18 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
             .take_while(|width| *width >= shortest)
             .find_map(|width| {
                 let room = Size::new(width, big * 1.15);
-                let both = self.place(&arc.slice, room, size_room);
-                let place = both.or_else(|| self.place(&arc.slice, room, Size::ZERO));
+                let both = self.place(arc, room, size_room);
+                let place = both.or_else(|| self.place(arc, room, Size::ZERO));
                 place.map(|(x, y)| (room.width, x, y, both.is_some()))
             });
         let Some((room, x, y, with_size)) = found else {
-            self.draw_lock_alone(state, frame, at, index);
-            return;
+            return false;
         };
 
-        let fill = self.fill_of(state, index);
         let ink = self.look.on(fill);
-        let name = fit(&arc.name, bold, big, room + 1.0, 1);
+        let name = fit(label.name, bold, big, room + 1.0, 1);
         let down = |down: f32| Point::new(at.x + x, at.y + y + down * scale);
-        if arc.striped {
-            // The stripes would run through the letters.
+        if label.has_plate {
             let half = width(&name, bold, big).max(size_room.width) / 2.0 + 5.0 * scale;
             let top = down(-17.0);
             let height = if with_size { 36.0 } else { 19.0 };
@@ -585,7 +620,7 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
             );
             frame.fill(&plate, fill);
         }
-        if arc.gone {
+        if label.is_gone {
             let half = width(&name, bold, big) / 2.0 + 2.0;
             let line = Path::line(
                 Point::new(at.x + x - half, down(-7.0).y),
@@ -598,43 +633,48 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
         if with_size {
             let quiet = self.look.readable_on(mix(ink, fill, 0.2), fill);
             let mut place = down(10.0);
-            if let Some(sign) = arc.sign {
-                let left = place.x - size_room.width / 2.0 + lock / 2.0;
-                draw_sign(frame, sign, Point::new(left, place.y), lock, quiet, fill);
-                place.x += 0.8 * lock;
+            for (index, one) in label.signs.iter().enumerate() {
+                let left = place.x - size_room.width / 2.0 + sign * (0.5 + 1.6 * index as f32);
+                draw_sign(frame, *one, Point::new(left, place.y), sign, quiet, fill);
             }
+            place.x += signs / 2.0;
             write(frame, size, place, (small, regular, quiet));
         }
+        true
     }
 
     /// In the middle of a part that has no text, when it has room.
-    fn draw_lock_alone(&self, state: &State<What>, frame: &mut Frame, at: Point, index: usize) {
+    fn draw_signs_alone(&self, state: &State<What>, frame: &mut Frame, at: Point, index: usize) {
         let arc = &self.arcs[index];
         let slice = &arc.slice;
         let is_out = self.popped == Some(index);
         let (inner, outer) = ring::band(slice, is_out, self.popped != self.chosen);
         let middle = f32::midpoint(inner, outer);
         let size = LOCK * self.text_scale();
-        let Some(sign) = arc
-            .sign
-            .filter(|_| slice.sweep * middle * self.unit >= size * 2.4)
-        else {
+        /// From the middle of one to the next.
+        const STEP: f32 = 1.5;
+        let more = arc.signs.len().saturating_sub(1) as f32 * STEP * size;
+        if slice.sweep * middle * self.unit < size * 2.4 + more {
             return;
-        };
+        }
         let fill = self.fill_of(state, index);
         let ink = self.look.on(fill);
         let place = on_circle(at, self.unit, middle, slice.middle());
         let quiet = self.look.readable_on(mix(ink, fill, 0.25), fill);
-        draw_sign(frame, sign, place, size, quiet, fill);
+        for (index, sign) in arc.signs.iter().enumerate() {
+            let x = place.x - more / 2.0 + index as f32 * STEP * size;
+            draw_sign(frame, *sign, Point::new(x, place.y), size, quiet, fill);
+        }
     }
 
     /// Where a text of the size `above` and one of the size `below` under it
     /// stay inside a slice, from the centre of the circle: in the middle of its
     /// arc, or further along.
-    fn place(&self, slice: &Slice<What>, above: Size, below: Size) -> Option<(f32, f32)> {
+    fn place(&self, (start, sweep): ring::Arc, above: Size, below: Size) -> Option<(f32, f32)> {
         /// Free space around the texts, in pixels of the design.
         const MARGIN: f32 = 3.0;
         let (inner, outer) = ring::sliding_band(0.0);
+        let centre = start + sweep / 2.0;
         let fits = |x: f32, y: f32| {
             let half = above.width / 2.0;
             let half_below = below.width / 2.0;
@@ -652,9 +692,9 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
             .all(|(dx, dy)| {
                 let (x, y) = (x + dx, y + dy);
                 let far = x.hypot(y) / self.unit;
-                let turn = ring::turn(slice.middle(), ring::angle_of(x, y));
+                let turn = ring::turn(centre, ring::angle_of(x, y));
                 (inner + MARGIN..=outer - MARGIN).contains(&far)
-                    && turn.abs() <= slice.sweep / 2.0 - MARGIN / inner
+                    && turn.abs() <= sweep / 2.0 - MARGIN / inner
             })
         };
         // Alone, a name goes to the middle.
@@ -666,7 +706,7 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
         let distance = f32::midpoint(inner, outer) * self.unit;
         [0.0, 0.12, -0.12, 0.24, -0.24, 0.36, -0.36]
             .into_iter()
-            .map(|along| ring::direction(slice.middle() + along * slice.sweep))
+            .map(|along| ring::direction(centre + along * sweep))
             .map(|(x, y)| (x * distance, y * distance + lower))
             .find(|(x, y)| fits(*x, *y))
     }
@@ -709,7 +749,7 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
                     })
             }
             Some(Target::Rest) => Some(self.rest.clone()),
-            Some(Target::Hidden) => self.hidden.as_ref().map(|(_, centre)| centre.clone()),
+            Some(Target::Hidden) => self.hidden.as_ref().map(|(.., centre)| centre.clone()),
             _ => None,
         };
         let shown = hovered.as_ref().unwrap_or(&self.centre);
@@ -797,7 +837,10 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
             let (x, y) = ring::direction(angle);
             Point::new(at.x + x * distance * unit, at.y + y * distance * unit)
         };
-        let dot = point(angle, outer - 17.0);
+        // On a part of its own colour, as the first ring is, the dot sits on the edge, with a gap around it.
+        let is_lost = slice.ring == 0 || contrast_ratio(color, self.fill_of(state, index)) < 1.25;
+        let inside = if is_lost { 0.0 } else { 17.0 };
+        let dot = point(angle, outer - inside);
         // Straight, as long as the way out of the circle is ahead.
         let out = dot - at;
         let ahead = elbow - dot;
@@ -833,7 +876,11 @@ impl<What: Copy + PartialEq + 'static, Message> Circle<'_, What, Message> {
                 .with_width(width)
                 .with_line_join(canvas::LineJoin::Round),
         );
-        frame.fill(&Path::circle(dot, 5.0 * unit.max(0.7)), color);
+        let radius = 5.0 * unit.max(0.7);
+        if is_lost {
+            frame.fill(&Path::circle(dot, radius * 1.7), look.ground);
+        }
+        frame.fill(&Path::circle(dot, radius), color);
     }
 
     /// The empty rings of an analysis, with a light that goes around them.

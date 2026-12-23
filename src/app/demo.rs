@@ -419,6 +419,7 @@ fn report_of(past: Vec<(i64, Vec<Item>)>, now: &[Item]) -> Report {
     ];
     Report {
         request,
+        tops: Vec::new(),
         date: NOW,
         scan: Scan {
             tree,

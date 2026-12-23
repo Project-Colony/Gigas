@@ -1,6 +1,7 @@
 //! What another program cleans better than Gigas can: it knows what is in use, or
 //! it needs the administrator. Gigas shows the command and never runs it.
 
+use super::caches;
 use super::places::{Places, real};
 use super::protection::Protection;
 use super::storage::open_normal;
@@ -11,6 +12,10 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum What {
     Uv,
+    /// Its store. Programs that it installed may run from there, and it stays then.
+    Pnpm {
+        holds_programs: bool,
+    },
     /// A version of Rust. The one that is used by default says so, and comes
     /// without a command.
     Toolchain {
@@ -65,6 +70,13 @@ pub fn find(
             &real(&uv).unwrap_or(uv),
             command("uv cache prune"),
         );
+    }
+    for store in caches::pnpm_stores(places) {
+        let holds_programs = caches::holds_programs(&store);
+        let command = has("pnpm").then(|| "pnpm store prune".to_string());
+        if holds_programs || command.is_some() {
+            add(What::Pnpm { holds_programs }, &store, command);
+        }
     }
     if has("rustup") {
         let rustup = std::env::var_os("RUSTUP_HOME").filter(|_| !cfg!(test));
@@ -133,12 +145,21 @@ fn default_toolchain(settings: &Path) -> Option<String> {
 /// Whether `program` can be started, from the folders of the session or from
 /// those where people install such programs.
 pub fn is_installed(program: &str, places: &Places) -> bool {
-    let own = [places.home.join(".local/bin"), places.cargo.join("bin")];
+    let own = [
+        places.home.join(".local/bin"),
+        places.cargo.join("bin"),
+        places.data.join("pnpm"),
+        places.data.join("pnpm/bin"),
+    ];
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let name = format!("{program}{}", std::env::consts::EXE_SUFFIX);
+    let mut names = vec![format!("{program}{}", std::env::consts::EXE_SUFFIX)];
+    if cfg!(windows) {
+        // What npm installs is a script.
+        names.push(format!("{program}.cmd"));
+    }
     std::env::split_paths(&path)
         .chain(own)
-        .any(|folder| folder.join(&name).is_file())
+        .any(|folder| names.iter().any(|name| folder.join(name).is_file()))
 }
 
 #[cfg(all(test, unix))]
@@ -197,6 +218,44 @@ mod tests {
             find(&["~/.cache/uv".into()], &|program| program == "uv"),
             []
         );
+    }
+
+    /// Since pnpm 11, the programs it installs run from its store.
+    #[test]
+    fn a_store_of_pnpm_that_programs_run_from_is_never_a_cache() {
+        use crate::engine::caches::{self, Rule};
+        let folder = Folder::new("advice-pnpm");
+        let home = &folder.0.canonicalize().unwrap();
+        let places = Places::below(home);
+        let store = places.data.join("pnpm/store");
+        write(&store.join("v11/files/00/ab"), 200_000);
+        let protection = Protection::new(&places, &[]);
+        let look = |has_pnpm: bool| {
+            let scan = read(home);
+            let advice = super::find(&scan.tree, &places, &protection, |program| {
+                has_pnpm && program == "pnpm"
+            });
+            let boxes = caches::find(&scan, &places, &protection);
+            (advice, boxes.len())
+        };
+        let (advice, boxes) = look(false);
+        assert_eq!((advice.len(), boxes), (0, 1), "nobody else can clean it");
+        let (advice, _) = look(true);
+        assert_eq!(advice[0].command.as_deref(), Some("pnpm store prune"));
+
+        write(&store.join("v11/links/@/typescript/5.9.0/tsc.js"), 90_000);
+        assert!(
+            !Rule::Pnpm.is_proven(&store, &places),
+            "at the last check too"
+        );
+        let holds_programs = true;
+        let (advice, boxes) = look(false);
+        assert_eq!(boxes, 0);
+        assert_eq!(advice[0].what, What::Pnpm { holds_programs });
+        assert_eq!(advice[0].command, None);
+        let (advice, boxes) = look(true);
+        assert_eq!(boxes, 0);
+        assert_eq!(advice[0].command.as_deref(), Some("pnpm store prune"));
     }
 
     #[test]

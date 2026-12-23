@@ -654,6 +654,52 @@ pub fn command<'a, Message: Clone + 'a>(
     .into()
 }
 
+/// Opens and closes the lines below this one: an arrow that points at them once they
+/// are there.
+pub fn unfold<'a, Message: Clone + 'a>(
+    look: &Look,
+    label: &str,
+    is_open: bool,
+    message: Message,
+) -> Press<'a, Message> {
+    let look = *look;
+    let side = look.px(LINK_SIDE);
+    let arrow = look.px(12.0);
+    let label = words(&look, label, 12.0, look.muted).wrapping(text::Wrapping::None);
+    let content = row![space().width(arrow), label];
+    Press::new(content, move |frame: &mut Frame, status: Status| {
+        if status.pressed {
+            fill_rounded(frame, 0.0, 6.0, mix(look.ground, look.accent, 0.18));
+        }
+        let (x, y) = (side + arrow * 0.35, frame.height() / 2.0);
+        let half = look.px(3.4);
+        let points = if is_open {
+            [(-half, -half * 0.5), (0.0, half * 0.5), (half, -half * 0.5)]
+        } else {
+            [(-half * 0.5, -half), (half * 0.5, 0.0), (-half * 0.5, half)]
+        };
+        let shape = Path::new(|path| {
+            path.move_to(Point::new(x + points[0].0, y + points[0].1));
+            path.line_to(Point::new(x + points[1].0, y + points[1].1));
+            path.line_to(Point::new(x + points[2].0, y + points[2].1));
+        });
+        let line = Stroke {
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+                .with_color(mix(look.muted, look.accent, status.hover))
+                .with_width(look.px(1.6))
+        };
+        cover(frame);
+        frame.stroke(&shape, line);
+        if status.focused {
+            draw_ring(frame, &look, look.ground, 6.0);
+        }
+    })
+    .on_press(message)
+    .padding([0.0, side])
+}
+
 /// Takes a line out of its list.
 pub fn cross<'a, Message: Clone + 'a>(look: &Look, message: Message) -> Press<'a, Message> {
     let look = *look;

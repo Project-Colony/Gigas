@@ -3,10 +3,13 @@
 //!
 //! `GIGAS_SHOTS=/some/folder cargo test shots`
 
+use super::again::ToRead;
 use super::basket::{Shared, State};
 use super::demo::{self, HOME, app, app_with, report, with_globals};
 use super::explorer::{Explorer, Filter, Stage, Step};
 use super::{App, Message, Notice, Reading, Screen, Side, live};
+use crate::engine::advice::What;
+use crate::engine::analysis;
 use crate::engine::bin::emptying::Returned;
 use crate::engine::bin::{Caution, Ignored, Refusal, Review};
 use crate::engine::changed::News;
@@ -333,6 +336,7 @@ fn shots_of_the_states() {
             circle: Vec::new(),
             cancelled: std::sync::Arc::default(),
             before: None,
+            done: ToRead::default(),
         });
         still(&reading, "reading");
         let mut failed = app();
@@ -973,6 +977,7 @@ fn after_a_while() -> App {
     let news = News {
         gone: vec![node(&app, "Jeux")],
         changed: vec![node(&app, ".cache/paru"), node(&app, "Documents")],
+        ..News::default()
     };
     let number = app.look_number;
     drop(app.update(Message::Looked(number, news)));
@@ -993,6 +998,7 @@ fn reading_at(part: u64) -> App {
         circle: demo::growing(part),
         cancelled: std::sync::Arc::default(),
         before: None,
+        done: ToRead::default(),
     });
     app
 }
@@ -1035,6 +1041,27 @@ fn shots_of_a_circle_that_stays_true() {
         let documents = node(&again, "Documents");
         again = with(again, [Message::Press(documents), Message::ReadPartAgain]);
         still(&again, "reading-again");
+
+        // Another place, stopped before the end.
+        let mut other = main_screen();
+        other.data = Some("/nowhere/data".into());
+        let place = PathBuf::from("/nowhere/disk");
+        other = with(other, [Message::Analyse(Request::folder(&place))]);
+        let Screen::Reading(reading) = &mut other.screen else {
+            panic!("an analysis runs");
+        };
+        reading.circle = demo::growing(60);
+        reading.progress.size = 130 * demo::GIB;
+        still(&other, "live-other-place");
+        let mut report = demo::partial_report();
+        report.request = Request::folder(&place);
+        let films = demo::Item::of("Films", 900);
+        report.scan.tree = demo::tree_of(&place, &[films, demo::Item::of("Musique", 300)]);
+        let finished = analysis::Event::Finished(std::sync::Arc::new(report));
+        let number = other.number;
+        let mut other = with(other, [Message::Analysis(number, finished)]);
+        other.notice = None;
+        still(&other, "partial-other-place");
     });
 }
 
@@ -1102,6 +1129,23 @@ fn shots_of_everything_that_can_go() {
             let part = Message::GoTo(node(&app, path));
             still(&with(app_with(demo::rich_report()), [part]), name);
         }
+        let prefix = "Jeux/steamapps/compatdata/570";
+        let caution = Caution::WinePrefix(PathBuf::from(HOME).join(prefix));
+        let review = Review {
+            cautions: vec![caution],
+            ..Review::default()
+        };
+        let app = asked(app_with(demo::rich_report()), &[prefix], vec![Ok(review)]);
+        still(&app, "steam-prefix-asked");
+
+        // A store that programs run from: a command, and no box.
+        let mut report = demo::rich_report();
+        report.advice[0].what = What::Pnpm {
+            holds_programs: true,
+        };
+        report.advice[0].command = Some("pnpm store prune".into());
+        let pnpm = with(app_with(report), [Message::ShowAllCaches]);
+        still(&sized(pnpm, 1160.0, 1100.0), "pnpm");
     });
 }
 

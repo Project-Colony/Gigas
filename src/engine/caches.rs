@@ -179,6 +179,7 @@ impl Rule {
                     .is_some_and(|clones| package_clones(places).contains(&(self, clones.into())))
                     && path.join("PKGBUILD").is_file()
             }
+            Self::Pnpm if holds_programs(path) => false,
             _ => known_places(places).contains(&(self, path.to_path_buf())),
         }
     }
@@ -367,6 +368,21 @@ fn known_places(places: &Places) -> Vec<(Rule, PathBuf)> {
         .into_iter()
         .map(|(rule, path)| (rule, real(&path).unwrap_or(path)))
         .collect()
+}
+
+/// The stores of pnpm.
+pub fn pnpm_stores(places: &Places) -> impl Iterator<Item = PathBuf> {
+    let known = known_places(places).into_iter();
+    known.filter_map(|(rule, path)| (rule == Rule::Pnpm).then_some(path))
+}
+
+/// Whether programs run from this store of pnpm: since its version 11, what is
+/// installed for every project is only there, in `links` (`store/v11/links`).
+pub fn holds_programs(store: &Path) -> bool {
+    let versions = std::fs::read_dir(store).into_iter().flatten().flatten();
+    std::iter::once(store.to_path_buf())
+        .chain(versions.map(|version| version.path()))
+        .any(|folder| folder.join("links").is_dir())
 }
 
 /// Where the package helpers of Arch Linux keep one folder per package.

@@ -500,6 +500,11 @@ impl State {
             }
             links.push((t("analyse_again").to_string(), false, Message::AnalyseAgain));
         }
+        if let Some(other) = app.other() {
+            let place = start_name(app, &other.report().request.root);
+            let back = t_with("back_to", &[("place", &place)]);
+            links.push((back, false, Message::GoToOther));
+        }
         if app.finder.is_some() {
             links.push((t("find_close").to_string(), false, Message::CloseFinder));
         } else if explorer.travel().is_none() {
@@ -571,8 +576,11 @@ impl State {
             lines = lines.push(state_link(look, self.links.remove(0)));
         }
         if let Some(path) = &self.path {
-            let width = room(bottom + line);
-            let path = one_line(look, path, 12.0, look.muted, width, false);
+            // Apart from the links: it leads nowhere.
+            let gap = look.px(8.0);
+            let width = room(bottom + gap + line);
+            let path = one_line(look, path, 12.0, look.faint, width, false);
+            lines = lines.push(space().height(gap));
             lines = lines.push(beside_links(look, path));
         }
         lines.into()

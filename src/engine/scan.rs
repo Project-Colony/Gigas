@@ -126,6 +126,8 @@ pub enum ScanError {
     NotAFolder,
     /// The starting point cannot be read.
     Root(Problem),
+    /// The disk that has to be read again is not there.
+    Away(PathBuf),
     /// The analysis stopped before the end.
     Stopped(Problem),
 }

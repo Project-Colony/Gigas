@@ -179,7 +179,7 @@ pub fn read_again(candidate: &Candidate, cancelled: &AtomicBool) -> Result<Scan,
         scan::scan(&Request::folder(path), cancelled, |_| ()).map_err(|error| match error {
             ScanError::Cancelled => Refusal::Cancelled,
             // It was there a moment ago.
-            ScanError::Root(_) | ScanError::NotAFolder => Refusal::Missing,
+            ScanError::Root(_) | ScanError::NotAFolder | ScanError::Away(_) => Refusal::Missing,
             ScanError::Stopped(_) => Refusal::Unreadable(path.clone()),
         })?;
     if let Some(folder) = scan.unreadable.keys().next() {

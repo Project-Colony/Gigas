@@ -2,6 +2,8 @@
 //! `src/screens/`.
 
 mod again;
+#[cfg(test)]
+mod again_tests;
 pub mod basket;
 mod bin;
 #[cfg(test)]
@@ -46,7 +48,7 @@ use crate::ui::rows;
 use crate::ui::rows::Heights;
 use crate::ui::{Look, Plan, ring};
 use crate::{desktop, screens, wording};
-use again::{Again, Told};
+use again::{Again, ToRead, Told};
 use basket::{Basket, Phase};
 use bin::{Contents, Emptying, PutBackAnswer, Undo};
 use colony_ui::preferences::Change;
@@ -62,7 +64,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use time::{Daily, TimerAnswer, TimerWork};
-use views::Views;
+use views::{View, Views};
 use waiting::Waiting;
 
 /// The names of the lists that the arrows scroll.
@@ -108,6 +110,8 @@ pub struct App {
     pub screen: Screen,
     /// The analysis that the user went up from, while the disks are on screen.
     below: Option<Box<Explorer>>,
+    /// The analysis of another place that was on screen before this one.
+    other: Option<Box<Explorer>>,
     /// The disk that is on screen above it. `None` for the whole computer.
     above: Option<PathBuf>,
     views: Views,
@@ -166,6 +170,8 @@ pub struct Reading {
     cancelled: Arc<AtomicBool>,
     /// The analysis on screen before, which comes back when this one stops.
     before: Option<Box<Explorer>>,
+    /// What was still to be read again in it, and is read now with the rest.
+    done: ToRead,
 }
 
 impl Reading {
@@ -177,6 +183,11 @@ impl Reading {
             let known = &before.report().request.root;
             !before.is_partial() && *known == self.request.root
         })
+    }
+
+    /// The analysis of another place, which stays at hand.
+    pub fn other(&self) -> Option<&Explorer> {
+        self.before.as_deref().filter(|_| !self.is_known())
     }
 }
 
@@ -269,6 +280,8 @@ pub enum Message {
     Forward,
     /// Back to the analysis below the disks.
     GoDown,
+    /// Back to the analysis of another place.
+    GoToOther,
 
     OpenFinder,
     CloseFinder,
@@ -453,6 +466,7 @@ impl App {
             disks: None,
             screen: Screen::Start,
             below: None,
+            other: None,
             above: None,
             views: Views::default(),
             again: None,
@@ -488,6 +502,12 @@ impl App {
             && walks == self.views.walks
         {
             self.views.leave(before);
+        }
+        // What waited behind a question or another view.
+        let reads = self.again.is_some();
+        let reading = self.go_on_reading();
+        if !reads && self.again.is_some() {
+            return Task::batch([task, reading]);
         }
         task
     }
@@ -605,6 +625,10 @@ impl App {
                 self.go_down();
                 return self.follow_table();
             }
+            Message::GoToOther => {
+                self.go_to_other();
+                return Task::batch([self.follow_table(), self.look_at_the_disk()]);
+            }
 
             Message::ReadAgain(folders) => return self.read_again(folders, Told::Difference),
             Message::ReadPartAgain => return self.read_part_again(),
@@ -612,7 +636,7 @@ impl App {
             Message::ReadRefusedAgain => return self.read_refused_again(),
             Message::Again(number, event) => return self.again(number, event),
             Message::AgainEnded(number) => self.again_ended(number),
-            Message::StopAgain => self.stop_again(),
+            Message::StopAgain => return self.stop_again(),
             Message::Focused => return self.look_at_the_disk(),
             Message::Looked(number, news) => return self.looked(number, &news),
 
@@ -740,7 +764,7 @@ impl App {
                 return self.follow_table();
             }
             Message::DoNotCount(node) => return self.do_not_count(node),
-            Message::CountAgain(path) => return self.count_again(&path),
+            Message::CountAgain(path) => return self.count_again(&path, Vec::new()),
             Message::ForgetLeftOut(path) => self.forget_left_out(&path),
             Message::LeftOutIsComplete => {
                 if self.edit(|prefs| prefs.left_out_lost = false) {
@@ -1038,13 +1062,8 @@ impl App {
         let Some(guard) = self.guard() else {
             return;
         };
-        let explorer = match &mut self.screen {
-            Screen::Ready(explorer) => Some(explorer),
-            Screen::Reading(reading) => reading.before.as_mut(),
-            Screen::Start | Screen::Failed { .. } => self.below.as_mut(),
-        };
-        if let Some(explorer) = explorer {
-            explorer.protect(guard.protection);
+        for explorer in self.analyses_mut() {
+            explorer.protect(guard.protection.clone());
         }
         // What was on the list may not be allowed to go any more.
         if !self.is_moving() {
@@ -1088,20 +1107,30 @@ impl App {
             self.fail(t("no_home").to_string());
             return Task::none();
         };
-        let request = request.without(self.prefs.left_out_paths());
-        self.number += 1;
-        let number = self.number;
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let stream = analysis::start(
-            request.clone(),
-            guard,
-            data.join("history"),
-            Arc::clone(&cancelled),
-        );
+        let is_it = |other: &Explorer| other.report().request.root == request.root;
+        let history = data.join("history");
+        if self.other().is_some_and(is_it) {
+            // It comes back when this one is stopped, or gives its view.
+            self.go_to_other();
+        }
         let before = match std::mem::replace(&mut self.screen, Screen::Start) {
             Screen::Ready(explorer) => Some(explorer),
             _ => self.below.take(),
         };
+        let done = before.as_ref().filter(|before| {
+            let known = &before.report().request.root;
+            *known == request.root
+        });
+        let done = done
+            .map(|before| before.to_read.clone())
+            .unwrap_or_default();
+        let mut left_out = self.prefs.left_out.clone();
+        done.apply(&mut left_out);
+        let request = request.without(left_out.into_iter().map(|one| one.path));
+        self.number += 1;
+        let number = self.number;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let stream = analysis::start(request.clone(), guard, history, Arc::clone(&cancelled));
         self.above = None;
         self.again = None;
         self.side = Side::About;
@@ -1115,6 +1144,7 @@ impl App {
             circle: Vec::new(),
             cancelled,
             before,
+            done,
         });
         Task::run(stream, move |event| Message::Analysis(number, event))
             .chain(Task::done(Message::AnalysisEnded(number)))
@@ -1179,32 +1209,42 @@ impl App {
         if let Some(problem) = &report.history_problem {
             self.fail(problem.clone());
         }
+        let (before, done) = match std::mem::replace(&mut self.screen, Screen::Start) {
+            Screen::Reading(reading) => (reading.before, reading.done),
+            _ => (None, ToRead::default()),
+        };
+        let is_partial = report.scan.is_partial;
+        if !is_partial {
+            self.count_from_now_on(&done);
+        }
         let mut explorer = Explorer::new(report, guard.protection, &self.prefs);
-        // The user stays in the view of before.
-        if let Screen::Reading(Reading {
-            before: Some(before),
-            ..
-        }) = &self.screen
-            && before.report().request.root == explorer.report().request.root
-        {
-            explorer.resume(before);
-            self.follow_comparison(before, &mut explorer);
-        } else {
-            self.views.forget();
+        match before {
+            // The user stays in the view of before.
+            Some(mut before) if before.report().request.root == explorer.report().request.root => {
+                explorer.to_read = std::mem::take(&mut before.to_read).without(&done);
+                explorer.resume(&before);
+                self.follow_comparison(&before, &mut explorer);
+            }
+            Some(before) => {
+                self.views.leave(View::of(&before));
+                // A whole one is worth more than one that was stopped.
+                if !before.is_partial() || self.other.is_none() {
+                    self.other = Some(before);
+                }
+            }
+            None => self.views.forget(),
         }
         self.table_offset = 0.0;
-        let is_partial = explorer.is_partial();
         self.screen = Screen::Ready(Box::new(explorer));
-        self.look_number += 1;
         let opening = self.opening.take();
         self.show_opening(opening);
-        let found = self.search_again();
+        let followed = self.follow_new_tree();
         let told = if is_partial {
             self.tell(t("scan_stopped_early").to_string())
         } else {
             Task::none()
         };
-        Task::batch([told, self.follow_waiting(), found])
+        Task::batch([told, followed])
     }
 
     /// Ends an analysis that gave nothing. The one before comes back.

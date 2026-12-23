@@ -301,6 +301,13 @@ impl Tree {
         });
     }
 
+    /// Whether an entry is on the disk and counts, as far as is known: neither it nor
+    /// what holds it was taken out.
+    pub fn is_there(&self, id: NodeId) -> bool {
+        let is_closed = |above| matches!(self.node(above).kind, Kind::Gone | Kind::LeftOut);
+        self.node(id).kind != Kind::Gone && !self.ancestors(id).any(is_closed)
+    }
+
     pub fn root(&self) -> NodeId {
         NodeId(0)
     }
@@ -424,47 +431,55 @@ impl Tree {
             self.children[block][position..].rotate_left(1);
             self.nodes[parent.index()].children -= 1;
         }
-        self.discount(id);
+        self.discount(&[id]);
+        self.nodes[id.index()].kind = Kind::Gone;
     }
 
     /// Forgets what a folder holds, as if it had not been read. It stays in its
     /// place with a size of zero.
     pub fn leave_out(&mut self, id: NodeId) {
-        if self.node(id).is_folder() {
-            self.empty(id, Kind::LeftOut);
+        if self.node(id).is_folder() && self.parent(id).is_some() {
+            self.empty(&[id], Kind::LeftOut);
         }
     }
 
-    /// The same for what is no longer on the disk.
-    pub fn mark_gone(&mut self, id: NodeId) {
-        self.empty(id, Kind::Gone);
+    /// The same for what is no longer on the disk. None of `ids` is inside another
+    /// one, or the start of the tree.
+    pub fn mark_gone(&mut self, ids: &[NodeId]) {
+        self.empty(ids, Kind::Gone);
     }
 
-    fn empty(&mut self, id: NodeId, kind: Kind) {
-        if self.parent(id).is_none() {
-            return;
+    fn empty(&mut self, ids: &[NodeId], kind: Kind) {
+        self.discount(ids);
+        let mut around = HashSet::new();
+        for id in ids {
+            let node = &mut self.nodes[id.index()];
+            node.kind = kind;
+            node.children = 0;
+            (node.files, node.size) = (0, 0);
+            (node.small_files, node.small_size) = (0, 0);
+            around.insert(node.parent);
         }
-        self.discount(id);
-        let node = &mut self.nodes[id.index()];
-        node.kind = kind;
-        node.children = 0;
-        (node.files, node.size) = (0, 0);
-        (node.small_files, node.small_size) = (0, 0);
-        if let Some(parent) = self.parent(id) {
-            self.sort_children(parent);
+        for folder in around {
+            self.sort_children(folder);
         }
     }
 
-    /// Takes an entry and everything below it out of the totals.
-    fn discount(&mut self, id: NodeId) {
-        let inside = self.inside(&[id]);
-        let removed = self.nodes[id.index()].clone();
+    /// Takes entries and everything below them out of the totals, in one pass over
+    /// the tree: the window waits for it.
+    fn discount(&mut self, ids: &[NodeId]) {
+        let inside = self.inside(ids);
         // Sorted once at the end: thousands of files can share a folder.
-        let mut changed: HashSet<_> = self.ancestors(id).collect();
-        for folder in &changed {
-            let folder = &mut self.nodes[folder.index()];
-            folder.size -= removed.size;
-            folder.files = folder.files.saturating_sub(removed.files);
+        let mut changed = HashSet::new();
+        for id in ids {
+            let (size, files) = (self.node(*id).size, self.node(*id).files);
+            let around: Vec<_> = self.ancestors(*id).collect();
+            for folder in around {
+                let node = &mut self.nodes[folder.index()];
+                node.size -= size;
+                node.files = node.files.saturating_sub(files);
+                changed.insert(folder);
+            }
         }
 
         for file in self.links.forget(|name| inside[name.holder().index()]) {

@@ -209,7 +209,7 @@ fn a_late_look_is_about_nothing() {
     let news = |app: &mut App, number| {
         let news = News {
             gone: vec![games],
-            changed: Vec::new(),
+            ..News::default()
         };
         send(app, Message::Looked(number, news));
     };
@@ -238,7 +238,7 @@ fn a_late_look_is_about_nothing() {
     send(&mut app, Message::Enter(documents));
     let gone = News {
         gone: vec![documents, node(&app, "Documents/Repositories")],
-        changed: Vec::new(),
+        ..News::default()
     };
     let number = app.look_number;
     send(&mut app, Message::Looked(number, gone));
@@ -548,6 +548,7 @@ fn nothing_is_drawn_while_nothing_happens() {
             let news = News {
                 gone: vec![node(&app, "Jeux")],
                 changed: vec![node(&app, "Documents")],
+                ..News::default()
             };
             let number = app.look_number;
             send(&mut app, Message::Looked(number, news));

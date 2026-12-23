@@ -125,6 +125,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "again_cancelled",
         "Reading stopped. The analysis stays as it was.",
     ),
+    (
+        "disk_is_away",
+        "{path} is no longer there, its disk may be unmounted. The analysis stays as it was.",
+    ),
     ("stopped_at", "Stopped {day} at {time}"),
     ("find_name", "a name"),
     ("found_one", "{n} found"),
@@ -198,6 +202,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("gone_short", "gone"),
     ("gone_fact", "It has gone since the analysis."),
     ("gone_after", "The totals no longer count it."),
+    ("read_now_fact", "Gigas is reading it again."),
+    ("read_now_after", "Its numbers are still those of before."),
     ("changed_fact", "It has changed since the analysis."),
     ("changed_after", "Its size may be another one now."),
     ("has_changed_short", "changed"),
@@ -210,7 +216,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("prefix_fact", "The Windows folders of one Steam game."),
     (
         "prefix_after",
-        "They may hold your saves, so Gigas never offers them.",
+        "They may hold your saves. To put them in the bin, you will have to write the name of the folder.",
     ),
     ("shaders_fact", "The shaders of one Steam game."),
     ("game_fact", "A game that Steam installed."),
@@ -327,8 +333,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("no_cache_here", "No known cache here."),
     ("no_cache", "No known cache in {folder}."),
     ("see_all_caches", "Look in the whole analysis"),
-    ("show_parts", "In parts"),
-    ("hide_parts", "As a whole"),
+    ("parts_one", "{n} part"),
+    ("parts_many", "{n} parts"),
     ("part_profile", "Only {name}"),
     ("part_incremental", "Only {name}"),
     ("to_others", "In a terminal"),
@@ -336,7 +342,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "to_others_desc",
         "The program that made them knows what is in use. Gigas runs none of these commands.",
     ),
-    ("advice_uv", "Removes what no project uses any more."),
+    ("advice_unused", "The command removes what no project uses."),
+    (
+        "advice_programs",
+        "To keep: programs that pnpm installed need it.",
+    ),
     ("advice_toolchain_name", "Rust {name}"),
     (
         "advice_toolchain",
@@ -371,7 +381,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("list_copied", "The list is copied."),
     ("rest_title", "Where the rest is"),
     ("rest_hidden", "Not in the files"),
-    ("rest_more", "Files beyond that"),
+    ("rest_name", "Rest"),
+    ("rest_more", "The files take less by"),
     ("rest_used", "Used on the disk"),
     ("rest_left", "{size} left the count"),
     (
@@ -384,16 +395,25 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "rest_compressed_text",
         "This disk compresses files. They take less than the size that Gigas shows, and Linux tells the real one to the administrator only.",
     ),
-    ("rest_see", "See them"),
+    ("rest_see_one", "See it"),
+    ("rest_see_many", "See them"),
     ("rest_apart_one", "{n} folder is not counted"),
     ("rest_apart_many", "{n} folders are not counted"),
     (
-        "rest_apart_text",
+        "rest_apart_text_one",
         "Another disk or volume starts there, or you left it out.",
     ),
     (
-        "rest_closed_text",
-        "What they hold is used and not counted.",
+        "rest_apart_text_many",
+        "Other disks or volumes start there, or you left them out.",
+    ),
+    (
+        "rest_closed_text_one",
+        "What it holds takes space and is not counted.",
+    ),
+    (
+        "rest_closed_text_many",
+        "What they hold takes space and is not counted.",
     ),
     ("rest_held", "{size} in deleted files"),
     (
@@ -403,16 +423,16 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("rest_snapshots", "Snapshots"),
     (
         "rest_snapshots_text",
-        "Snapshots and volumes that are not mounted keep files that no folder shows. “sudo btrfs subvolume list /” names them.",
+        "Snapshots and volumes that are not mounted keep files that no folder shows. This command gives their names:",
     ),
-    ("rest_btrfs", "Blocks of btrfs"),
+    ("rest_btrfs", "Space set aside by btrfs"),
     (
-        "rest_btrfs_text",
-        "btrfs has given {given} of {size} to its blocks, and {left} are left to give. Its lists of files fill {percent}% of theirs.",
+        "rest_btrfs_fine",
+        "Nothing to do here. btrfs sets space aside in blocks before it writes: it has {left} left to set aside, and the index of your files takes {percent}% of its share.",
     ),
     (
         "rest_btrfs_tight",
-        "Programs may soon get “no space left” although {free} are free. This command puts half empty blocks together:",
+        "This disk may soon say that it is full although {free} are free. btrfs sets space aside in blocks before it writes: only {left} are left to set aside, and the index of your files already takes {percent}% of its share. This command frees half empty blocks:",
     ),
     ("rest_unknown", "The disk itself"),
     (
@@ -640,6 +660,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     // The analysis
     ("reading_title", "Analysing…"),
     ("stop_shows", "Stopping shows what was read so far."),
+    (
+        "stop_keeps_other",
+        "Stopping shows what was read so far. The analysis of “{place}” stays at hand, with Alt+Left.",
+    ),
     ("stop_keeps", "Stopping keeps the analysis of before."),
     ("closed_folders_one", "{n} folder cannot be read"),
     ("closed_folders_many", "{n} folders cannot be read"),
@@ -743,6 +767,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "scan_root_unreadable",
         "{error} Choose another folder, or check its access rights and its disk.",
+    ),
+    (
+        "scan_away",
+        "{path} is no longer the folder that was read, its disk may be unmounted. Nothing has changed here. Mount this disk, or start a new analysis.",
     ),
     (
         "scan_stopped",

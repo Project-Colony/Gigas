@@ -337,6 +337,7 @@ fn today_can_be_compared_with_another_day() {
             circle: Vec::new(),
             cancelled: Arc::default(),
             before: Some(before),
+            done: super::again::ToRead::default(),
         });
         let finished = analysis::Event::Finished(Arc::new(next));
         send(&mut app, Message::Analysis(9, finished));
@@ -401,6 +402,17 @@ fn the_culprit_is_named_and_a_click_goes_there() {
     assert_eq!(view(&app).folder(), node(&app, ".cache/colony-builds"));
 }
 
+/// Takes back the last thing, which counts once the folder is read.
+fn undo_and_read(app: &mut App) {
+    let before = app.prefs.left_out.clone();
+    send(app, Message::Undo);
+    assert!(app.again.is_some());
+    assert_eq!(app.prefs.left_out, before);
+    let finished = crate::engine::again::Event::Finished(Arc::new(report(true)));
+    let number = app.number;
+    send(app, Message::Again(number, finished));
+}
+
 #[test]
 fn a_folder_left_out_leaves_the_totals_and_keeps_its_place() {
     with_globals(|| {
@@ -454,7 +466,7 @@ fn a_folder_left_out_leaves_the_totals_and_keeps_its_place() {
         // The menu offers the way back, and Ctrl+Z is one too.
         let choices = app.choices(view(&app), builds, &view(&app).tree().path(builds));
         assert!(matches!(choices[0].1, Message::CountAgain(_)));
-        send(&mut app, Message::Undo);
+        undo_and_read(&mut app);
         assert!(app.prefs.left_out.is_empty());
     });
 }
@@ -509,7 +521,9 @@ fn a_folder_left_out_with_another_one_in_it_keeps_the_size_of_both() {
         assert_eq!(app.prefs.left_out[0].size, taken);
         assert_eq!(view(&app).left_out()[&cache], taken);
         assert!((sweep(&app) - before).abs() < 1e-4);
-        send(&mut app, Message::Undo);
+        let both = app.prefs.left_out.clone();
+        undo_and_read(&mut app);
+        assert_ne!(both, inner);
         assert_eq!(app.prefs.left_out, inner);
     });
 }

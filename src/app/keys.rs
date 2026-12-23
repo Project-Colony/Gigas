@@ -174,7 +174,7 @@ impl App {
 
     /// The view that shows folders: the circle, or the list where the circle
     /// has no room.
-    fn home_stage(&self) -> Stage {
+    pub(super) fn home_stage(&self) -> Stage {
         let look = Look::current(self.window);
         if Plan::new(screens::page_size(self), &look, false).circle_fits {
             Stage::Circle

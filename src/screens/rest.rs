@@ -85,19 +85,19 @@ fn causes<'a>(
     }
     let apart = explorer.not_entered().len() + explorer.left_out().len();
     if apart > 0 {
-        let see = link(look, t("rest_see"), Some(Message::ShowNotRead));
-        let text = t("rest_apart_text").to_string();
+        let see = see_them(look, apart);
+        let text = wording::count("rest_apart_text", apart as u64);
         let title = wording::count("rest_apart", apart as u64);
-        causes.push(cause(&title, text, Some(see.into())));
+        causes.push(cause(&title, text, Some(see)));
     }
     let closed = explorer.report().scan.unreadable.len();
     if closed > 0 {
         let ways = [
-            link(look, t("rest_see"), Some(Message::ShowNotRead)).into(),
+            see_them(look, closed),
             link(look, t("copy_list"), Some(Message::CopyNotRead)).into(),
         ];
         let title = wording::count("closed_folders", closed as u64);
-        let text = t("rest_closed_text").to_string();
+        let text = wording::count("rest_closed_text", closed as u64);
         causes.push(cause(&title, text, Some(links(look, ways))));
     }
     if !rest.held.is_empty() {
@@ -126,8 +126,13 @@ fn causes<'a>(
         let (text, balance) = blocks(rest, btrfs, look);
         causes.push(cause(t("rest_btrfs"), text, balance));
         if rest.space.used > found {
+            let list = format!(
+                "sudo btrfs subvolume list {}",
+                wording::in_a_command(&rest.root)
+            );
             let text = t("rest_snapshots_text").to_string();
-            causes.push(cause(t("rest_snapshots"), text, None));
+            let list = to_copy(look, list);
+            causes.push(cause(t("rest_snapshots"), text, Some(list)));
         }
     }
     let text = t(if causes.is_empty() {
@@ -139,36 +144,45 @@ fn causes<'a>(
     causes
 }
 
-/// What btrfs has given to its blocks, and what to do when nothing is left to give.
+fn see_them<'a>(look: &Look, count: usize) -> Element<'a, Message> {
+    let label = wording::count("rest_see", count as u64);
+    link(look, label, Some(Message::ShowNotRead)).into()
+}
+
+/// A command under a cause.
+fn to_copy<'a>(look: &Look, text: String) -> Element<'a, Message> {
+    let line = command(
+        look,
+        &text,
+        t("copy_command"),
+        Message::CopyCommand(text.clone()),
+    );
+    column![space().height(look.px(6.0)), line].into()
+}
+
+/// Whether btrfs has room left to give to its blocks, and what to do when it has not.
 fn blocks<'a>(
     rest: &Rest,
     btrfs: &Allocation,
     look: &Look,
 ) -> (String, Option<Element<'a, Message>>) {
     let percent = btrfs.metadata_used * 100 / btrfs.metadata.max(1);
-    let numbers = t_with(
-        "rest_btrfs_text",
-        &[
-            ("given", &wording::size(btrfs.given)),
-            ("size", &wording::size(btrfs.size)),
-            ("left", &wording::size(btrfs.left())),
-            ("percent", &percent.to_string()),
-        ],
-    );
-    if !btrfs.is_tight() {
-        return (numbers, None);
-    }
+    let (left, percent) = (wording::size(btrfs.left()), percent.to_string());
     let free = wording::size(rest.space.free);
-    let why = t_with("rest_btrfs_tight", &[("free", &free)]);
+    if !btrfs.is_tight() {
+        let numbers = [("left", left.as_str()), ("percent", &percent)];
+        return (t_with("rest_btrfs_fine", &numbers), None);
+    }
+    let numbers = [
+        ("left", left.as_str()),
+        ("percent", &percent),
+        ("free", &free),
+    ];
+    let why = t_with("rest_btrfs_tight", &numbers);
     // It moves what is in half empty blocks into others.
     let balance = format!(
         "sudo btrfs balance start -dusage=50 {}",
         wording::in_a_command(&rest.root)
     );
-    let copy = Message::CopyCommand(balance.clone());
-    let balance = column![
-        space().height(look.px(6.0)),
-        command(look, &balance, t("copy_command"), copy),
-    ];
-    (format!("{numbers} {why}"), Some(balance.into()))
+    (why, Some(to_copy(look, balance)))
 }

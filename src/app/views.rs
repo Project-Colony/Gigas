@@ -63,6 +63,17 @@ impl Views {
     }
 }
 
+impl View {
+    pub fn of(explorer: &Explorer) -> Self {
+        let tree = explorer.tree();
+        Self::Folder {
+            root: tree.path(tree.root()),
+            folder: tree.path(explorer.folder()),
+            stage: explorer.stage,
+        }
+    }
+}
+
 impl App {
     /// What is on screen. `None` when it is nothing to come back to.
     pub(super) fn view_now(&self) -> Option<View> {
@@ -71,14 +82,7 @@ impl App {
                 Some(disk) => View::Disk(disk.clone()),
                 None => View::Computer,
             }),
-            Screen::Ready(explorer) => {
-                let tree = explorer.tree();
-                Some(View::Folder {
-                    root: tree.path(tree.root()),
-                    folder: tree.path(explorer.folder()),
-                    stage: explorer.stage,
-                })
-            }
+            Screen::Ready(explorer) => Some(View::of(explorer)),
             Screen::Reading(_) | Screen::Failed { .. } => None,
         }
     }
@@ -97,7 +101,7 @@ impl App {
             if self.view_now().is_some_and(|there| there != now) {
                 self.views.came_from(now, forward);
                 self.table_offset = 0.0;
-                return self.follow_table();
+                return Task::batch([self.follow_table(), self.look_at_the_disk()]);
             }
         }
         Task::none()
@@ -116,13 +120,13 @@ impl App {
                     let tree = explorer.tree();
                     tree.path(tree.root()) == *root
                 };
-                if self
-                    .analysis_at_hand()
-                    .is_none_or(|explorer| !is_it(explorer))
-                {
+                if self.analysis_at_hand().is_some_and(is_it) {
+                    self.go_down();
+                } else if self.other().is_some_and(is_it) {
+                    self.go_to_other();
+                } else {
                     return;
                 }
-                self.go_down();
                 self.explore(|explorer| {
                     explorer.show(*stage);
                     if let Some(node) = explorer.tree().find(folder) {
@@ -146,6 +150,31 @@ impl App {
             Screen::Ready(explorer) => Some(explorer),
             _ => self.below.as_deref_mut(),
         }
+    }
+
+    /// The analysis of another place that was on screen before this one.
+    pub fn other(&self) -> Option<&Explorer> {
+        self.other.as_deref()
+    }
+
+    /// Every analysis that is in memory.
+    pub(super) fn analyses_mut(&mut self) -> impl Iterator<Item = &mut Box<Explorer>> {
+        let known = match &mut self.screen {
+            Screen::Ready(explorer) => Some(explorer),
+            Screen::Reading(reading) => reading.before.as_mut(),
+            Screen::Start | Screen::Failed { .. } => self.below.as_mut(),
+        };
+        known.into_iter().chain(&mut self.other)
+    }
+
+    /// The other analysis takes the place of this one, which stays at hand.
+    pub(super) fn go_to_other(&mut self) {
+        if self.other.is_none() || self.is_moving() {
+            return;
+        }
+        self.go_above(None);
+        std::mem::swap(&mut self.below, &mut self.other);
+        self.go_down();
     }
 
     /// The disk that the analysis is a part of. `None` for a whole disk.
@@ -173,7 +202,7 @@ impl App {
             }
             self.waiting.detach();
         }
-        // What is read again is about what is no longer on screen.
+        // What is still to be read waits with its analysis.
         self.again = None;
         self.finder = None;
         self.screen = Screen::Start;

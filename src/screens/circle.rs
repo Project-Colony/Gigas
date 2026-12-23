@@ -78,11 +78,13 @@ pub fn of_folder<'a>(
                 shade,
                 hatched: apart.is_some(),
                 gone: is_gone,
-                sign: if explorer.has_changed(node) {
-                    Some(Sign::Changed)
-                } else {
-                    is_locked().then_some(Sign::Lock)
-                },
+                signs: [
+                    is_locked().then_some(Sign::Lock),
+                    explorer.has_changed(node).then_some(Sign::Changed),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
                 waits: !waiting.is_empty() && waits(node),
                 dimmed: is_out || find::is_dimmed(app, explorer, node),
                 striped: lit.as_ref().is_some_and(|lit| lit.is_most_of(tree, node)),
@@ -131,7 +133,8 @@ pub fn of_folder<'a>(
                 hint: t("hint_why").to_string(),
                 ..Centre::default()
             };
-            (hidden as f32 * std::f32::consts::TAU, centre)
+            let angle = hidden as f32 * std::f32::consts::TAU;
+            (angle, t("rest_name"), centre)
         }),
         is_hidden_chosen: matches!(app.side, Side::Rest),
         is_rest_unknown: false,

@@ -1,6 +1,7 @@
 //! A finished analysis and where the user is in it. No drawing here, and
 //! nothing that touches the user's files.
 
+use super::again::ToRead;
 use crate::engine::advice::Advice;
 use crate::engine::analysis::Report;
 use crate::engine::bin::{Candidate, Refusal};
@@ -114,6 +115,9 @@ pub struct Explorer {
     gone: HashMap<NodeId, u64>,
     /// The parts whose content is not what the analysis saw.
     changed: HashSet<NodeId>,
+    /// The disks that were not there at the last look.
+    away: Vec<PathBuf>,
+    pub to_read: ToRead,
     /// The room that what does not count still has in the circle, in each folder
     /// around it.
     kept_room: HashMap<NodeId, u64>,
@@ -201,6 +205,8 @@ impl Explorer {
             left_out: HashMap::new(),
             gone: HashMap::new(),
             changed: HashSet::new(),
+            away: Vec::new(),
+            to_read: ToRead::default(),
             kept_room: HashMap::new(),
             thinnest: ring::thinnest(1.0),
             opened: HashSet::new(),
@@ -431,7 +437,7 @@ impl Explorer {
     pub fn leave_out(&mut self, node: NodeId) {
         let path = self.tree().path(node);
         let size = self.room_of(node);
-        self.without(node, |report| report.scan.tree.leave_out(node));
+        self.without(&[node], |report| report.scan.tree.leave_out(node));
         self.missing.left_out.push(path.clone());
         self.find_left_out(&[LeftOut { path, size }]);
         self.changed.remove(&node);
@@ -481,11 +487,13 @@ impl Explorer {
             CacheLine::ToOthers | CacheLine::Advice(_) => None,
         });
         nodes.extend(listed);
+        // They may be back.
+        nodes.extend(self.gone.keys());
         let mut nodes: Vec<_> = nodes
             .into_iter()
             .filter(|node| {
                 let kind = tree.node(*node).kind;
-                kind != Kind::Gone && kind != Kind::LeftOut && !kind.is_elsewhere()
+                kind != Kind::LeftOut && !kind.is_elsewhere()
             })
             .collect();
         nodes.sort_unstable();
@@ -497,50 +505,60 @@ impl Explorer {
 
     /// Takes in what became of those parts. Returns whether it is news.
     pub fn learn(&mut self, news: &News) -> bool {
+        self.away.clone_from(&news.away);
         let tree = self.tree();
         // One that went to the bin during the look was taken out already.
-        let is_there = |node: &NodeId| tree.find(&tree.path(*node)) == Some(*node);
-        let is_known = |node: &NodeId| self.gone.contains_key(node) || !is_there(node);
+        let is_there = |node: &NodeId| tree.is_there(*node);
+        let all: HashSet<_> = news.gone.iter().copied().collect();
         // What it held went with it.
+        let is_alone = |node: &NodeId| !tree.ancestors(*node).any(|above| all.contains(&above));
         let gone: Vec<_> = news
             .gone
             .iter()
             .copied()
-            .filter(|node| !is_known(node) && tree.parent(*node).is_some())
-            .filter(|node| {
-                !tree
-                    .ancestors(*node)
-                    .any(|above| news.gone.contains(&above))
-            })
+            .filter(|node| is_there(node) && tree.parent(*node).is_some() && is_alone(node))
             .collect();
         let changed: Vec<_> = news.changed.iter().copied().filter(is_there).collect();
         let before = self.changed.len();
         self.changed.extend(changed);
-        for node in &gone {
-            self.lose(*node);
+        if !gone.is_empty() {
+            self.lose(&gone);
         }
-        self.changed.retain(|node| !self.gone.contains_key(node));
         !gone.is_empty() || self.changed.len() != before
+    }
+
+    /// The disks that were not there at the last look.
+    pub fn away(&self) -> &[PathBuf] {
+        &self.away
     }
 
     /// Takes what is no longer on the disk out of the totals. It keeps its place, so
     /// that nothing moves under the pointer.
-    fn lose(&mut self, node: NodeId) {
-        let size = self.room_of(node);
-        self.without(node, |report| report.scan.tree.mark_gone(node));
-        self.gone.insert(node, size);
+    fn lose(&mut self, nodes: &[NodeId]) {
+        let sizes: Vec<_> = nodes.iter().map(|node| self.room_of(*node)).collect();
+        self.without(nodes, |report| report.scan.tree.mark_gone(nodes));
+        self.gone.extend(nodes.iter().copied().zip(sizes));
         self.keep_room();
-        let tree = &self.report.scan.tree;
-        let is_inside = |one: NodeId| tree.ancestors(one).any(|above| above == node);
-        if (self.folder == node || is_inside(self.folder))
-            && let Some(parent) = tree.parent(node)
+        self.leave_what_is_gone();
+        let tree = self.tree();
+        // It is told about the whole that went.
+        let whole = self.chosen.and_then(|chosen| {
+            let mut around = tree.ancestors(chosen);
+            around.find(|above| self.gone.contains_key(above))
+        });
+        match whole {
+            Some(whole) => self.choose(Some(whole)),
+            None => self.refresh(),
+        }
+    }
+
+    /// The folder on screen went: the nearest one around it is shown.
+    fn leave_what_is_gone(&mut self) {
+        while !self.tree().is_there(self.folder)
+            && let Some(parent) = self.tree().parent(self.folder)
         {
             self.folder = parent;
             self.motion = None;
-        }
-        match self.chosen {
-            Some(chosen) if is_inside(chosen) => self.choose(Some(node)),
-            _ => self.refresh(),
         }
     }
 
@@ -582,6 +600,10 @@ impl Explorer {
         let chosen = before.chosen.and_then(find);
         let below = around(before.caches_below);
         let opened = before.opened.iter().copied().filter_map(find).collect();
+        // Those that can still go. The window looks at which are in its list.
+        let ticked = before.ticked.iter().copied().filter_map(find);
+        let ticked = ticked.filter(|node| self.locked(*node).is_none()).collect();
+        self.ticked = ticked;
         self.opened = opened;
         self.caches_below = below.unwrap_or(self.tree().root());
         self.filter = before.filter;
@@ -618,7 +640,7 @@ impl Explorer {
         if self.is_partial() {
             return Some(Refusal::Partial);
         }
-        if tree.node(node).kind == Kind::Gone {
+        if !tree.is_there(node) {
             return Some(Refusal::Missing);
         }
         if tree.node(node).kind.is_elsewhere() {
@@ -726,6 +748,26 @@ impl Explorer {
         let first = first.copied();
         self.choose(first);
         self.is_picked = false;
+    }
+
+    /// Chooses a part for the user, who can still choose another one.
+    pub fn suggest(&mut self, node: NodeId) {
+        self.choose(Some(node));
+        self.is_picked = false;
+    }
+
+    /// Keeps the chosen part when the folder on screen shows it.
+    pub fn choose_in_sight(&mut self) {
+        if !self.chosen.is_some_and(|node| self.is_shown(node)) {
+            self.choose_first();
+        }
+    }
+
+    /// The part of the circle that is `node` or holds it.
+    pub fn drawn_around(&self, node: NodeId) -> Option<NodeId> {
+        let slices = self.rings().slices;
+        let mut around = std::iter::once(node).chain(self.tree().ancestors(node));
+        around.find(|node| slices.iter().any(|slice| slice.what == *node))
     }
 
     pub fn choose(&mut self, node: Option<NodeId>) {
@@ -853,8 +895,8 @@ impl Explorer {
         self.untick_all();
         if stage == Stage::LargeFiles {
             self.list_large();
-        } else if !self.chosen.is_some_and(|node| self.is_shown(node)) {
-            self.choose_first();
+        } else {
+            self.choose_in_sight();
         }
     }
 
@@ -963,6 +1005,28 @@ impl Explorer {
             self.ticked.insert(node);
         }
         self.weigh_ticked();
+    }
+
+    /// Unticks what `is_listed` does not know.
+    pub fn keep_ticked(&mut self, is_listed: impl Fn(NodeId) -> bool) {
+        self.ticked.retain(|node| is_listed(*node));
+        self.weigh_ticked();
+    }
+
+    /// Lists again what can go, and keeps the ticks of what is still there.
+    pub fn keep_ticked_caches(&mut self) {
+        self.group_caches();
+        let mut listed = HashSet::new();
+        for line in &self.groups {
+            match line {
+                CacheLine::Group { nodes, .. } => listed.extend(nodes.iter().copied()),
+                CacheLine::Folder(node) | CacheLine::Part(node, _) => {
+                    listed.insert(*node);
+                }
+                CacheLine::Busy(_) | CacheLine::ToOthers | CacheLine::Advice(_) => {}
+            }
+        }
+        self.keep_ticked(|node| listed.contains(&node));
     }
 
     pub fn untick_all(&mut self) {
@@ -1207,25 +1271,18 @@ impl Explorer {
 
     /// Takes out what went to the bin.
     pub fn remove(&mut self, node: NodeId) {
-        let parent = self.tree().parent(node);
-        self.without(node, |report| report.scan.tree.remove(node));
-        let tree = &self.report.scan.tree;
-        let is_gone = |one: NodeId| one == node || tree.ancestors(one).any(|above| above == node);
-        if is_gone(self.folder)
-            && let Some(parent) = parent
-        {
-            self.folder = parent;
-            self.motion = None;
-        }
+        self.without(&[node], |report| report.scan.tree.remove(node));
+        self.leave_what_is_gone();
         match self.chosen {
-            Some(chosen) if is_gone(chosen) => self.choose_first(),
+            Some(chosen) if !self.tree().is_there(chosen) => self.choose_first(),
             _ => self.refresh(),
         }
     }
 
-    /// Takes everything below a part out of the lists, and changes the tree.
-    fn without(&mut self, node: NodeId, change: impl FnOnce(&mut Report)) {
-        let gone: HashSet<NodeId> = self.tree().below(node).collect();
+    /// Takes everything below some parts out of the lists, and changes the tree.
+    fn without(&mut self, nodes: &[NodeId], change: impl FnOnce(&mut Report)) {
+        let tree = self.tree();
+        let gone: HashSet<NodeId> = nodes.iter().flat_map(|node| tree.below(*node)).collect();
         self.travel = None;
         self.locks.borrow_mut().clear();
         self.changes.borrow_mut().clear();

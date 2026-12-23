@@ -1,13 +1,14 @@
 //! What became of the parts on screen since the analysis: a look at each one, and
 //! nothing below it. A folder changes its date when something in it comes, goes or
-//! gets another name.
+//! gets another name. What was gone may be back.
 
 use super::background;
-use super::tree::{NodeId, Tree, nanoseconds};
+use super::presence::Top;
+use super::tree::{Kind, NodeId, Tree, nanoseconds};
 use iced::futures::Stream;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// A part as the analysis saw it.
 #[derive(Debug, Clone)]
@@ -15,6 +16,8 @@ pub struct Seen {
     pub node: NodeId,
     path: PathBuf,
     is_folder: bool,
+    /// An earlier look did not find it.
+    was_gone: bool,
     modified: i64,
 }
 
@@ -25,6 +28,7 @@ impl Seen {
             node,
             path: tree.path(node),
             is_folder: data.is_folder(),
+            was_gone: data.kind == Kind::Gone,
             modified: data.own_modified(),
         }
     }
@@ -35,18 +39,31 @@ impl Seen {
 pub struct News {
     pub gone: Vec<NodeId>,
     pub changed: Vec<NodeId>,
+    /// They were gone and are there again.
+    pub back: Vec<NodeId>,
+    /// The disks that are no longer where they were read. Nothing is known about the
+    /// parts in them.
+    pub away: Vec<PathBuf>,
 }
 
-/// Looks at each of `parts`, which are in `root`. A disk that was unplugged tells
-/// nothing about them.
-pub fn look(root: PathBuf, parts: Vec<Seen>) -> impl Stream<Item = News> {
-    background::run(move |send| send(look_at(&root, &parts)))
+/// Looks at each of `parts`, which are in one of `tops`. A disk that was unplugged
+/// tells nothing about them.
+pub fn look(tops: Vec<Top>, parts: Vec<Seen>) -> impl Stream<Item = News> {
+    background::run(move |send| send(look_at(&tops, &parts)))
 }
 
-fn look_at(root: &Path, parts: &[Seen]) -> News {
-    let mut news = News::default();
+fn look_at(tops: &[Top], parts: &[Seen]) -> News {
+    let away = tops.iter().filter(|top| top.is_away());
+    let mut news = News {
+        away: away.map(|top| top.path.clone()).collect(),
+        ..News::default()
+    };
     for part in parts {
+        if news.away.iter().any(|top| part.path.starts_with(top)) {
+            continue;
+        }
         match fs::symlink_metadata(&part.path) {
+            Ok(_) if part.was_gone => news.back.push(part.node),
             Ok(now) => {
                 // Windows brings the date of a folder up to date later in the list
                 // that the analysis reads.
@@ -60,13 +77,11 @@ fn look_at(root: &Path, parts: &[Seen]) -> News {
                     news.changed.push(part.node);
                 }
             }
+            Err(_) if part.was_gone => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => news.gone.push(part.node),
             // Another right, or a disk that does not answer: nothing is known.
             Err(_) => {}
         }
-    }
-    if !news.gone.is_empty() && !root.is_dir() {
-        return News::default();
     }
     news
 }
@@ -101,7 +116,8 @@ mod tests {
         ];
         let parts = || names.map(|name| Seen::new(&tree, node(name))).into();
         let parts: Vec<Seen> = parts();
-        assert_eq!(look_at(top, &parts), News::default());
+        let tops = [Top::of(top)];
+        assert_eq!(look_at(&tops, &parts), News::default());
 
         fs::remove_dir_all(top.join("gone")).unwrap();
         write(&top.join("added/new"), 10);
@@ -109,7 +125,7 @@ mod tests {
         write(&top.join("written"), 200_000);
         fs::remove_file(top.join("replaced")).unwrap();
         fs::create_dir(top.join("replaced")).unwrap();
-        let news = look_at(top, &parts);
+        let news = look_at(&tops, &parts);
         assert_eq!(news.gone, [node("gone")]);
         let changed = if cfg!(windows) {
             vec!["written", "replaced"]
@@ -119,10 +135,23 @@ mod tests {
         let changed: Vec<_> = changed.into_iter().map(node).collect();
         assert_eq!(news.changed, changed);
 
-        assert_eq!(
-            look_at(Path::new("/nowhere/gigas"), &parts),
-            News::default(),
-            "a disk that is away"
-        );
+        let mut later = read(top).tree;
+        let written = later.find(&top.join("written")).unwrap();
+        later.mark_gone(&[written]);
+        let news = look_at(&tops, &[Seen::new(&later, written)]);
+        assert_eq!((news.back, news.changed), (vec![written], Vec::new()));
+
+        // The disk is unmounted, and its empty folder stays.
+        let elsewhere = top.with_extension("elsewhere");
+        fs::rename(top, &elsewhere).unwrap();
+        for _ in 0..2 {
+            let news = look_at(&tops, &parts);
+            assert_eq!(news.away, std::slice::from_ref(top));
+            assert!(news.gone.is_empty() && news.changed.is_empty());
+            let _ = fs::create_dir(top);
+        }
+        fs::remove_dir(top).unwrap();
+        fs::rename(&elsewhere, top).unwrap();
+        assert_eq!(look_at(&tops, &parts).away, Vec::<PathBuf>::new());
     }
 }

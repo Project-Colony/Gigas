@@ -467,11 +467,14 @@ fn reading_view<'a>(app: &App, reading: &Reading, look: &Look, width: f32) -> El
         let text = wording::count("closed_folders", progress.unreadable);
         content = content.push(words(look, text, 15.0, look.text_in(look.grown)));
     }
-    let after = t(if reading.is_known() {
-        "stop_keeps"
+    let after = if reading.is_known() {
+        t("stop_keeps").to_string()
+    } else if let Some(other) = reading.other() {
+        let place = start_name(app, &other.report().request.root);
+        t_with("stop_keeps_other", &[("place", &place)])
     } else {
-        "stop_shows"
-    });
+        t("stop_shows").to_string()
+    };
     let content = content.push(space().height(look.px(8.0))).push(outline(
         look,
         t("stop"),

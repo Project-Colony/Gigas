@@ -133,6 +133,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "again_cancelled",
         "Relecture arrêtée. L’analyse reste comme avant.",
     ),
+    (
+        "disk_is_away",
+        "{path} n’est plus là, son disque est peut-être démonté. L’analyse reste comme avant.",
+    ),
     ("stopped_at", "Arrêtée {day} à {time}"),
     ("find_name", "un nom"),
     ("found_one", "{n} trouvé"),
@@ -212,6 +216,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("gone_short", "disparu"),
     ("gone_fact", "Il a disparu depuis l’analyse."),
     ("gone_after", "Les totaux ne le comptent plus."),
+    ("read_now_fact", "Gigas le relit."),
+    ("read_now_after", "Ses nombres sont encore ceux d’avant."),
     ("changed_fact", "Il a changé depuis l’analyse."),
     ("changed_after", "Sa taille n’est peut-être plus la même."),
     ("has_changed_short", "a changé"),
@@ -224,7 +230,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("prefix_fact", "Les dossiers Windows d’un jeu Steam."),
     (
         "prefix_after",
-        "Ils contiennent peut-être vos sauvegardes\u{a0}: Gigas ne les propose jamais.",
+        "Ils contiennent peut-être vos sauvegardes. Pour les mettre à la corbeille, il faudra écrire le nom du dossier.",
     ),
     ("shaders_fact", "Les shaders d’un jeu Steam."),
     ("game_fact", "Un jeu installé par Steam."),
@@ -347,8 +353,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("no_cache_here", "Aucun cache connu ici."),
     ("no_cache", "Aucun cache connu dans {folder}."),
     ("see_all_caches", "Voir dans toute l’analyse"),
-    ("show_parts", "Par partie"),
-    ("hide_parts", "En entier"),
+    ("parts_one", "{n} partie"),
+    ("parts_many", "{n} parties"),
     ("part_profile", "Seulement {name}"),
     ("part_incremental", "Seulement {name}"),
     ("to_others", "Dans un terminal"),
@@ -356,7 +362,14 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "to_others_desc",
         "Le programme qui les a faits sait ce qui sert encore. Gigas ne lance aucune de ces commandes.",
     ),
-    ("advice_uv", "Retire ce qu’aucun projet n’utilise plus."),
+    (
+        "advice_unused",
+        "La commande retire ce qu’aucun projet n’utilise.",
+    ),
+    (
+        "advice_programs",
+        "À garder\u{a0}: des programmes installés par pnpm en ont besoin.",
+    ),
     ("advice_toolchain_name", "Rust {name}"),
     (
         "advice_toolchain",
@@ -391,7 +404,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("list_copied", "La liste est copiée."),
     ("rest_title", "Où est le reste"),
     ("rest_hidden", "Hors des fichiers"),
-    ("rest_more", "Fichiers au-delà"),
+    ("rest_name", "Reste"),
+    ("rest_more", "Les fichiers prennent en moins"),
     ("rest_used", "Utilisé sur le disque"),
     ("rest_left", "{size} ne comptent plus"),
     (
@@ -404,15 +418,24 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "rest_compressed_text",
         "Ce disque compresse les fichiers. Ils prennent moins que la taille affichée, et Linux ne donne la vraie qu’à l’administrateur.",
     ),
-    ("rest_see", "Les voir"),
+    ("rest_see_one", "Le voir"),
+    ("rest_see_many", "Les voir"),
     ("rest_apart_one", "{n} dossier n’est pas compté"),
     ("rest_apart_many", "{n} dossiers ne sont pas comptés"),
     (
-        "rest_apart_text",
+        "rest_apart_text_one",
         "Un autre disque ou volume commence là, ou vous l’avez laissé de côté.",
     ),
     (
-        "rest_closed_text",
+        "rest_apart_text_many",
+        "D’autres disques ou volumes commencent là, ou vous les avez laissés de côté.",
+    ),
+    (
+        "rest_closed_text_one",
+        "Son contenu prend de la place et n’est pas compté.",
+    ),
+    (
+        "rest_closed_text_many",
         "Leur contenu prend de la place et n’est pas compté.",
     ),
     ("rest_held", "{size} dans des fichiers supprimés"),
@@ -423,16 +446,16 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("rest_snapshots", "Instantanés"),
     (
         "rest_snapshots_text",
-        "Les instantanés et les volumes qui ne sont pas montés gardent des fichiers qu’aucun dossier ne montre. «\u{a0}sudo btrfs subvolume list /\u{a0}» les nomme.",
+        "Les instantanés et les volumes qui ne sont pas montés gardent des fichiers qu’aucun dossier ne montre. Cette commande donne leurs noms\u{a0}:",
     ),
-    ("rest_btrfs", "Blocs de btrfs"),
+    ("rest_btrfs", "Place réservée par btrfs"),
     (
-        "rest_btrfs_text",
-        "btrfs a donné {given} sur {size} à ses blocs, et il reste {left} à donner. Ses listes de fichiers remplissent {percent}\u{a0}% des leurs.",
+        "rest_btrfs_fine",
+        "Rien à faire de ce côté. btrfs réserve la place par blocs avant d’y écrire\u{a0}: il lui en reste {left} à réserver, et l’index de vos fichiers occupe {percent}\u{a0}% de sa part.",
     ),
     (
         "rest_btrfs_tight",
-        "Des programmes peuvent bientôt recevoir «\u{a0}plus de place\u{a0}» alors que {free} sont libres. Cette commande regroupe les blocs à moitié vides\u{a0}:",
+        "Ce disque peut bientôt se dire plein alors que {free} sont libres. btrfs réserve la place par blocs avant d’y écrire\u{a0}: il ne lui en reste que {left} à réserver, et l’index de vos fichiers occupe déjà {percent}\u{a0}% de sa part. Cette commande libère des blocs à moitié vides\u{a0}:",
     ),
     ("rest_unknown", "Le disque lui-même"),
     (
@@ -678,6 +701,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     // The analysis
     ("reading_title", "Analyse en cours…"),
     ("stop_shows", "L’arrêt montre ce qui est déjà lu."),
+    (
+        "stop_keeps_other",
+        "L’arrêt montre ce qui est déjà lu. L’analyse de «\u{a0}{place}\u{a0}» reste à portée, avec Alt+Gauche.",
+    ),
     ("stop_keeps", "L’arrêt garde l’analyse d’avant."),
     ("closed_folders_one", "{n} dossier illisible"),
     ("closed_folders_many", "{n} dossiers illisibles"),
@@ -811,6 +838,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "scan_root_unreadable",
         "{error} Choisissez un autre dossier, ou vérifiez ses droits d’accès et son disque.",
+    ),
+    (
+        "scan_away",
+        "{path} n’est plus le dossier qui a été lu, son disque est peut-être démonté. Rien n’a changé ici. Montez ce disque, ou lancez une nouvelle analyse.",
     ),
     (
         "scan_stopped",

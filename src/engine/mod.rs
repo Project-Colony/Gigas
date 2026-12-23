@@ -26,6 +26,7 @@ pub mod measure;
 #[cfg(target_os = "linux")]
 pub mod notification;
 pub mod places;
+pub mod presence;
 pub mod problem;
 pub mod protection;
 pub mod rest;

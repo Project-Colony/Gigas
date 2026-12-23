@@ -1,6 +1,7 @@
 //! What is about time: a day of the past on screen, the day that today is
 //! compared with, the folders that no longer count, and the daily measure.
 
+use super::again::ToRead;
 use super::bin::Undo;
 use super::explorer::{Explorer, Step};
 use super::{App, Message, Screen};
@@ -92,6 +93,7 @@ impl App {
         let inner = self.prefs.left_out.iter();
         let inner = inner.filter(|other| other.path.starts_with(&path) && other.path != path);
         let undo = Undo::LeaveOut(path.clone(), inner.cloned().collect());
+        let out = path.clone();
         let left_out = LeftOut { path, size };
         self.edit(move |prefs| {
             // One that holds others takes their place.
@@ -99,34 +101,29 @@ impl App {
             list.retain(|other| !other.path.starts_with(&left_out.path));
             list.push(left_out.clone());
         });
+        // It begins again without this folder.
         self.again = None;
-        self.explore(|explorer| explorer.leave_out(node));
+        self.explore(|explorer| {
+            explorer.to_read.forget(&out);
+            explorer.leave_out(node);
+        });
         self.rebind_waiting();
         self.undo.push(undo);
-        self.tell_with_undo(t_with("now_left_out", &[("name", &name)]))
+        self.prune_found();
+        let told = self.tell_with_undo(t_with("now_left_out", &[("name", &name)]));
+        Task::batch([told, self.search_again()])
     }
 
-    /// Counts a folder again. Nobody knows what it holds now, so it is read.
-    pub(super) fn count_again(&mut self, path: &Path) -> Task<Message> {
-        let is_on_screen = self.is_left_out_on_screen(path);
-        self.forget_left_out(path);
-        if is_on_screen {
-            self.read_again(vec![path.to_path_buf()], super::again::Told::Nothing)
-        } else {
-            Task::none()
+    /// Counts a folder again. Nobody knows what it holds now: it is read first, and
+    /// stays left out if that is stopped. `inner` is what stays left out in it.
+    pub(super) fn count_again(&mut self, path: &Path, inner: Vec<LeftOut>) -> Task<Message> {
+        if self.is_left_out_on_screen(path) {
+            return self.count_once_read(path, inner);
         }
-    }
-
-    /// Takes back [`App::do_not_count`]: what was left out inside is again.
-    pub(super) fn count_as_before(&mut self, path: &Path, inner: Vec<LeftOut>) -> Task<Message> {
-        self.edit(move |prefs| {
-            for one in &inner {
-                if !prefs.left_out.contains(one) {
-                    prefs.left_out.push(one.clone());
-                }
-            }
-        });
-        self.count_again(path)
+        let mut counted = ToRead::default();
+        counted.count(path, inner);
+        self.count_from_now_on(&counted);
+        Task::none()
     }
 
     fn is_left_out_on_screen(&self, path: &Path) -> bool {

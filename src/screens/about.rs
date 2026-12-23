@@ -257,6 +257,8 @@ fn today(app: &App, explorer: &Explorer, about: &About, look: &Look, width: f32)
         .is_some_and(Refusal::spares_the_content);
     let button = if kind == Kind::LeftOut {
         Some(("count_again", Message::CountAgain(path())))
+    } else if app.is_read_now(explorer, about.node) {
+        None
     } else if kind == Kind::Gone || explorer.has_changed(about.node) {
         Some(("read_again", Message::ReadAgain(vec![path()])))
     } else if explorer.is_partial() {
@@ -486,15 +488,21 @@ fn actions(app: &App, explorer: &Explorer, about: &About) -> Vec<(&'static str, 
     choices.retain(|(_, message)| {
         let is_elsewhere = matches!(
             message,
-            Message::DoNotCount(_)
-                | Message::CountAgain(_)
-                | Message::ReadAgain(_)
-                | Message::Uninstall(_)
+            Message::DoNotCount(_) | Message::CountAgain(_) | Message::Uninstall(_)
         );
         !is_elsewhere
     });
     if !explorer.ticked().is_empty() {
         choices.retain(|(_, message)| !matches!(message, Message::SetAside(_)));
+    }
+    // The button says it already, or a file has nothing to read below it.
+    let is_folder = explorer.tree().node(about.node).is_folder();
+    if explorer.has_changed(about.node) || !is_folder {
+        choices.retain(|(_, message)| !matches!(message, Message::ReadAgain(_)));
+    }
+    if app.is_read_now(explorer, about.node) {
+        choices.retain(|(_, message)| !matches!(message, Message::ReadAgain(_)));
+        choices.push((t("stop_again"), Message::StopAgain));
     }
     choices
 }
@@ -601,6 +609,9 @@ fn explanation(app: &App, explorer: &Explorer, about: &About) -> (String, String
     }
     if explorer.is_partial() {
         return (t("partial_fact").into(), t("partial_after").into());
+    }
+    if app.is_read_now(explorer, about.node) {
+        return (t("read_now_fact").into(), t("read_now_after").into());
     }
     if explorer.has_changed(about.node) {
         return (t("changed_fact").into(), t("changed_after").into());

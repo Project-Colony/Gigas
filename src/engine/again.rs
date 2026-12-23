@@ -57,6 +57,11 @@ fn read(
     cancelled: &AtomicBool,
     progress: impl FnMut(Progress),
 ) -> Result<Report, ScanError> {
+    let away = report.tops.iter().find(|top| top.is_away());
+    if let Some(top) = away {
+        // Its empty folder would take the place of all that is known.
+        return Err(ScanError::Away(top.path.clone()));
+    }
     let request = report.request.clone().without(leave_out).real()?;
     let scan = scan_again(&report.scan, &request, folders, cancelled, progress)?;
     let mut history = report.history.clone();
@@ -376,6 +381,14 @@ mod tests {
         let again =
             super::read(&report, &[top.join("a")], Vec::new(), &guard, &go, |_| ()).unwrap();
         assert!(again.request.leave_out.is_empty());
+
+        let elsewhere = top.with_extension("elsewhere");
+        fs::rename(top, &elsewhere).unwrap();
+        fs::create_dir(top).unwrap();
+        let away = super::read(&report, &[top.join("a")], Vec::new(), &guard, &go, |_| ());
+        assert_eq!(away.unwrap_err(), ScanError::Away(top.clone()));
+        fs::remove_dir(top).unwrap();
+        fs::rename(&elsewhere, top).unwrap();
         let tree = &again.scan.tree;
         let node = tree.find(&top.join("a/large")).expect("it was read");
         assert!(tree.node(node).size >= 120 * MIB as u64);
