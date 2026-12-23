@@ -110,6 +110,8 @@ that has been large for years.
   announced, unless an item left before its size was known. Without one of these
   programs, Gigas opens the folder and shows the command that empties the bins.
 
+![The same folder seven weeks before, with the handle of the chart on that day](assets/screenshots/past.png)
+
 ![What can go from .cache: Rust builds, AUR packages and Python packages, with their sizes and what happens when they go](assets/screenshots/what-can-go.png)
 
 A small lock marks what never goes to the bin, and the text next to the circle
