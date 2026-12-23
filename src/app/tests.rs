@@ -941,7 +941,7 @@ mod by_hand {
             for message in [
                 Message::Reviewed(number, 0, accepted()),
                 Message::Reviewed(number, 1, accepted()),
-                Message::SharedCounted(number, None),
+                Message::SharedCounted(number + 1, None),
             ] {
                 send(&mut live.app, message);
                 live.point_at(Point::new(5.0, 5.0));
@@ -956,7 +956,7 @@ mod by_hand {
     fn the_name_of_a_whole_folder_is_written_before_it_goes() {
         with_globals(|| {
             let careful = Ok(Review {
-                caution: Some(Caution::WholeFolder),
+                cautions: vec![Caution::WholeFolder],
                 ..Review::default()
             });
             let mut live = asking(vec![careful, accepted()]);
@@ -982,8 +982,35 @@ mod by_hand {
                 panic!("it moves");
             };
             assert_eq!(basket.phase, Phase::Moving);
-            assert_eq!(basket.items[0].candidate.agreed, Some(Caution::WholeFolder));
-            assert_eq!(basket.items[1].candidate.agreed, None);
+            assert_eq!(basket.items[0].candidate.agreed, [Caution::WholeFolder]);
+            assert_eq!(basket.items[1].candidate.agreed, []);
+        });
+    }
+
+    /// The button does nothing without the name, so it shows where to write it.
+    #[test]
+    fn the_button_leads_to_the_name_that_is_missing() {
+        with_globals(|| {
+            let careful = || {
+                Ok(Review {
+                    cautions: vec![Caution::WholeFolder],
+                    ..Review::default()
+                })
+            };
+            let mut live = asking(vec![careful(), careful()]);
+            make_old(&mut live);
+            send(&mut live.app, Message::TypeName(0, "jeux".into()));
+            let mut window = Simulator::with_size(settings(), live.app.window, live.app.view());
+            window.click("Mettre 2 éléments à la corbeille").unwrap();
+            let asked: Vec<_> = window.into_messages().collect();
+            assert!(matches!(asked[..], [Message::AskForName]), "{asked:?}");
+            assert_eq!(basket(&live.app).missing_name(), Some(1));
+
+            send(&mut live.app, Message::TypeName(1, "factures".into()));
+            let mut window = Simulator::with_size(settings(), live.app.window, live.app.view());
+            window.click("Mettre 2 éléments à la corbeille").unwrap();
+            let asked: Vec<_> = window.into_messages().collect();
+            assert!(matches!(asked[..], [Message::Move]), "{asked:?}");
         });
     }
 
@@ -1111,22 +1138,31 @@ fn what_came_back_is_told_and_kept_for_the_next_question() {
         return;
     }
     let number = app.number;
-    let returned = Returned {
-        announced: 62 << 30,
+    let over = |announced| emptying::Event::Over {
+        announced,
         returned: 28 << 30,
     };
-    let old = Message::Emptying(number - 1, emptying::Event::Over(Some(returned)));
+    let old = Message::Emptying(number - 1, over(Some(62 << 30)));
     send(&mut app, old);
     assert!(app.emptying.is_some(), "an answer for another time");
     send(
         &mut app,
-        Message::Emptying(number, emptying::Event::Returning(returned)),
+        Message::Emptying(number, emptying::Event::Returning(28 << 30)),
     );
-    let over = Message::Emptying(number, emptying::Event::Over(Some(returned)));
-    send(&mut app, over);
+    send(&mut app, Message::Emptying(number, over(Some(62 << 30))));
     assert!(app.emptying.is_none());
     assert!(app.notice.as_ref().unwrap().text.contains("28"));
 
+    // Emptied before its size was known: nothing to compare with.
+    send(&mut app, Message::BinOpened(Ok(desktop::Shown::Bin)));
+    let number = app.number;
+    send(&mut app, Message::Emptying(number, over(None)));
+    assert!(app.emptying.is_none());
+
+    let returned = Returned {
+        announced: 62 << 30,
+        returned: 28 << 30,
+    };
     let mut later = demo();
     later.data = Some(folder.0.clone());
     later.load_returned();
@@ -1134,6 +1170,61 @@ fn what_came_back_is_told_and_kept_for_the_next_question() {
     send(&mut later, Message::SetAside(vec![games]));
     send(&mut later, Message::AskToMove);
     assert_eq!(basket(&later).last, Some(returned));
+}
+
+/// All the sizes of a full bin come together, on the thread that draws.
+#[test]
+fn a_bin_with_thousands_of_items_does_not_stop_the_window() {
+    const MANY: u64 = 20_000;
+    let mut app = demo();
+    let model = app.bin.items.remove(0);
+    let place = |number: u64| PathBuf::from(format!("/nowhere/bin/files/photo-{number}.jpg"));
+    let items = (0..MANY).map(|number| {
+        let mut item = model.clone();
+        item.entry.trashed = place(number);
+        item.entry.size = 0;
+        item.measured = false;
+        item
+    });
+    drop(app.read_bin());
+    let number = app.number;
+    let listed = contents::Event::Listed(items.collect(), None);
+    send(&mut app, Message::BinRead(number, listed));
+    assert!(app.bin.is_measuring());
+
+    let sizes = (0..MANY).rev().map(|number| (place(number), number));
+    let sizes = contents::Event::Measured(sizes.collect());
+    let start = std::time::Instant::now();
+    send(&mut app, Message::BinRead(number, sizes));
+    let taken = start.elapsed();
+    assert!(!app.bin.is_measuring());
+    assert_eq!(app.bin.size(), MANY * (MANY - 1) / 2);
+    // It took 7 seconds in a release build when each size looked for its item.
+    assert!(taken.as_secs() < 2, "{taken:?}");
+}
+
+/// The count of three items can end after the count of the two that are left.
+#[test]
+fn a_late_count_of_the_shared_part_is_not_for_this_question() {
+    let mut app = asked();
+    let number = basket(&app).number;
+    for position in 0..2 {
+        send(&mut app, Message::Reviewed(number, position, accepted()));
+    }
+    let count = |app: &App| {
+        let sharing = &basket(app).sharing;
+        (sharing.number, Arc::clone(&sharing.cancelled))
+    };
+    let (old, stopped) = count(&app);
+    send(&mut app, Message::LeaveOut(0));
+    let (new, goes_on) = count(&app);
+    assert!(stopped.load(Ordering::Relaxed) && !goes_on.load(Ordering::Relaxed));
+
+    send(&mut app, Message::SharedCounted(new, Some(102_400)));
+    send(&mut app, Message::SharedCounted(old, Some(400_000)));
+    assert_eq!(basket(&app).shared, basket::Shared::Known(102_400));
+    send(&mut app, Message::CloseSide);
+    assert!(goes_on.load(Ordering::Relaxed), "nobody waits for it");
 }
 
 mod for_real {

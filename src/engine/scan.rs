@@ -86,7 +86,11 @@ pub enum Mark {
     WinePrefix,
     /// A `compatdata` folder: maybe the Wine prefixes of Steam.
     SteamPrefixes,
+    /// A `userdata` folder: maybe the saved games of Steam.
+    SteamSaves,
     VirtualDisk,
+    /// Maybe the disk of a virtual machine, or a photo.
+    DiskImage,
 }
 
 impl Mark {
@@ -97,8 +101,8 @@ impl Mark {
         if !is_folder && is_vault(Path::new(name)) {
             return Some((Self::LilypadVault, true));
         }
-        if !is_folder && is_virtual_disk(Path::new(name)) {
-            return Some((Self::VirtualDisk, false));
+        if let Some(disk) = Self::of_disk(Path::new(name)).filter(|_| !is_folder) {
+            return Some((disk, false));
         }
         match (name.to_str()?, is_folder) {
             (".git", _) => Some((Self::Git, true)),
@@ -110,10 +114,24 @@ impl Mark {
             ("places.sqlite" | "Login Data", false) => Some((Self::BrowserProfile, true)),
             ("system.reg", false) => Some((Self::WinePrefix, true)),
             ("compatdata", true) => Some((Self::SteamPrefixes, false)),
+            ("userdata", true) => Some((Self::SteamSaves, false)),
             (".cargo-lock" | ".cargo-build-lock" | ".cargo-artifact-lock", false) => {
                 Some((Self::CargoLock, true))
             }
             _ => None,
+        }
+    }
+
+    /// Whether the name of a file is one of a whole disk.
+    fn of_disk(path: &Path) -> Option<Self> {
+        const DISKS: [&str; 6] = ["qcow2", "qcow", "vdi", "vmdk", "vhd", "vhdx"];
+        const MAYBE: [&str; 2] = ["img", "raw"];
+        let end = path.extension()?;
+        let is_one_of = |ends: &[&str]| ends.iter().any(|known| end.eq_ignore_ascii_case(known));
+        if is_one_of(&DISKS) {
+            Some(Self::VirtualDisk)
+        } else {
+            is_one_of(&MAYBE).then_some(Self::DiskImage)
         }
     }
 }
@@ -122,13 +140,6 @@ impl Mark {
 fn is_vault(path: &Path) -> bool {
     path.extension()
         .is_some_and(|end| end.eq_ignore_ascii_case("lily"))
-}
-
-/// Whether a file is the whole disk of a virtual machine.
-fn is_virtual_disk(path: &Path) -> bool {
-    const ENDS: [&str; 6] = ["qcow2", "qcow", "vdi", "vmdk", "vhd", "vhdx"];
-    path.extension()
-        .is_some_and(|end| ENDS.iter().any(|known| end.eq_ignore_ascii_case(known)))
 }
 
 /// The result of a scan.
@@ -273,8 +284,8 @@ impl Reader {
         if kind == Kind::File && is_vault(path) {
             marks.push((Mark::LilypadVault, tree.root()));
         }
-        if kind == Kind::File && is_virtual_disk(path) {
-            marks.push((Mark::VirtualDisk, tree.root()));
+        if let Some(disk) = Mark::of_disk(path).filter(|_| kind == Kind::File) {
+            marks.push((disk, tree.root()));
         }
         Ok(Self {
             folders: vec![tree.root()],

@@ -85,9 +85,24 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let page = container(page).height(room.height);
     let notice = app.notice.as_ref().map(|notice| {
         let width = notice_size(&look, notice, app.window).width;
-        container(toast(&look, notice, width))
-            .padding(NOTICE_MARGIN)
-            .center_x(Length::Fill)
+        let toast = container(toast(&look, notice, width)).width(Length::Fill);
+        // Above the explanation, it hides no line of the circle. A list starts
+        // higher.
+        let is_beside = !notice.is_error
+            && !plan.narrow
+            && !app.preferences_open
+            && matches!(app.side, Side::About);
+        let (side, margin) = if is_beside {
+            (
+                Horizontal::Right,
+                app.window.width - plan.side.x - plan.side.width,
+            )
+        } else {
+            (Horizontal::Center, NOTICE_MARGIN)
+        };
+        toast
+            .padding(Padding::new(NOTICE_MARGIN).right(margin))
+            .align_x(side)
     });
     // The same boxes with and without a message: the lists stay scrolled.
     stack![column![
@@ -638,6 +653,7 @@ fn bin_corner<'a>(app: &App, look: &Look) -> Element<'a, Message> {
             t_with("up_to", &[("size", &gain)]),
             // What is there leaves room for what waits.
             (level.min(0.5), Some(level_of(app.waiting.gain) * 0.5)),
+            None,
             Message::ShowBin,
         )
         .into();
@@ -654,7 +670,15 @@ fn bin_corner<'a>(app: &App, look: &Look) -> Element<'a, Message> {
     } else {
         t_with("bin_holds", &[("size", &wording::size(bin_size(app)))])
     };
-    controls::bin(look, t("bin"), detail, (level, None), Message::ShowBin).into()
+    controls::bin(
+        look,
+        t("bin"),
+        detail,
+        (level, None),
+        Some(t("drag_here")),
+        Message::ShowBin,
+    )
+    .into()
 }
 
 /// The title of a list on the right, with the way back.

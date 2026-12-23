@@ -1,14 +1,14 @@
 //! The questions asked before anything moves. The folder is read again: what
 //! the analysis saw may be minutes old.
 
-use super::caution::Caution;
+use super::caution::{self, Caution};
 use super::refusal::Refusal;
 use crate::engine::caches::{self, Rule};
 use crate::engine::disks;
 use crate::engine::git;
 use crate::engine::in_use::{self, CARGO_LOCKS};
 use crate::engine::places::Places;
-use crate::engine::protection::Protection;
+use crate::engine::protection::{Protection, Reason};
 use crate::engine::scan::{self, Mark, Request, Scan, ScanError};
 use crate::engine::storage::open_normal;
 use crate::engine::tree::{Kind, NodeId, Tree};
@@ -27,7 +27,7 @@ pub struct Candidate {
     pub size: u64,
     seal: u64,
     /// What the user agreed to by writing its name.
-    pub agreed: Option<Caution>,
+    pub agreed: Vec<Caution>,
 }
 
 impl Candidate {
@@ -39,7 +39,7 @@ impl Candidate {
             files: data.files,
             size: data.size,
             seal: data.seal,
-            agreed: None,
+            agreed: Vec::new(),
         }
     }
 }
@@ -54,9 +54,16 @@ pub struct Guard {
 /// What the user has to know before an item goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Review {
-    /// Set when its name has to be written first.
-    pub caution: Option<Caution>,
+    /// Its name has to be written first when there is one.
+    pub cautions: Vec<Caution>,
     pub ignored: Ignored,
+}
+
+impl Review {
+    /// Why its name has to be written, in the active language.
+    pub fn warnings(&self) -> Vec<String> {
+        caution::sentences(&self.cautions)
+    }
 }
 
 /// The files that git ignores in an item, without those that are made again: no
@@ -127,6 +134,9 @@ fn ask(candidate: &Candidate, guard: &Guard, cancelled: &AtomicBool) -> Result<C
             return Err(Refusal::Browser(folder.to_path_buf()));
         }
     }
+    if path.starts_with(&guard.places.home) && path.ancestors().any(is_steam_saves) {
+        return Err(Refusal::Protected(Reason::Saves));
+    }
     can_leave_its_folder(path)?;
     if let Some(bound) = disks::bound(path, &guard.places.data) {
         return Err(Refusal::Bound(bound));
@@ -153,7 +163,7 @@ fn ask(candidate: &Candidate, guard: &Guard, cancelled: &AtomicBool) -> Result<C
         Some(program) => Err(Refusal::InUse(program)),
         None => Ok(Checked {
             review: Review {
-                caution: Caution::of(&scan, candidate, &guard.places),
+                cautions: Caution::all(&scan, candidate, &guard.places),
                 ignored: Ignored::new(ignored, &guard.places.home),
             },
             locks,
@@ -228,6 +238,11 @@ fn holds_nothing_unique(
             (Mark::BrowserProfile, _) if folder.starts_with(&places.home) => {
                 return Err(Refusal::Browser(folder));
             }
+            (Mark::SteamSaves, _)
+                if folder.starts_with(&places.home) && is_steam_saves(&folder) =>
+            {
+                return Err(Refusal::Protected(Reason::Saves));
+            }
             // uv makes the repositories in its cache, and nobody works there.
             (Mark::Git | Mark::Head, Some(Rule::Uv)) => continue,
             // The sources in a package's folder come from its PKGBUILD.
@@ -272,6 +287,14 @@ pub fn is_browser_profile(folder: &Path) -> bool {
     ["places.sqlite", "Login Data"]
         .iter()
         .any(|file| folder.join(file).is_file())
+}
+
+/// Whether `folder` is where Steam keeps the saved games of each account,
+/// wherever a package put it: by what is next to it.
+pub fn is_steam_saves(folder: &Path) -> bool {
+    folder.file_name().is_some_and(|name| name == "userdata")
+        && (folder.with_file_name("steamapps").is_dir()
+            || folder.with_file_name("config/loginusers.vdf").is_file())
 }
 
 /// Whether `folder` is laid out as a restic repository.

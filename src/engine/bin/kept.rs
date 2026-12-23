@@ -1,14 +1,15 @@
 //! What an analysis shows to be locked by its content, before anybody asks. The
 //! check before a move looks again.
 
-use super::check::{is_browser_profile, is_restic};
+use super::check::{is_browser_profile, is_restic, is_steam_saves};
 use super::refusal::Refusal;
 use crate::engine::places::Places;
+use crate::engine::protection::Reason;
 use crate::engine::scan::{Mark, Scan};
 use crate::engine::tree::{NodeId, Tree};
 use std::collections::HashMap;
 
-/// The folders that hold a vault, a backup or a browser profile.
+/// The folders that hold a vault, a backup, a browser profile or saved games.
 #[derive(Debug, Clone, Default)]
 pub struct Kept {
     /// With everything in them.
@@ -31,6 +32,9 @@ impl Kept {
                     if path.starts_with(&places.home) && is_browser_profile(&path) =>
                 {
                     (Refusal::Browser(path), true)
+                }
+                Mark::SteamSaves if path.starts_with(&places.home) && is_steam_saves(&path) => {
+                    (Refusal::Protected(Reason::Saves), true)
                 }
                 _ => continue,
             };

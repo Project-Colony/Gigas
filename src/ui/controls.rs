@@ -49,6 +49,15 @@ pub fn detail<'a>(look: &Look, content: &str, width: f32) -> Text<'a> {
     words(look, content, 11.0, look.muted)
 }
 
+/// The first of `sentences` that fits whole on such a line, or the last one: a
+/// sentence is not cut like a path.
+pub fn whole_detail(look: &Look, sentences: [&str; 2], width: f32) -> String {
+    let size = look.px(11.0).round();
+    let [long, short] = sentences;
+    let is_whole = fit(long, look.typo.regular, size, width, look.detail_lines).as_str() == long;
+    if is_whole { long } else { short }.to_string()
+}
+
 /// The ring that shows where the keyboard is.
 pub fn draw_ring(frame: &mut Frame, look: &Look, background: Color, radius: f32) {
     let size = Size::new(frame.width() - 2.0, frame.height() - 2.0);
@@ -75,8 +84,23 @@ pub fn pill<'a, Message: Clone + 'a>(
     label: &str,
     message: Option<Message>,
 ) -> Press<'a, Message> {
+    let is_on = message.is_some();
+    pill_that(look, label, is_on).on_press_maybe(message)
+}
+
+/// The same while something is missing: it looks as if it could not be pressed,
+/// and `message` shows what it waits for.
+pub fn pill_not_yet<'a, Message: Clone + 'a>(
+    look: &Look,
+    label: &str,
+    message: Message,
+) -> Press<'a, Message> {
+    pill_that(look, label, false).on_press(message)
+}
+
+fn pill_that<'a, Message: Clone + 'a>(look: &Look, label: &str, is_on: bool) -> Press<'a, Message> {
     let look = *look;
-    let (fill, label) = if message.is_some() {
+    let (fill, label) = if is_on {
         let ink = contrast_on(look.accent);
         (look.accent, bold(&look, label, 15.0, ink))
     } else {
@@ -99,7 +123,6 @@ pub fn pill<'a, Message: Clone + 'a>(
             draw_ring(frame, &look, look.ground, radius);
         }
     })
-    .on_press_maybe(message)
     .padding(Padding::from([look.px(13.0), look.px(21.5)]))
 }
 
@@ -329,11 +352,13 @@ const BIN: Size = Size::new(52.0, 53.0);
 
 /// The bin in its corner: what it holds, and how full it is from 0 to 1. With
 /// `waiting`, how full it would be: it is outlined, because nothing moved yet.
+/// `hint` comes under the pointer.
 pub fn bin<'a, Message: Clone + 'a>(
     look: &Look,
     title: &str,
     detail: String,
     (level, waiting): (f32, Option<f32>),
+    hint: Option<&'static str>,
     message: Message,
 ) -> Press<'a, Message> {
     let look = *look;
@@ -373,6 +398,23 @@ pub fn bin<'a, Message: Clone + 'a>(
             frame.width() - margin - drawing.width / 2.0,
             (frame.height() - drawing.height) / 2.0 + look.px(29.0),
         );
+        if let Some(hint) = hint.filter(|_| status.hover > 0.0) {
+            frame.fill_text(iced::widget::canvas::Text {
+                content: hint.to_string(),
+                // The line after the two of the content.
+                position: Point::new(
+                    frame.width() - margin - drawing.width - look.px(14.0),
+                    frame.height() / 2.0 + look.px(25.0),
+                ),
+                color: mix(look.ground, look.text_in(look.accent), status.hover),
+                size: look.px(11.0).round().into(),
+                font: look.typo.regular,
+                align_x: iced::advanced::text::Alignment::Right,
+                align_y: Vertical::Center,
+                shaping: iced::advanced::text::Shaping::Advanced,
+                ..iced::widget::canvas::Text::default()
+            });
+        }
         // Under the pointer, the lid opens a little.
         let lift = status.hover * look.px(if waiting.is_some() { 2.0 } else { 4.0 });
         draw_bin(frame, &look, at, (level, waiting), lift);

@@ -98,7 +98,9 @@ fn move_with(
     // The folder that is checked, to compare with the one that moves.
     let identity = identity(&candidate.path);
     let checked = check::check(candidate, guard, cancelled)?;
-    if checked.review.caution.is_some() && checked.review.caution != candidate.agreed {
+    // Both lists are sorted.
+    let is_agreed = |caution| candidate.agreed.binary_search(caution).is_ok();
+    if !checked.review.cautions.iter().all(is_agreed) {
         return Err(Refusal::Changed);
     }
     let no_journal = |error| Refusal::NoJournal(journal.file().into(), Problem::from(&error));

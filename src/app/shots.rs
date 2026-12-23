@@ -3,7 +3,7 @@
 //!
 //! `GIGAS_SHOTS=/some/folder cargo test shots`
 
-use super::basket::Shared;
+use super::basket::{Shared, State};
 use super::demo::{self, HOME, app, app_with, report, with_globals};
 use super::explorer::{Explorer, Filter, Stage};
 use super::{App, Message, Notice, Reading, Screen, Side, live};
@@ -443,7 +443,7 @@ fn waiting() -> App {
 fn careful_question() -> App {
     let home = PathBuf::from(HOME);
     let whole = Review {
-        caution: Some(Caution::WinePrefix(home.join("Jeux/Skyrim/pfx"))),
+        cautions: vec![Caution::WinePrefix(home.join("Jeux/Skyrim/pfx"))],
         ..Review::default()
     };
     let ignored = Review {
@@ -497,6 +497,8 @@ fn shots_of_the_way_to_the_bin() {
             950.0,
             480.0,
         );
+        let list = with(main_screen(), [Message::Show(Stage::List)]);
+        hovered(&carry(list, "Jeux"), "carry-from-the-list", 700.0, 330.0);
         let caches = with(main_screen(), [Message::ShowCaches]);
         hovered(&carry(caches, "Jeux"), "carry-over-a-list", 700.0, 330.0);
         let small = sized(main_screen(), 400.0, 640.0);
@@ -526,6 +528,17 @@ fn shots_of_the_way_to_the_bin() {
         still(&with(main_screen(), [Message::Press(games)]), "chosen-free");
 
         still(&careful_question(), "confirmation-careful");
+        let mut dangers = careful_question();
+        if let Side::Basket(basket) = &mut dangers.side
+            && let State::Accepted(review) = &mut basket.items[0].state
+        {
+            let games = PathBuf::from(HOME).join("Jeux");
+            let prefix = |number| Caution::WinePrefix(games.join(format!("Prefixes/{number}")));
+            review.cautions = (0..12).map(prefix).collect();
+            let disk = games.join("Windows 98.vdi");
+            review.cautions.push(Caution::VirtualDisk(disk));
+        }
+        still(&dangers, "confirmation-dangers");
         let named = with(careful_question(), [Message::TypeName(0, "jeux".into())]);
         still(&named, "confirmation-named");
 
@@ -555,7 +568,12 @@ fn shots_of_the_way_to_the_bin_for_all_eyes() {
             Change::FontSize(FontSize::Large),
             Change::TextSize(TextSize::XLarge),
         ];
-        still(&change(careful_question(), large), "text-168-careful");
+        let mut careful = change(careful_question(), large);
+        still(&careful, "text-168-careful");
+        let task = careful.update(Message::AskForName);
+        let mut window = Window::new(&careful);
+        window.operate(task);
+        window.save("text-168-name-asked");
         still(&change(waiting(), large), "text-168-waiting");
         let list = with(waiting(), [Message::ShowBin]);
         still(&change(list, large), "text-168-waiting-list");

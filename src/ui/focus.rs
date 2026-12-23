@@ -58,15 +58,20 @@ pub fn step<Message: Send + 'static>(forward: bool) -> Task<Message> {
     } else {
         operate(focusable::focus_previous())
     };
-    step.chain(operate(operation::then(Find::default(), |shifts| Shift {
-        shifts,
-        area: 0,
-    })))
+    step.chain(show())
 }
 
-/// Goes to one control.
-pub fn on<Message: Send + 'static>(control: &'static str) -> Task<Message> {
-    operate(focusable::focus(Id::new(control)))
+/// Goes to one control, and scrolls to it.
+pub fn on<Message: Send + 'static>(control: impl Into<Id>) -> Task<Message> {
+    operate(focusable::focus(control.into())).chain(show())
+}
+
+/// Scrolls to the control that has the keyboard.
+fn show<Message: Send + 'static>() -> Task<Message> {
+    operate(operation::then(Find::default(), |shifts| Shift {
+        shifts,
+        area: 0,
+    }))
 }
 
 /// Empty space kept above and below the control.

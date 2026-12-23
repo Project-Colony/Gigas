@@ -81,14 +81,14 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("open_folder", "Explorateur"),
     ("open_its_folder", "Ouvrir son dossier"),
     ("set_aside", "Vers la corbeille"),
-    ("take_out", "Retirer de la corbeille"),
+    ("take_out", "Retirer de la liste d’attente"),
     ("protect", "Protéger"),
     ("own_list_show", "Voir votre liste"),
     (
         "only_its_content",
         "Ce dossier reste en place. Ce qu’il contient peut partir.",
     ),
-    ("is_building", "En cours d’utilisation."),
+    ("is_building", "Compilation récente."),
     (
         "choose_before",
         "Choisissez d’abord une partie, puis appuyez sur Suppr.",
@@ -134,7 +134,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("own_list_fill", "La remplir"),
     (
         "cache_busy",
-        "En cours d’utilisation\u{a0}: une compilation y écrivait.",
+        "Compilation en cours, ou finie depuis moins de 5 minutes.",
     ),
     ("no_cache_here", "Aucun cache connu ici."),
     ("no_cache", "Aucun cache connu dans {folder}."),
@@ -160,7 +160,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("waiting_gain", "{count}, jusqu’à {size}."),
     ("ask_to_move_one", "Mettre {n} élément à la corbeille…"),
     ("ask_to_move_many", "Mettre {n} éléments à la corbeille…"),
-    ("take_all_out", "Vider cette liste"),
+    ("take_all_out", "Tout retirer de la liste"),
     ("see_bin", "Voir la corbeille ({size})"),
     (
         "waits_already",
@@ -178,6 +178,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "refusal_on_screen",
         "C’est le dossier affiché. Choisissez plutôt quelque chose dedans.",
     ),
+    ("drag_here", "Glissez une partie ici."),
     ("drop_here", "Déposez ici. Rien ne bouge encore."),
     ("let_go", "Relâchez pour le mettre en attente."),
     // The confirmation
@@ -218,8 +219,20 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "{path} est le disque entier d’une machine virtuelle.",
     ),
     (
+        "caution_virtual_disks",
+        "Ce sont les disques entiers de machines virtuelles\u{a0}: {path}.",
+    ),
+    (
         "caution_browser",
         "Il y a un profil de navigateur dans {path}, avec des favoris et des mots de passe.",
+    ),
+    (
+        "caution_browsers",
+        "Il y a des profils de navigateur dans {path}, avec des favoris et des mots de passe.",
+    ),
+    (
+        "caution_saves",
+        "Il y a des sauvegardes de jeux Steam dans {path}.",
     ),
     (
         "caution_large",
@@ -251,6 +264,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("cancel", "Annuler"),
     ("move_items_one", "Mettre {n} élément à la corbeille"),
     ("move_items_many", "Mettre {n} éléments à la corbeille"),
+    ("move_short", "Mettre à la corbeille"),
     ("moving_title", "Vers la corbeille…"),
     ("moving", "{done} sur {total}"),
     ("stop", "Arrêter"),
@@ -287,14 +301,13 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("bin_at_least", "{size} pour l’instant, le calcul continue…"),
     ("bin_nothing", "La corbeille est vide."),
     ("bin_entry", "{size}, {ago}, de {folder}"),
-    (
-        "bin_entry_no_place",
-        "{size}, {ago}. Son ancienne place n’est pas connue.",
-    ),
+    ("bin_entry_no_place", "{size}, {ago}. Origine inconnue."),
+    ("bin_entry_no_place_short", "Origine inconnue."),
     (
         "place_is_taken",
-        "Sa place est prise. Il peut revenir sous un second nom.",
+        "Sa place est prise. Il aura un second nom.",
     ),
+    ("place_is_taken_short", "Sa place est prise."),
     (
         "bin_unreadable",
         "Gigas ne peut pas lire la liste de ce qu’il a déplacé. {error} La corbeille du système a toujours tout. Pour commencer une nouvelle liste, renommez {path}.",
@@ -632,7 +645,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "refusal_building",
-        "Une compilation y écrivait pendant l’analyse. Attendez la fin, puis choisissez «\u{a0}Analyser à nouveau\u{a0}».",
+        "Une compilation y travaille, ou y a écrit il y a moins de 5 minutes. Cinq minutes après sa fin, choisissez «\u{a0}Analyser à nouveau\u{a0}».",
     ),
     (
         "refusal_not_allowed",

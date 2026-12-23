@@ -44,7 +44,7 @@ impl Item {
 
     /// Whether the name is still missing.
     pub fn needs_its_name(&self) -> bool {
-        matches!(&self.state, State::Accepted(review) if review.caution.is_some())
+        matches!(&self.state, State::Accepted(review) if !review.cautions.is_empty())
             && !self.is_named()
     }
 
@@ -78,6 +78,20 @@ pub enum Shared {
     Known(u64),
 }
 
+/// The count of the shared part, which starts again when an item is left out.
+#[derive(Debug, Default)]
+pub struct Count {
+    /// Tells its answer from those of the counts before.
+    pub number: u64,
+    pub cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for Count {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
 #[derive(Debug)]
 pub struct Basket {
     /// Tells its answers from those of a basket that was closed.
@@ -87,6 +101,7 @@ pub struct Basket {
     /// The space that the accepted items free at most.
     pub gain: u64,
     pub shared: Shared,
+    pub sharing: Count,
     /// What the last emptying gave back.
     pub last: Option<Returned>,
     pub asked_at: Instant,
@@ -116,6 +131,7 @@ impl Basket {
             phase: Phase::Checking,
             gain: 0,
             shared: Shared::Counting,
+            sharing: Count::default(),
             last,
             asked_at: Instant::now(),
             ready_at: None,
@@ -157,7 +173,12 @@ impl Basket {
     pub fn is_complete(&self) -> bool {
         self.phase == Phase::Ready
             && self.accepted().next().is_some()
-            && !self.items.iter().any(Item::needs_its_name)
+            && self.missing_name().is_none()
+    }
+
+    /// The first item whose name is still to be written.
+    pub fn missing_name(&self) -> Option<usize> {
+        self.items.iter().position(Item::needs_its_name)
     }
 
     /// Takes the accepted items, which are to be moved now.
@@ -171,8 +192,10 @@ impl Basket {
             .map(|index| {
                 let item = &mut self.items[*index];
                 let is_named = item.is_named();
-                if let State::Accepted(review) = &mut item.state {
-                    item.candidate.agreed = review.caution.take().filter(|_| is_named);
+                if let State::Accepted(review) = &mut item.state
+                    && is_named
+                {
+                    item.candidate.agreed = std::mem::take(&mut review.cautions);
                 }
                 item.state = State::Waiting;
                 item.candidate.clone()

@@ -24,23 +24,38 @@ pub fn measure(content: &str, font: Font, size: f32, width: f32) -> Size {
 /// `content` on at most `lines` lines of `width`, with an ellipsis where
 /// letters were taken out.
 pub fn fit(content: &str, font: Font, size: f32, width: f32, lines: u8) -> String {
+    fit_in(content, font, size, width, lines, str::to_string)
+}
+
+/// The same for a part of a sentence, which keeps its other words: `sentence`
+/// writes it around `content`.
+pub fn fit_in(
+    content: &str,
+    font: Font,
+    size: f32,
+    width: f32,
+    lines: u8,
+    sentence: impl Fn(&str) -> String,
+) -> String {
     let height = size * 1.3 * f32::from(lines) + 1.0;
     let fits = |text: &str| {
         let taken = measure(text, font, size, width);
         taken.height <= height && taken.width <= width + 0.5
     };
-    if fits(content) {
-        return content.to_string();
+    let whole = sentence(content);
+    if fits(&whole) {
+        return whole;
     }
 
     let letters: Vec<char> = content.chars().collect();
-    let shortened = |kept: usize| -> String {
+    let shortened = |kept: usize| {
         let end = kept / 3;
-        letters[..kept - end]
+        let short: String = letters[..kept - end]
             .iter()
             .chain(&['…'])
             .chain(&letters[letters.len() - end..])
-            .collect()
+            .collect();
+        sentence(&short)
     };
     // The longest one that fits, found by halving.
     let (mut good, mut bad) = (0, letters.len());
@@ -68,5 +83,11 @@ mod tests {
         let short = fit(&long, 200.0);
         assert!(short.starts_with("holi") && short.contains('…') && short.ends_with(".gz"));
         assert_eq!(fit("anything", 0.0), "…");
+
+        let path = format!("~/{}/end", "folder/".repeat(20));
+        let from = |path: &str| format!("3 days ago, from {path}");
+        let short = fit_in(&path, Font::DEFAULT, 13.0, 260.0, 1, from);
+        assert!(short.starts_with("3 days ago, from ~/"), "{short}");
+        assert!(short.contains('…') && short.ends_with("end"), "{short}");
     }
 }

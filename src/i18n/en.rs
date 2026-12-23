@@ -79,14 +79,14 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("open_folder", "File manager"),
     ("open_its_folder", "Open its folder"),
     ("set_aside", "To the bin"),
-    ("take_out", "Take out of the bin"),
+    ("take_out", "Take off the waiting list"),
     ("protect", "Protect"),
     ("own_list_show", "See your list"),
     (
         "only_its_content",
         "This folder stays in place. What it holds can go.",
     ),
-    ("is_building", "In use."),
+    ("is_building", "Recent build."),
     ("choose_before", "Choose a part first, then press Delete."),
     // The lists
     ("go_up", "Go up"),
@@ -124,7 +124,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("own_list_empty", "Your list of protected folders is empty."),
     ("own_list_fill", "Add to it"),
-    ("cache_busy", "In use: a build was writing in it."),
+    (
+        "cache_busy",
+        "A build runs, or ended less than 5 minutes ago.",
+    ),
     ("no_cache_here", "No known cache here."),
     ("no_cache", "No known cache in {folder}."),
     ("see_all_caches", "Look in the whole analysis"),
@@ -149,7 +152,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("waiting_gain", "{count}, up to {size}."),
     ("ask_to_move_one", "Move {n} item to the bin…"),
     ("ask_to_move_many", "Move {n} items to the bin…"),
-    ("take_all_out", "Empty this list"),
+    ("take_all_out", "Take everything off the list"),
     ("see_bin", "See the bin ({size})"),
     (
         "waits_already",
@@ -167,6 +170,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "refusal_on_screen",
         "This is the folder on screen. Choose something inside it.",
     ),
+    ("drag_here", "Drag a part here."),
     ("drop_here", "Drop it here. Nothing moves yet."),
     ("let_go", "Let go to put it with what waits."),
     // The confirmation
@@ -201,9 +205,18 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "{path} is the whole disk of a virtual machine.",
     ),
     (
+        "caution_virtual_disks",
+        "These are the whole disks of virtual machines: {path}.",
+    ),
+    (
         "caution_browser",
         "There is a browser profile in {path}, with bookmarks and passwords.",
     ),
+    (
+        "caution_browsers",
+        "There are browser profiles in {path}, with bookmarks and passwords.",
+    ),
+    ("caution_saves", "There are saved Steam games in {path}."),
     (
         "caution_large",
         "This is more than 50 GiB or 100,000 files, and Gigas does not know what it is.",
@@ -228,6 +241,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("cancel", "Cancel"),
     ("move_items_one", "Move {n} item to the bin"),
     ("move_items_many", "Move {n} items to the bin"),
+    ("move_short", "Move to the bin"),
     ("moving_title", "To the bin…"),
     ("moving", "{done} of {total}"),
     ("stop", "Stop"),
@@ -264,14 +278,13 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("bin_at_least", "{size} so far, still adding up…"),
     ("bin_nothing", "The bin is empty."),
     ("bin_entry", "{size}, {ago}, from {folder}"),
-    (
-        "bin_entry_no_place",
-        "{size}, {ago}. Its old place is not known.",
-    ),
+    ("bin_entry_no_place", "{size}, {ago}. Old place unknown."),
+    ("bin_entry_no_place_short", "Old place unknown."),
     (
         "place_is_taken",
-        "Its place is taken. It can come back under a second name.",
+        "Its place is taken. It will get a second name.",
     ),
+    ("place_is_taken_short", "Its place is taken."),
     (
         "bin_unreadable",
         "Gigas cannot read the list of what it moved. {error} The system’s bin still has everything. To start a new list, rename {path}.",
@@ -564,7 +577,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("refusal_in_use", "{program} is using it. Close it first."),
     (
         "refusal_building",
-        "A build wrote in it during the analysis. Wait until it is over, then choose “Analyse again”.",
+        "A build works in it, or wrote in it less than 5 minutes ago. Five minutes after it ends, choose “Analyse again”.",
     ),
     (
         "refusal_not_allowed",

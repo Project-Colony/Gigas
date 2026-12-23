@@ -60,8 +60,8 @@ impl Home {
         let mut candidate = candidate.clone();
         candidate.agreed = self
             .check(&candidate)
-            .ok()
-            .and_then(|review| review.caution);
+            .map(|review| review.cautions)
+            .unwrap_or_default();
         candidate
     }
 
@@ -467,43 +467,149 @@ fn whole_folders_prefixes_and_virtual_disks_ask_for_their_name() {
     ] {
         write(&home.path(path), 100_000);
     }
-    let caution = |path: &str| home.check(&home.pick(path, None)).unwrap().caution;
+    let caution = |path: &str| home.check(&home.pick(path, None)).unwrap().cautions;
 
     for path in ["Projects/one", "archive.iso", ".cache/app", "Projects/reg"] {
-        assert_eq!(caution(path), None, "{path}");
+        assert_eq!(caution(path), [], "{path}");
     }
-    assert_eq!(caution(".local/share/app/logs"), None);
-    assert_eq!(caution("Games/steamapps/common/One"), None);
+    assert_eq!(caution(".local/share/app/logs"), []);
+    assert_eq!(caution("Games/steamapps/common/One"), []);
     for path in [".app", ".config/app", ".local/share/app"] {
-        assert_eq!(caution(path), Some(Caution::WholeFolder), "{path}");
+        assert_eq!(caution(path), [Caution::WholeFolder], "{path}");
     }
-    assert_eq!(caution(".claude/plugins"), Some(Caution::Assistant));
+    assert_eq!(caution(".claude/plugins"), [Caution::Assistant]);
     let disk = home.path("Projects/vm/disk.QCOW2");
-    assert_eq!(
-        caution("Projects/vm"),
-        Some(Caution::VirtualDisk(disk.clone()))
-    );
+    assert_eq!(caution("Projects/vm"), [Caution::VirtualDisk(disk.clone())]);
     assert_eq!(
         caution("Projects/vm/disk.QCOW2"),
-        Some(Caution::VirtualDisk(disk.clone()))
+        [Caution::VirtualDisk(disk.clone())]
     );
     fs::hard_link(&disk, home.path("Projects/vm-link.qcow2")).unwrap();
     let linked = home.check(&home.pick("Projects/vm-link.qcow2", None));
-    assert!(linked.unwrap().caution.is_some());
-    assert!(caution("Projects/vm").is_some(), "a file with two names");
-    let prefix = Some(Caution::WinePrefix(home.path("Projects/wine")));
+    assert!(!linked.unwrap().cautions.is_empty());
+    assert!(!caution("Projects/vm").is_empty(), "a file with two names");
+    let prefix = [Caution::WinePrefix(home.path("Projects/wine"))];
     assert_eq!(caution("Projects/wine"), prefix);
     assert_eq!(caution("Projects/wine/drive_c/game"), prefix);
-    let steam = Some(Caution::WinePrefix(home.path("Games/steamapps/compatdata")));
+    let steam = [Caution::WinePrefix(home.path("Games/steamapps/compatdata"))];
     assert_eq!(caution("Games/steamapps/compatdata/42"), steam);
     assert_eq!(caution("Games"), steam, "what it holds is said first");
 
     let mut large = home.pick("Projects/one", None);
     large.files = 100_000;
-    assert_eq!(home.check(&large).unwrap().caution, Some(Caution::Large));
+    assert_eq!(home.check(&large).unwrap().cautions, [Caution::Large]);
     large.files = 1;
     large.size = 50 << 30;
-    assert_eq!(home.check(&large).unwrap().caution, Some(Caution::Large));
+    assert_eq!(home.check(&large).unwrap().cautions, [Caution::Large]);
+}
+
+/// The threads of a scan find things in another order each time. A folder that
+/// did not change is no reason to refuse what was just agreed to.
+#[test]
+fn everything_that_asks_for_a_name_is_told_and_agreed_to_at_once() {
+    let home = Home::new("bin-cautions", &[]);
+    for number in 0..12 {
+        let prefix = home
+            .path("Work/Games")
+            .join(format!("game-{number:02}/pfx"));
+        write(&prefix.join("system.reg"), 10);
+        write(&prefix.join("drive_c/file"), 10);
+    }
+    let disk = home.path("Work/Games/old/pc.vdi");
+    write(&disk, 100_000);
+
+    let candidate = home.agreed(&home.pick("Work/Games", None));
+    assert_eq!(candidate.agreed.len(), 13, "{:?}", candidate.agreed);
+    assert_eq!(candidate.agreed.last(), Some(&Caution::VirtualDisk(disk)));
+    for _ in 0..200 {
+        let again = home.check(&candidate).unwrap();
+        assert_eq!(again.cautions, candidate.agreed);
+    }
+    let warnings = home.check(&candidate).unwrap().warnings();
+    assert_eq!(warnings.len(), 2, "one sentence for each kind");
+    assert!(warnings[0].contains("game-02") && !warnings[0].contains("game-03"));
+    assert!(warnings[0].contains('9'), "{}", warnings[0]);
+
+    // One danger that was not told is one too many.
+    let mut partly = candidate.clone();
+    partly.agreed.remove(3);
+    let go = AtomicBool::new(false);
+    let move_it = |candidate: &Candidate| {
+        let trash = |path: &Path| home.trash(path);
+        move_with(candidate, &home.guard, &home.journal, &go, trash)
+    };
+    assert_eq!(move_it(&partly), Err(Refusal::Changed));
+    assert!(move_it(&candidate).is_ok());
+}
+
+/// Debian, Snap and others put Steam in places of their own.
+#[test]
+fn the_saves_of_steam_are_known_by_what_is_next_to_them() {
+    let home = Home::new("bin-steam", &[]);
+    let debian = ".steam/debian-installation";
+    let snap = "snap/steam/common/.local/share/Steam";
+    write(&home.path(debian).join("steamapps/common/One/file"), 10);
+    write(&home.path(snap).join("config/loginusers.vdf"), 10);
+    for steam in [debian, snap] {
+        write(&home.path(steam).join("userdata/42/save"), 100_000);
+        write(&home.path(steam).join("logs/log"), 100_000);
+    }
+    write(&home.path("Work/app/userdata/file"), 100_000);
+
+    let locked = Some(Refusal::Protected(Reason::Saves));
+    let scan = read(&home.path(""));
+    let kept = Kept::new(&scan, &home.guard.places);
+    let told = |path: &str| {
+        let node = scan.tree.find(&home.path(path)).unwrap();
+        kept.refusal(&scan.tree, node).cloned()
+    };
+    for path in [
+        ".steam",
+        debian,
+        "snap/steam",
+        ".steam/debian-installation/userdata",
+        ".steam/debian-installation/userdata/42",
+    ] {
+        assert_eq!(home.refusal(path), locked, "{path}");
+        assert_eq!(told(path), locked, "{path}");
+    }
+    for free in ["Work/app/userdata", ".steam/debian-installation/logs"] {
+        assert_eq!(home.refusal(free), None, "{free}");
+        assert_eq!(told(free), None, "{free}");
+    }
+
+    // An old copy on another disk is not in use, and may be the only one.
+    let copy = home.folder.0.join("disk/Steam");
+    write(&copy.join("steamapps/file"), 10);
+    write(&copy.join("userdata/42/save"), 100_000);
+    let tree = read(&home.folder.0.join("disk")).tree;
+    for path in [copy.clone(), copy.join("userdata")] {
+        let candidate = Candidate::new(&tree, tree.find(&path).unwrap(), None);
+        let cautions = home.check(&candidate).unwrap().cautions;
+        assert_eq!(cautions, [Caution::Saves(copy.join("userdata"))]);
+    }
+}
+
+#[test]
+#[cfg(unix)] // Elsewhere, a file with holes takes its whole length.
+fn a_disk_image_is_known_by_its_length_or_its_folder() {
+    let home = Home::new("bin-images", &[]);
+    let make = |path: &str, length: u64| {
+        write(&home.path(path), 100_000);
+        let file = fs::File::options().write(true).open(home.path(path));
+        file.unwrap().set_len(length).unwrap();
+    };
+    make("a/vm.img", 20 << 30);
+    make("a/photo.raw", 40 << 20);
+    make("a/libvirt/images/small.raw", 1 << 30);
+    let cautions = |path: &str| home.check(&home.pick(path, None)).unwrap().cautions;
+
+    let vm = Caution::VirtualDisk(home.path("a/vm.img"));
+    let small = Caution::VirtualDisk(home.path("a/libvirt/images/small.raw"));
+    assert_eq!(cautions("a/vm.img"), std::slice::from_ref(&vm));
+    assert_eq!(cautions("a/libvirt"), std::slice::from_ref(&small));
+    assert_eq!(cautions("a/photo.raw"), []);
+    assert_eq!(cautions("a"), [small, vm]);
 }
 
 #[test]
@@ -512,9 +618,9 @@ fn a_known_cache_needs_no_name_whatever_its_size() {
     write(&home.path(".cache/go-build/00/file"), 100_000);
     let mut cache = home.pick(".cache/go-build", Some(Rule::GoBuild));
     cache.size = 80 << 30;
-    assert_eq!(home.check(&cache).unwrap().caution, None);
+    assert_eq!(home.check(&cache).unwrap().cautions, []);
     cache.rule = None;
-    assert_eq!(home.check(&cache).unwrap().caution, Some(Caution::Large));
+    assert_eq!(home.check(&cache).unwrap().cautions, [Caution::Large]);
 }
 
 /// The window asks for the name, and the move checks that it did.
@@ -569,8 +675,8 @@ fn the_profile_of_a_browser_stays_and_an_old_copy_asks_for_its_name() {
     write(&copy.join("places.sqlite"), 100_000);
     let tree = read(&home.folder.0.join("disk")).tree;
     let candidate = Candidate::new(&tree, tree.find(&copy).unwrap(), None);
-    let caution = home.check(&candidate).unwrap().caution;
-    assert_eq!(caution, Some(Caution::Browser(copy)));
+    let caution = home.check(&candidate).unwrap().cautions;
+    assert_eq!(caution, [Caution::Browser(copy)]);
 }
 
 #[test]
@@ -701,7 +807,7 @@ fn what_happens_while_git_works_stops_the_move() {
     let cancelled = AtomicBool::new(false);
     let move_during = |change: &(dyn Fn() + Sync)| {
         let mut candidate = home.pick("Work", None);
-        candidate.agreed = Some(Caution::WholeFolder);
+        candidate.agreed = vec![Caution::WholeFolder];
         let is_over = AtomicBool::new(false);
         std::thread::scope(|scope| {
             scope.spawn(|| {

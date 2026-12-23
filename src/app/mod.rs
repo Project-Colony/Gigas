@@ -253,6 +253,8 @@ pub enum Message {
     /// The name of an item, when it has to be written.
     TypeName(usize, String),
     LeaveOut(usize),
+    /// Goes to the first name that is still to be written.
+    AskForName,
     Move,
     Moved(u64, usize, Result<Entry, Refusal>),
     BasketEnded(u64),
@@ -582,6 +584,13 @@ impl App {
                 }
             }
             Message::LeaveOut(index) => return self.leave_out(index),
+            Message::AskForName => {
+                if let Side::Basket(basket) = &self.side
+                    && let Some(index) = basket.missing_name()
+                {
+                    return crate::ui::focus::on(format!("{NAME_FIELD}{index}"));
+                }
+            }
             Message::Move => return self.move_basket(),
             Message::Moved(number, position, answer) => {
                 return self.moved(number, position, answer);

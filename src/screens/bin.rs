@@ -8,7 +8,8 @@ use crate::engine::bin::contents::SEES_ALL;
 use crate::engine::bin::{self, Binned, Naming};
 use crate::i18n::{t, t_with};
 use crate::ui::Look;
-use crate::ui::controls::{detail, link, one_line, outline, words};
+use crate::ui::controls::{link, one_line, outline, whole_detail, words};
+use crate::ui::fit::fit_in;
 use crate::ui::rows::{Heights, Rows};
 use crate::wording;
 use iced::alignment::Vertical;
@@ -62,7 +63,7 @@ pub fn view<'a>(app: &'a App, look: &Look, width: f32, line: usize) -> Element<'
 fn foot<'a>(app: &App, look: &Look) -> Element<'a, Message> {
     let told = match app.emptying.as_ref().map(|emptying| emptying.returned) {
         Some(Some(returned)) => {
-            let size = wording::size(returned.returned);
+            let size = wording::size(returned);
             Some(t_with("coming_back", &[("size", &size)]))
         }
         Some(None) => Some(t("empty_there").to_string()),
@@ -108,6 +109,32 @@ fn foot<'a>(app: &App, look: &Look) -> Element<'a, Message> {
         .into()
 }
 
+/// The line under the name, `room` wide. Only a path loses letters in it.
+fn about(app: &App, look: &Look, item: &Binned, room: f32) -> String {
+    let entry = &item.entry;
+    if app.bin.taken.contains(&entry.trashed) {
+        let sentences = [t("place_is_taken"), t("place_is_taken_short")];
+        return whole_detail(look, sentences, room);
+    }
+    let size = if item.measured {
+        wording::size(entry.size)
+    } else {
+        "…".to_string()
+    };
+    let ago = wording::ago(entry.date, app.now);
+    let when = [("size", size.as_str()), ("ago", &ago)];
+    let Some(folder) = entry.original.parent() else {
+        let long = t_with("bin_entry_no_place", &when);
+        let short = t("bin_entry_no_place_short");
+        return whole_detail(look, [&long, short], room);
+    };
+    let small = look.px(11.0).round();
+    let lines = look.detail_lines;
+    let sentence = |folder: &str| t_with("bin_entry", &[when[0], when[1], ("folder", folder)]);
+    let folder = short_path(app, folder);
+    fit_in(&folder, look.typo.regular, small, room, lines, sentence)
+}
+
 fn entry<'a>(
     app: &App,
     look: &Look,
@@ -125,37 +152,20 @@ fn entry<'a>(
         &entry.trashed
     };
     let name = path.file_name().map_or_else(String::new, wording::visible);
-    let size = if item.measured {
-        wording::size(entry.size)
-    } else {
-        "…".to_string()
-    };
-    let ago = wording::ago(entry.date, app.now);
-    let about = if is_taken {
-        t("place_is_taken").to_string()
-    } else if has_place {
-        let folder = path
-            .parent()
-            .map_or_else(String::new, |folder| short_path(app, folder));
-        t_with(
-            "bin_entry",
-            &[("size", &size), ("ago", &ago), ("folder", &folder)],
-        )
-    } else {
-        t_with("bin_entry_no_place", &[("size", &size), ("ago", &ago)])
-    };
     let label = if is_taken {
         t("put_back_beside")
     } else {
         t("put_back")
     };
     let put_back = way_back(app, item).map(|message| link(look, label, Some(message)));
-    let room = width - look.px(12.0 + 14.0 + 130.0);
+    let button = if put_back.is_some() { 130.0 } else { 0.0 };
+    let room = width - look.px(12.0 + 14.0 + button);
+    let about = about(app, look, item, room);
     let content = row![
         space().width(look.px(12.0)),
         column![
             one_line(look, &name, 13.0, look.heading, room, true),
-            detail(look, &about, room),
+            words(look, about, 11.0, look.muted),
         ]
         .spacing(look.px(1.0))
         .width(Length::Fill),
@@ -165,4 +175,45 @@ fn entry<'a>(
     .align_y(Vertical::Center);
     let height = side_line_height(look);
     list_line(look, content, height, is_chosen, Message::SideLine(index)).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::demo;
+    use crate::i18n::{Locale, set_locale};
+    use iced::Size;
+
+    /// These two say why an item cannot simply come back.
+    #[test]
+    fn the_sentences_of_the_list_are_never_cut() {
+        demo::with_globals(|| {
+            let mut app = demo::app();
+            let items = demo::binned_by_others();
+            let (taken, mut nowhere) = (&items[0], items[3].clone());
+            nowhere.entry.size = 1_023 << 20;
+            app.bin.taken.insert(taken.entry.trashed.clone());
+            for locale in [Locale::Fr, Locale::En] {
+                set_locale(locale);
+                for window in [Size::new(1160.0, 560.0), Size::new(400.0, 640.0)] {
+                    let look = Look::current(window);
+                    let width = crate::ui::Plan::new(window, &look, true).side.width;
+                    let line = |item, button: f32| {
+                        about(&app, &look, item, width - look.px(12.0 + 14.0 + button))
+                    };
+                    for text in [line(taken, 130.0), line(&nowhere, 0.0)] {
+                        let small = look.px(11.0).round();
+                        let font = look.typo.regular;
+                        let room = width - look.px(26.0);
+                        assert_eq!(
+                            crate::ui::fit::fit(&text, font, small, room, look.detail_lines),
+                            text,
+                            "in {window:?}"
+                        );
+                        assert!(!text.contains('…'), "{text} in {window:?}");
+                    }
+                }
+            }
+        });
+    }
 }

@@ -167,7 +167,7 @@ impl PutBackError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::bin::Caution;
+    use crate::engine::bin::caution::{Caution, sentences};
 
     /// A missing string shows its key, and a missing placeholder its braces.
     #[test]
@@ -226,15 +226,26 @@ mod tests {
             PutBackError::Failed(Problem::DiskFull),
         ]
         .map(|error| error.message());
-        let cautions = [
-            Caution::WholeFolder,
-            Caution::Assistant,
-            Caution::WinePrefix(path.clone()),
-            Caution::VirtualDisk(path.clone()),
-            Caution::Browser(path),
-            Caution::Large,
+        // Alone, then with others of its kind.
+        let several = |caution: fn(PathBuf) -> Caution| {
+            let many = ["a", "b", "c", "d"].map(|name| caution(path.join(name)));
+            sentences(&many[..1]).into_iter().chain(sentences(&many))
+        };
+        let cautions: Vec<_> = [
+            Caution::WinePrefix,
+            Caution::VirtualDisk,
+            Caution::Browser,
+            Caution::Saves,
         ]
-        .map(|caution| caution.message());
+        .into_iter()
+        .flat_map(several)
+        .chain(sentences(&[
+            Caution::Assistant,
+            Caution::WholeFolder,
+            Caution::Large,
+        ]))
+        .collect();
+        assert_eq!(cautions.len(), 2 * 4 + 3);
 
         for sentence in refusals.iter().chain(&put_back).chain(&cautions) {
             assert!(sentence.contains(' '), "{sentence} is a key");

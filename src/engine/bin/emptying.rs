@@ -2,17 +2,18 @@
 //! deletes nothing itself: it looks at what leaves the bins and at the space of
 //! their disks.
 
-use super::contents::{Binned, bins};
+use super::contents::{Binned, bins, size_of};
 use crate::engine::background;
 use crate::engine::storage::Held;
 use iced::futures::Stream;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// How many times: 10 minutes for the user to begin.
@@ -45,80 +46,104 @@ impl Returned {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
-    /// So far.
-    Returning(Returned),
-    /// The end. `None` when nothing left the bins.
-    Over(Option<Returned>),
+    /// The space that came back so far.
+    Returning(u64),
+    Over {
+        /// The size of what left the bins, when all of it was known.
+        announced: Option<u64>,
+        returned: u64,
+    },
+    /// The end, and nothing left the bins.
+    Nothing,
 }
 
 /// Follows `items`, which are in the bins now.
 pub fn follow(
-    items: Vec<Binned>,
+    mut items: Vec<Binned>,
     data: PathBuf,
     cancelled: Arc<AtomicBool>,
 ) -> impl Stream<Item = Event> {
     background::run(move |send| {
         let bins = bins(&data);
         let free = || {
-            let mut disks: Vec<_> = bins.iter().filter_map(super::contents::Bin::free).collect();
-            disks.sort_unstable();
-            disks.dedup_by_key(|(disk, _)| *disk);
-            disks.iter().map(|(_, free)| free).sum()
+            // Two bins can be on one disk.
+            let disks: HashMap<_, _> = bins.iter().filter_map(super::contents::Bin::free).collect();
+            disks.values().sum()
         };
-        let pause = || {
-            std::thread::sleep(LOOK_EVERY);
+        let pause = |items: &mut [Binned]| {
+            let next = Instant::now() + LOOK_EVERY;
+            measure(items, next, &cancelled);
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
             !cancelled.load(Ordering::Relaxed)
         };
-        watch(&items, free, pause, send);
+        watch(&mut items, free, pause, send);
     })
 }
 
-/// `free` gives the free space of the disks, and `pause` waits, or says that
-/// nobody wants to know any more.
+/// Works out the sizes that are missing until `end`, while the items are there.
+fn measure(items: &mut [Binned], end: Instant, cancelled: &AtomicBool) {
+    for item in items.iter_mut().filter(|item| !item.measured) {
+        if Instant::now() >= end || cancelled.load(Ordering::Relaxed) {
+            return;
+        }
+        let size = size_of(&item.entry.trashed, cancelled);
+        // It may have been emptied halfway.
+        if item.entry.is_in_bin() {
+            item.entry.size = size;
+            item.measured = true;
+        }
+    }
+}
+
+/// `free` gives the free space of the disks. `pause` waits, and may learn the
+/// size of an item meanwhile. It says whether somebody still wants to know.
 fn watch(
-    items: &[Binned],
+    items: &mut [Binned],
     free: impl Fn() -> u64,
-    mut pause: impl FnMut() -> bool,
+    mut pause: impl FnMut(&mut [Binned]) -> bool,
     send: &mut dyn FnMut(Event),
 ) {
     // What went back to its place freed nothing.
-    let is_emptied = |item: &&Binned| item.entry.is_gone() && !item.entry.original.exists();
+    let is_emptied = |item: &Binned| item.entry.is_gone() && !item.entry.original.exists();
     let mut before = free();
     let mut looks = 0;
-    while !items.iter().any(|item| is_emptied(&item)) {
+    while !items.iter().any(is_emptied) {
         if looks == LOOKS_BEFORE {
-            return send(Event::Over(None));
+            return send(Event::Nothing);
         }
         looks += 1;
         before = free();
-        if !pause() {
+        if !pause(items) {
             return;
         }
     }
 
-    let look = || Returned {
-        announced: items
-            .iter()
-            .filter(is_emptied)
-            .map(|item| item.entry.size)
-            .sum(),
-        returned: free().saturating_sub(before),
+    // What has left, and what the disks have.
+    let look = |items: &[Binned]| {
+        let emptied = items.iter().filter(|item| is_emptied(item));
+        let sizes = emptied.map(|item| item.measured.then_some(item.entry.size));
+        let announced: Option<u64> = sizes.sum();
+        (announced, free().saturating_sub(before))
     };
-    let mut last = look();
+    let mut last = look(items);
     let mut quiet = 0;
     for _ in 0..LOOKS_AFTER {
-        send(Event::Returning(last));
-        if quiet == QUIET_LOOKS && last.returned > 0 {
+        send(Event::Returning(last.1));
+        if quiet == QUIET_LOOKS && last.1 > 0 {
             break;
         }
-        if !pause() {
+        if !pause(items) {
             return;
         }
-        let now = look();
+        let now = look(items);
         quiet = if now == last { quiet + 1 } else { 0 };
         last = now;
     }
-    send(Event::Over(Some(last)));
+    let (announced, returned) = last;
+    send(Event::Over {
+        announced,
+        returned,
+    });
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -156,10 +181,10 @@ mod tests {
 
     /// Runs a watch where `step` changes the computer at each pause, and gives
     /// the free space after it.
-    fn run(items: &[Binned], step: impl Fn(u32) -> Option<u64>) -> Vec<Event> {
+    fn run(items: &mut [Binned], step: impl Fn(u32) -> Option<u64>) -> Vec<Event> {
         let (looks, space) = (Cell::new(0), Cell::new(100 * GIB));
         let mut events = Vec::new();
-        let pause = || {
+        let pause = |_: &mut [Binned]| {
             looks.set(looks.get() + 1);
             step(looks.get()).map(|free| space.set(free)).is_some()
         };
@@ -172,43 +197,70 @@ mod tests {
     #[test]
     fn the_space_is_counted_from_right_before_the_bin_was_emptied() {
         let folder = Folder::new("emptying-count");
-        let items = [item(&folder, "a", 62 * GIB), item(&folder, "b", 5 * GIB)];
-        let events = run(&items, |look| {
+        let mut items = [item(&folder, "a", 62 * GIB), item(&folder, "b", 5 * GIB)];
+        let gone = items[0].entry.trashed.clone();
+        let events = run(&mut items, |look| {
             Some(match look {
                 // Something else wrote 10 GiB while the user was looking.
                 ..5 => 90 * GIB,
                 5 => {
-                    fs::remove_file(&items[0].entry.trashed).unwrap();
+                    fs::remove_file(&gone).unwrap();
                     100 * GIB
                 }
                 6 => 110 * GIB,
                 _ => 118 * GIB,
             })
         });
-        let last = Returned {
-            announced: 62 * GIB,
+        let last = Event::Over {
+            announced: Some(62 * GIB),
             returned: 28 * GIB,
         };
-        assert_eq!(events.last(), Some(&Event::Over(Some(last))));
+        assert_eq!(events.last(), Some(&last));
         assert!(events.len() < 15, "it stops once nothing changes");
-        let first = Returned {
-            returned: 10 * GIB,
-            ..last
+        assert_eq!(events[0], Event::Returning(10 * GIB));
+    }
+
+    /// The bin can be opened and emptied before every size in it is known.
+    #[test]
+    fn a_size_that_nobody_knew_is_not_announced() {
+        let folder = Folder::new("emptying-unknown");
+        let unknown = |name| Binned {
+            measured: false,
+            ..item(&folder, name, 0)
         };
-        assert_eq!(events[0], Event::Returning(first));
+        let mut items = [item(&folder, "a", GIB), unknown("b")];
+        let gone = items[1].entry.trashed.clone();
+        let events = run(&mut items, |_| {
+            let _ = fs::remove_file(&gone);
+            Some(101 * GIB)
+        });
+        let last = Event::Over {
+            announced: None,
+            returned: GIB,
+        };
+        assert_eq!(events.last(), Some(&last));
+
+        // With time, it is measured first. What left meanwhile is not.
+        let mut items = [unknown("b"), unknown("c")];
+        write(&gone, 100_000);
+        fs::remove_file(&items[1].entry.trashed).unwrap();
+        let go = AtomicBool::new(false);
+        measure(&mut items, Instant::now() + Duration::from_secs(60), &go);
+        assert!(items[0].measured && items[0].entry.size >= 100_000);
+        assert!(!items[1].measured);
     }
 
     #[test]
     fn nothing_is_told_when_nothing_was_emptied() {
         let folder = Folder::new("emptying-none");
-        let items = [item(&folder, "a", GIB)];
-        assert_eq!(run(&items, |_| Some(0)), [Event::Over(None)]);
-        assert_eq!(run(&items, |_| None), [], "the user went on");
+        let mut items = [item(&folder, "a", GIB)];
+        assert_eq!(run(&mut items, |_| Some(0)), [Event::Nothing]);
+        assert_eq!(run(&mut items, |_| None), [], "the user went on");
 
         // Taken out by another program.
         write(&items[0].entry.original, 10);
         fs::remove_file(&items[0].entry.trashed).unwrap();
-        assert_eq!(run(&items, |_| Some(0)), [Event::Over(None)]);
+        assert_eq!(run(&mut items, |_| Some(0)), [Event::Nothing]);
     }
 
     #[test]

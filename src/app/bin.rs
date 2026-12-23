@@ -1,6 +1,6 @@
 //! The bin, from what waits next to it to what comes back when it is emptied.
 
-use super::basket::{Basket, Phase, Shared, State};
+use super::basket::{Basket, Count, Phase, Shared, State};
 use super::waiting;
 use super::{App, CANCEL, Message, Screen, Side};
 use crate::desktop::{self, Shown};
@@ -15,7 +15,7 @@ use crate::i18n::{t, t_with};
 use crate::ui::focus;
 use crate::wording;
 use iced::Task;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -56,8 +56,8 @@ impl Contents {
 #[derive(Debug)]
 pub struct Emptying {
     number: u64,
-    /// `None` as long as nothing left the bin.
-    pub returned: Option<Returned>,
+    /// The space, or `None` as long as nothing left the bin.
+    pub returned: Option<u64>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -116,10 +116,11 @@ impl App {
         match event {
             contents::Event::Listed(items, problem) => {
                 self.bin.items = items;
-                let items = &self.bin.items;
-                self.bin
-                    .taken
-                    .retain(|path| items.iter().any(|item| item.entry.trashed == *path));
+                if !self.bin.taken.is_empty() {
+                    let items = self.bin.items.iter();
+                    let there: HashSet<_> = items.map(|item| &item.entry.trashed).collect();
+                    self.bin.taken.retain(|path| there.contains(path));
+                }
                 if let Side::Bin(line) = &mut self.side {
                     *line = (*line).min(self.bin.items.len().saturating_sub(1));
                 }
@@ -128,10 +129,11 @@ impl App {
                 }
             }
             contents::Event::Measured(sizes) => {
-                for (path, size) in sizes {
-                    let mut items = self.bin.items.iter_mut();
-                    if let Some(item) = items.find(|item| item.entry.trashed == path) {
-                        item.entry.size = size;
+                // A bin can hold thousands of items: they are gone through once.
+                let sizes: HashMap<_, _> = sizes.into_iter().collect();
+                for item in &mut self.bin.items {
+                    if let Some(size) = sizes.get(&item.entry.trashed) {
+                        item.entry.size = *size;
                         item.measured = true;
                     }
                 }
@@ -295,10 +297,16 @@ impl App {
     /// Everything was checked: says what comes back, and looks for what may not.
     fn basket_is_ready(&mut self) -> Task<Message> {
         self.count_gain();
-        let Side::Basket(basket) = &self.side else {
+        self.number += 1;
+        let number = self.number;
+        let Side::Basket(basket) = &mut self.side else {
             return Task::none();
         };
-        let number = basket.number;
+        // The count before was about more items, and can end after this one.
+        basket.sharing = Count {
+            number,
+            cancelled: Arc::default(),
+        };
         let paths: Vec<_> = basket
             .accepted()
             .map(|item| item.candidate.path.clone())
@@ -307,13 +315,15 @@ impl App {
             return Task::none();
         }
         Task::run(
-            shared::count(paths, Arc::clone(&basket.cancelled)),
+            shared::count(paths, Arc::clone(&basket.sharing.cancelled)),
             move |part| Message::SharedCounted(number, part),
         )
     }
 
     pub(super) fn shared_counted(&mut self, number: u64, part: Option<u64>) {
-        if let Some(basket) = self.basket(number) {
+        if let Side::Basket(basket) = &mut self.side
+            && basket.sharing.number == number
+        {
             basket.shared = part.map_or(Shared::Unknown, Shared::Known);
         }
     }
@@ -569,19 +579,27 @@ impl App {
                     Task::none()
                 }
             }
-            emptying::Event::Over(None) => {
+            emptying::Event::Nothing => {
                 self.emptying = None;
                 Task::none()
             }
-            emptying::Event::Over(Some(returned)) => {
-                emptying.returned = Some(returned);
-                self.last_returned = Some(returned);
-                if let Some(file) = self.returned_file()
-                    && let Err(error) = returned.save(&file)
-                {
-                    tracing::warn!("cannot write {}: {error}", file.display());
+            emptying::Event::Over {
+                announced,
+                returned,
+            } => {
+                if let Some(announced) = announced {
+                    let both = Returned {
+                        announced,
+                        returned,
+                    };
+                    self.last_returned = Some(both);
+                    if let Some(file) = self.returned_file()
+                        && let Err(error) = both.save(&file)
+                    {
+                        tracing::warn!("cannot write {}: {error}", file.display());
+                    }
                 }
-                let size = wording::size(returned.returned);
+                let size = wording::size(returned);
                 let told = self.tell(t_with("came_back", &[("size", &size)]));
                 self.emptying = None;
                 Task::batch([told, self.read_bin()])

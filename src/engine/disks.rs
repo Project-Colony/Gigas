@@ -39,7 +39,7 @@ pub struct Bound {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{bound, disks, local_tops, mount_points};
+pub use linux::{bound, disk_of, disks, local_tops, mount_points};
 #[cfg(not(target_os = "linux"))]
 pub use other::{bound, disks, mount_points};
 
@@ -149,6 +149,32 @@ mod linux {
         local.map(|mount| mount.at).collect()
     }
 
+    /// The mount that `path` is on, and its rank: the deepest one, and the last of
+    /// those at one place.
+    fn around<'a>(mounts: &'a [Mount], path: &Path) -> Option<(usize, &'a Mount)> {
+        mounts
+            .iter()
+            .enumerate()
+            .filter(|(_, mount)| path.starts_with(&mount.at))
+            .max_by_key(|(index, mount)| (mount.at.components().count(), *index))
+    }
+
+    /// What tells the disk of `path` from another one. The parts of a btrfs or
+    /// ZFS disk have one free space together, and statvfs numbers them apart.
+    pub fn disk_of(path: &Path) -> Option<String> {
+        shared_disk(&mounts(), path)
+    }
+
+    fn shared_disk(mounts: &[Mount], path: &Path) -> Option<String> {
+        let (_, mount) = around(mounts, path)?;
+        Some(if mount.format == "zfs" {
+            // `pool/part`.
+            mount.device.split('/').next()?.to_string()
+        } else {
+            mount.file_system.clone()
+        })
+    }
+
     /// Whether `path` is in a folder that is shown a second time, away from the
     /// bin of `data`. The bin of such an item would be made inside that folder.
     pub fn bound(path: &Path, data: &Path) -> Option<Bound> {
@@ -176,16 +202,8 @@ mod linux {
         is_whole: impl Fn(&Mount) -> bool,
         is_same: impl Fn(&Path, &Path) -> bool,
     ) -> Option<Bound> {
-        // The deepest one, and the last of those at one place.
-        let around = |path: &Path| {
-            mounts
-                .iter()
-                .enumerate()
-                .filter(|(_, mount)| path.starts_with(&mount.at))
-                .max_by_key(|(index, mount)| (mount.at.components().count(), *index))
-        };
-        let (index, mount) = around(path)?;
-        if around(data).is_some_and(|(bin, _)| bin == index) || is_whole(mount) {
+        let (index, mount) = around(mounts, path)?;
+        if around(mounts, data).is_some_and(|(bin, _)| bin == index) || is_whole(mount) {
             return None;
         }
         let inside = path.strip_prefix(&mount.at).ok()?;
@@ -362,6 +380,19 @@ mod linux {
             // A home folder can be shown from elsewhere: its bin is there too.
             let here = "/home/ada/.config/Two/share";
             assert_eq!(bound("/home/ada/.config/Two/a", here), None);
+        }
+
+        /// Two bins on two subvolumes give their free space back once.
+        #[test]
+        fn the_parts_of_a_disk_have_one_free_space() {
+            let zfs = "70 30 0:90 / /tank rw - zfs tank rw\n\
+                       71 70 0:91 / /tank/films rw - zfs tank/films rw\n";
+            let mounts = parse(format!("{TABLE}{zfs}").as_bytes());
+            let disk = |path: &str| shared_disk(&mounts, Path::new(path)).unwrap();
+            assert_eq!(disk("/home/ada/.local/share/Trash"), disk("/.Trash-1000"));
+            assert_ne!(disk("/home/ada"), disk("/mnt/My Games/.Trash-1000"));
+            assert_eq!(disk("/tank/.Trash-1000"), disk("/tank/films/.Trash-1000"));
+            assert_ne!(disk("/tank"), disk("/home"));
         }
 
         #[test]

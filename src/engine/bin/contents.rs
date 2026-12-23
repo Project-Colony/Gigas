@@ -81,7 +81,7 @@ pub fn read(
 
 /// The space that `path` takes. What was emptied in between, or is closed to the
 /// user, counts for nothing.
-fn size_of(path: &Path, cancelled: &AtomicBool) -> u64 {
+pub(super) fn size_of(path: &Path, cancelled: &AtomicBool) -> u64 {
     // Most of a bin is single files, which need no walk.
     #[cfg(unix)]
     if let Ok(data) = path.symlink_metadata()
@@ -153,14 +153,15 @@ fn list(bins: &[Bin], journal: &Journal) -> (Vec<Binned>, Option<Problem>) {
 
 impl Bin {
     /// How much its disk has free, and what tells this disk from another one.
-    #[cfg(unix)]
-    pub(super) fn free(&self) -> Option<(u64, u64)> {
-        let disk = rustix::fs::statvfs(&self.folder).ok()?;
-        Some((disk.f_fsid, disk.f_bfree * disk.f_frsize))
+    #[cfg(target_os = "linux")]
+    pub(super) fn free(&self) -> Option<(String, u64)> {
+        let space = rustix::fs::statvfs(&self.folder).ok()?;
+        let disk = crate::engine::disks::disk_of(&self.folder)?;
+        Some((disk, space.f_bfree * space.f_frsize))
     }
 
-    #[cfg(not(unix))]
-    pub(super) fn free(&self) -> Option<(u64, u64)> {
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn free(&self) -> Option<(String, u64)> {
         None
     }
 }
@@ -243,7 +244,9 @@ impl Bin {
     }
 
     /// Where an item was, by the path in its note. Anybody can have written the
-    /// notes of a disk that was plugged in: they stay on that disk.
+    /// notes of a disk that was plugged in: they stay on that disk, and lead
+    /// through no link. Those of the home folder come from the user's programs,
+    /// which write a path as the user followed it.
     fn place(&self, path: &Path) -> Option<PathBuf> {
         use std::path::Component;
         let is_plain = |path: &Path| {
@@ -254,9 +257,21 @@ impl Bin {
         };
         match &self.top {
             Some(top) => is_plain(path).then(|| top.join(path)),
-            None => is_plain(path.strip_prefix("/").ok()?).then(|| path.to_path_buf()),
+            None => is_plain(path.strip_prefix("/").ok()?).then(|| behind_links(path)),
         }
     }
+}
+
+/// The same place without the links on the way to it. The item itself can have
+/// been one: its name stays.
+#[cfg(target_os = "linux")]
+fn behind_links(path: &Path) -> PathBuf {
+    let folders = path.ancestors().skip(1);
+    folders
+        .filter_map(|folder| Some((folder.canonicalize().ok()?, path.strip_prefix(folder).ok()?)))
+        .map(|(real, rest)| real.join(rest))
+        .next()
+        .unwrap_or_else(|| path.to_path_buf())
 }
 
 /// The old path and the date in a note: the first ones after its title.
@@ -360,6 +375,11 @@ mod tests {
         assert!(disks.list().is_empty());
         let notes = fs::read_dir(disks.bins[1].folder.join("info")).unwrap();
         assert_eq!(notes.count(), 0, "the note goes with its item");
+        // Both folders are on one disk, which has one free space.
+        let [Some((home, _)), Some((stick, _))] = [0, 1].map(|bin| disks.bins[bin].free()) else {
+            panic!("a disk does not say what it has free");
+        };
+        assert_eq!(home, stick);
     }
 
     /// A stick can come from anybody.
@@ -399,6 +419,32 @@ mod tests {
         let answer = put_back(&door.unwrap().entry, &disks.journal, Naming::Same);
         assert_eq!(answer, Err(PutBackError::PlaceMoved));
         assert!(!disks.path("home/new").exists());
+    }
+
+    /// Pictures on another disk, as many people have them, and what a file
+    /// manager threw away from there.
+    #[test]
+    fn a_link_of_the_user_leads_back_to_the_real_folder() {
+        let disks = Disks::new("contents-linked");
+        let real = disks.path("large/Pictures");
+        fs::create_dir_all(&real).unwrap();
+        symlink(&real, disks.path("home/Pictures")).unwrap();
+        let written = disks.path("home/Pictures/2019/a.jpg");
+        disks.throw(0, "a.jpg", written.to_str().unwrap());
+        // The link itself was thrown away: its name is not followed.
+        let link = disks.path("home/Pictures");
+        disks.throw(0, "link", link.to_str().unwrap());
+
+        let list = disks.list();
+        let of = |name: &str| {
+            let mut items = list.iter();
+            let item = items.find(|item| item.entry.trashed.ends_with(name));
+            &item.unwrap().entry
+        };
+        assert_eq!(of("a.jpg").original, real.join("2019/a.jpg"));
+        assert_eq!(of("link").original, link);
+        let place = put_back(of("a.jpg"), &disks.journal, Naming::Same).unwrap();
+        assert!(place.is_file() && written.is_file());
     }
 
     #[test]
