@@ -5,7 +5,7 @@
 use crate::engine::bin::Candidate;
 use crate::engine::tree::NodeId;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
@@ -18,6 +18,11 @@ pub struct Item {
 #[derive(Debug, Default)]
 pub struct Waiting {
     items: Vec<Item>,
+    /// Their paths: a list with thousands of copies asks for each of them.
+    paths: HashSet<PathBuf>,
+    /// The items, the files that stay in the place of copies, and the folders around both.
+    /// What was taken out may still be there: it only says when a look is needed.
+    around: HashSet<PathBuf>,
     /// The space that all of it frees at most.
     pub gain: u64,
 }
@@ -35,22 +40,39 @@ impl Waiting {
             return false;
         }
         let path = &item.candidate.path;
-        self.items
-            .retain(|other| !other.candidate.path.starts_with(path));
+        if self.around.contains(path) {
+            self.items
+                .retain(|other| !other.candidate.path.starts_with(path));
+            self.paths.retain(|other| !other.starts_with(path));
+        }
+        self.list(&item.candidate);
         self.items.push(item);
         true
     }
 
     /// What waits and is `path`, or holds it.
     pub fn holding(&self, path: &Path) -> Option<&Path> {
-        self.items
-            .iter()
-            .map(|item| item.candidate.path.as_path())
-            .find(|waiting| path.starts_with(waiting))
+        let mut around = path.ancestors();
+        around.find_map(|folder| self.paths.get(folder).map(PathBuf::as_path))
+    }
+
+    fn list(&mut self, candidate: &Candidate) {
+        self.paths.insert(candidate.path.clone());
+        let original = candidate.copy_of.as_ref().map(|original| &original.path);
+        for path in std::iter::once(&candidate.path).chain(original) {
+            for folder in path.ancestors() {
+                if !self.around.insert(folder.to_path_buf()) {
+                    break;
+                }
+            }
+        }
     }
 
     /// The copy that waits because a file stays that is `path`, or in it.
     pub fn copy_that_needs(&self, path: &Path) -> Option<&Path> {
+        if !self.around.contains(path) {
+            return None;
+        }
         let mut copies = self.items.iter().map(|item| &item.candidate);
         let copy = copies.find(|copy| {
             let original = copy.copy_of.as_ref();
@@ -61,6 +83,7 @@ impl Waiting {
 
     pub fn take_out(&mut self, path: &Path) {
         self.items.retain(|item| item.candidate.path != path);
+        self.paths.remove(path);
     }
 
     pub fn clear(&mut self) {
@@ -72,7 +95,9 @@ impl Waiting {
     pub fn follow(&mut self, root: &Path, find: impl Fn(&Path) -> Option<Item>) -> usize {
         let before = self.items.len();
         let items = std::mem::take(&mut self.items);
-        self.items = items
+        self.paths.clear();
+        self.around.clear();
+        let items: Vec<_> = items
             .into_iter()
             .filter_map(|item| {
                 if item.candidate.path.starts_with(root) {
@@ -85,6 +110,8 @@ impl Waiting {
                 }
             })
             .collect();
+        items.iter().for_each(|item| self.list(&item.candidate));
+        self.items = items;
         before - self.items.len()
     }
 
@@ -121,7 +148,6 @@ impl Waiting {
 mod tests {
     use super::super::demo::{HOME, explorer, report};
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
     fn a_folder_takes_in_what_it_holds_and_nothing_waits_twice() {
@@ -167,6 +193,7 @@ mod tests {
         assert_eq!(waiting.size(|item| item.node.is_some()), 0);
 
         waiting.take_out(&Path::new(HOME).join(".cache"));
+        assert_eq!(waiting.holding(&Path::new(HOME).join(".cache/uv")), None);
         assert!(waiting.items().is_empty());
     }
 }

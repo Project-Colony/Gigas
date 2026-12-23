@@ -400,9 +400,10 @@ impl Tree {
     /// keeps a name outside of the selection frees nothing.
     pub fn gain(&self, selected: &[NodeId]) -> u64 {
         let inside = self.inside(selected);
+        let tops: HashSet<_> = selected.iter().copied().collect();
         let sizes: u64 = selected
             .iter()
-            .filter(|id| !self.ancestors(**id).any(|above| selected.contains(&above)))
+            .filter(|id| !self.ancestors(**id).any(|above| tops.contains(&above)))
             .map(|id| self.node(*id).size)
             .sum();
         let kept: u64 = self
