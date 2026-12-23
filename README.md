@@ -130,11 +130,15 @@ that has been large for years.
   the bytes itself and makes the files use the same blocks: each file stays in its
   place, with its content and its date. Files that already share their blocks are shown
   as such. On ext4 and other formats this cannot be done, and Gigas says so.
-- Can also send a copy to the bin. One file of the group always stays: Gigas proposes the
-  oldest one that is not in your downloads, and you can choose another. The copy waits
-  next to the bin like everything else, and right before the move both files are
-  compared again byte by byte. The files of Steam, of a program or of a Git repository
-  cannot be chosen.
+- Can also send copies to the bin. One file of the group always stays: Gigas proposes one
+  that cannot go anyway, else the oldest one that is not in your downloads, and you can
+  choose another. The copies wait next to the bin like everything else, and the next group
+  opens. Right before the move, each copy is compared again byte by byte with the file
+  that stays, with a bar for large files. If that file is gone after the move, the copy
+  comes back (on Windows it stays in the Recycle Bin, and Gigas says so). The files of
+  Steam, of a program or of a Git repository cannot be chosen.
+- Forgets a file of a group when a later analysis, or a folder that you read again, shows
+  it with another length or date.
 - Sets things aside before anything moves. Drag a part of the circle or a line of
   the list to the bin, or press `Delete`: the bin then shows how many items wait
   and how much they take. A click on it opens that list, where a cross takes an
@@ -206,8 +210,17 @@ damaged, nothing goes to the bin until you confirm that list.
   its snapshots. Gigas never asks for that password, so it names these causes
   without their size.
 - The search for identical files looks at the files that the analysis saw. Read a
-  folder again (`Ctrl+R`) when something new came into it. A folder counts as the one of
-  a program when a library (`.dll`, `.so`, `.dylib`) is in it or in a folder around it.
+  folder again (`Ctrl+R`) when something new came into it.
+- A copy stays, as the file of a program, when a library (`.dll`, `.so`, `.dylib`) or
+  something that starts (`.exe`, `.x86_64`, an AppImage, a program of Linux or macOS) is
+  in its folder, in a folder around it, or up to three folders below one of these. So one
+  program locks what is next to it: `Things/film.mkv` stays when there is a
+  `Things/Game/game.exe`. Your home folder, your own folders such as Documents, the top of
+  a disk and a folder that you tick are not judged by what is somewhere below, so ticking
+  `Things` frees the film. A ticked folder still counts when it holds libraries or folders
+  such as `bin`, `lib` or `Binaries` with a program in them. Python and conda environments
+  and `.app` folders are always the ones of a program. Libraries and programs under 64 KiB
+  are not seen.
 - Blocks that a snapshot also uses stay taken after sharing.
 - What is below a path of more than 4,096 characters on Linux cannot be read. It
   is listed as left out and does not count.
