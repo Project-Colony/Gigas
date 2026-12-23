@@ -22,9 +22,10 @@ system's bin, and Gigas can put it back.
 > sandbox, on a small invented home folder: the analysis, a drag to the bin, the
 > question, the move, and putting back, also what another program had thrown
 > away. There the processor drew the window; pictures of the screens were also
-> drawn on an NVIDIA card. Not tried yet: a home folder in daily use, the window
-> that picks a folder, opening the file manager or the system's bin, a removable
-> disk, moving items on NTFS or exFAT disks.
+> drawn on an NVIDIA card. Not tried yet: a home folder in daily use, the daily
+> timer and its notification on a real session, the window that picks a folder,
+> opening the file manager or the system's bin, a removable disk, moving items on
+> NTFS or exFAT disks.
 
 ![The circle of a home folder, with the .cache folder in orange](assets/screenshots/circle.png)
 
@@ -35,7 +36,8 @@ system's bin, and Gigas can put it back.
 compare with the time before, so a folder that filled up last week looks like one
 that has been large for years.
 
-- Gigas keeps the sizes of each analysis and opens on the folder that grew.
+- Gigas keeps the sizes of each analysis, opens on the folder that grew and names
+  the folder further down that explains it.
 - It names the caches it finds and says what each one costs to lose.
 - Before a move it looks for work that exists nowhere else, such as commits that
   were never pushed, and leaves it in place.
@@ -46,11 +48,31 @@ that has been large for years.
   with live counts and a Cancel button. Symbolic links are never followed. Other
   disks and btrfs subvolumes inside the folder are listed and read only when you
   ask. A file with several names (hard links) counts once.
-- Keeps the size of every folder of 100 MiB or more after each analysis. This
-  gives the growth and the small chart. A folder is orange when it gained at
-  least 100 MiB and 2% of its size. An analysis made within an hour of the one
-  before is compared with an older one, so analysing again does not hide the
-  growth.
+- Keeps the size of every folder of 100 MiB or more after each analysis, and goes
+  on keeping it when the folder gets smaller: one analysis a day for 60 days, one
+  a week for a year, then one a month.
+- Compares today with the last analysis you looked at on an earlier day. A folder
+  is orange when it gained at least 512 MiB and 2% of its size; both limits are in
+  Preferences, Over time. A folder that was under 100 MiB is called new.
+- Names what is behind a growth: the deepest folder that explains 70% of it, or
+  the three that gained the most. A click goes there. When another folder lost as
+  much, within 2%, Gigas says that it may have moved.
+- Goes back in time. The chart has a handle: drag it, or press `T` and the arrows,
+  and the circle shows the folders as they were at that analysis, with a grey part
+  for what was too small to be kept. "Compare with this day" measures the growth
+  from there.
+- Measures every day, if you say yes when it asks. On Linux, a systemd user timer
+  starts `gigas measure` once a day, not on battery and at the lowest priority. It
+  reads the places you chose with two threads and adds one point to their history.
+  It skips a place that was analysed less than 20 hours before, and waits for the
+  next day when a window is analysing. A daily measure is never what the orange
+  is compared with. At most once a day, a notification tells about little free
+  space (50 GiB, or a fifth of a small disk; you can change it) or a folder that
+  took more than 20 GiB since the measure before.
+- Leaves a folder out when you choose "Leave out of the count" in its menu. It
+  keeps its place in the circle, with stripes and its last size, and the centre
+  says how many folders are missing. The folders around it are not compared with
+  a day when it counted.
 - Shows the same folder as a sorted list, and the large files by size and age.
 - Knows 14 kinds of caches: cargo builds and registry, `node_modules`, npm, uv,
   Go, ccache, sccache, paru, yay, thumbnails, and the shaders of Mesa, NVIDIA and
@@ -134,6 +156,7 @@ damaged, nothing goes to the bin until you confirm that list.
 | `Menu`, `Shift+F10` | what can be done with the chosen part, as a right click |
 | `Ctrl+Z` | put back what moved last, or take back "Protect" |
 | `L`, `F`, `C`, `B` | list or circle, large files, what can go, the bin |
+| `T`, then the arrows | the handle of the chart: go back in time |
 | `F5` | analyse again |
 | `Ctrl+O` | open the chosen folder in the file manager |
 | `Ctrl+,` | Preferences |
@@ -143,8 +166,22 @@ Preferences also holds the Colony themes and accent colours, text size, high
 contrast, a dyslexia-friendly font, reduced motion and the language (English,
 French or the system's). Click the program's name to open it.
 
-`gigas --version` and `gigas --help` print and exit without opening a window. Any
-other argument is an error and exits with code 2.
+### Command line
+
+| Command | What it does |
+|---|---|
+| `gigas FOLDER` | opens the window and analyses this folder; `--show OTHER` goes to a folder inside it |
+| `gigas scan FOLDER` | reads the folder and prints what it holds, without adding to the history |
+| `gigas growth [FOLDER] --since 7d` | prints what took space, from the analyses that were kept; `2w`, `3m`, `1y` and `2026-12-01` work too |
+| `gigas status` | prints the places that were analysed and how the last daily measure went |
+| `gigas measure` | what the timer starts |
+
+`scan`, `growth` and `status` take `--json`. The object has a `version`, now 1; a
+name that is not valid text also comes as `path_bytes`. In the text output, a
+line feed or another control character in a name is written as its number.
+
+No command moves or deletes a file. The exit code is 0 when it is done, 1 when it
+failed, 2 for a wrong use, and 3 when some folders could not be read.
 
 ## Installation
 
@@ -227,7 +264,9 @@ the repositories you want to move, with every download turned off.
 | Data | Stored or sent | Where, and why |
 |---|---|---|
 | Your preferences | stored on this computer | `preferences/preferences.json` in the config folder, written when you change one and read at launch |
-| Sizes of large folders | stored on this computer | `history/` in the data folder: the path and size of each folder of 100 MiB or more at each analysis, 90 analyses at most for one place |
+| Sizes of large folders | stored on this computer | `history/` in the data folder: the path and size of each folder of 100 MiB or more at each analysis, with the folders that were left out or could not be read. A file that is damaged is renamed, and a new one starts |
+| How the last daily measure went | stored on this computer | `measure.json` in the data folder: its date, how long it took and what failed |
+| The daily measure, if you accept it | stored on this computer | `gigas-measure.service` and `gigas-measure.timer` in `~/.config/systemd/user`, removed when you switch it off |
 | What the last emptying gave back | stored on this computer | `returned.json` in the data folder: two sizes, the one that left the bins and the one the disks gave back |
 | What Gigas moved to the bin | stored on this computer | `bin.json` in the data folder: old path, place in the bin, size and date, to put it back |
 | Log | stored on this computer | `gigas.log` in the data folder: the version, then warnings and errors from the program and its graphics libraries. Each launch starts the file over |
@@ -240,7 +279,8 @@ the repositories you want to move, with every download turned off.
 
 The About category of Preferences shows the paths. Delete the preferences file
 to go back to the defaults. This also empties your list of protected folders.
-Empty `.lock` files next to these keep two windows from writing at once.
+Empty `.lock` files next to these keep two programs from writing at once. On Linux
+and macOS, only you can read these files.
 
 This program will not transfer any information to other networked systems
 unless specifically requested by the user or the person installing or operating
