@@ -19,11 +19,12 @@ system's bin, and Gigas can put it back.
 > desktop so far. At each change, the tests read folders and move them to the
 > system's bin on Linux and Windows, and put them back on Linux. On macOS the
 > tests are started by hand. On Linux the program has also been run whole in a
-> sandbox, from the analysis of a small invented home folder to the bin and back.
-> There the processor drew the window; pictures of the screens were also drawn on
-> an NVIDIA card. Not tried yet: a home folder in daily use, the window that picks a
-> folder, opening the file manager or the system's bin, moving items on NTFS or
-> exFAT disks.
+> sandbox, on a small invented home folder: the analysis, a drag to the bin, the
+> question, the move, and putting back, also what another program had thrown
+> away. There the processor drew the window; pictures of the screens were also
+> drawn on an NVIDIA card. Not tried yet: a home folder in daily use, the window
+> that picks a folder, opening the file manager or the system's bin, a removable
+> disk, moving items on NTFS or exFAT disks.
 
 ![The circle of a home folder, with the .cache folder in orange](assets/screenshots/circle.png)
 
@@ -68,8 +69,10 @@ that has been large for years.
 - Asks you to write the name of what no program can make again: a folder right in
   your home folder, the whole folder of a program in `~/.config` or
   `~/.local/share`, a Wine prefix, the disk of a virtual machine, or more than
-  50 GiB or 100,000 files that are not a known cache. Accents and capitals do not
-  matter.
+  50 GiB or 100,000 files that are not a known cache. An `.img` or `.raw` file
+  counts as such a disk from 4 GiB, or in the images folder of libvirt. The
+  question names the first places it found and how many others there are. Accents
+  and capitals do not matter.
 - Names the files that Git ignores in a repository, such as `.env`, because no
   server has them.
 - On Linux, counts what the chosen files share with others (copies made by btrfs
@@ -81,14 +84,15 @@ that has been large for years.
 - Never deletes anything for good. "Open the system's bin" shows the bin in
   Nautilus, Nemo, Caja, Thunar or Dolphin, where you empty it. For the next ten
   minutes Gigas looks at the bins, then for one minute at the free space, and says
-  how much came back. The next question repeats both figures. Without one of these
+  how much came back. The next question repeats this figure and the size that was
+  announced, unless an item left before its size was known. Without one of these
   programs, Gigas opens the folder and shows the command that empties the bins.
 
 ![What can go from .cache: Rust builds, AUR packages and Python packages, with their sizes and what happens when they go](assets/screenshots/what-can-go.png)
 
 A small lock marks what never goes to the bin, and the text next to the circle
 says why. Some folders are locked with everything in them: the Colony folders,
-`~/.ssh`, `~/.gnupg`, the keyrings, the saved games of Steam, the browser profiles
+`~/.ssh`, `~/.gnupg`, the keyrings, the saved games of Steam and the browser profiles
 of your home folder, and the notes, settings and keys of Claude Code and Codex.
 Others are locked themselves, and what they hold can go: your home folder,
 `~/.config`, `~/.cache`, `~/.cargo`, `~/.claude`, `~/.codex`, `~/.local` with its
