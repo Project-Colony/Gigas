@@ -173,7 +173,9 @@ mod tests {
 
     /// A folder of the home folder, as this system writes it.
     fn shown(name: &str) -> String {
-        Path::new("/home/ada").join(name).display().to_string()
+        let mut path = PathBuf::from("/home/ada");
+        path.extend(Path::new(name).components());
+        path.display().to_string()
     }
 
     fn json(history: History, days: i64) -> Value {
