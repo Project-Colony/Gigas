@@ -114,6 +114,17 @@ mod tests {
     use crate::preferences::tests::Folder;
     use std::process::{Command, Stdio};
 
+    /// For a moment, a program that starts is a copy of this one.
+    fn soon(path: &Path) -> Option<String> {
+        let start = std::time::Instant::now();
+        loop {
+            let found = program_using(path);
+            if found.is_some() || start.elapsed().as_secs() > 10 {
+                return found;
+            }
+        }
+    }
+
     #[test]
     fn a_program_is_found_by_its_folder_and_by_its_open_files() {
         let folder = Folder::new("in-use");
@@ -126,7 +137,7 @@ mod tests {
             .current_dir(path.join("work"))
             .spawn()
             .unwrap();
-        let found = program_using(&path);
+        let found = soon(&path);
         inside.kill().unwrap();
         inside.wait().unwrap();
         assert_eq!(found, Some("sleep".to_string()));
@@ -137,7 +148,7 @@ mod tests {
             .stdout(Stdio::from(file))
             .spawn()
             .unwrap();
-        let found = program_using(&path.join("work"));
+        let found = soon(&path.join("work"));
         let elsewhere = program_using(&path.join("wor"));
         writer.kill().unwrap();
         writer.wait().unwrap();
