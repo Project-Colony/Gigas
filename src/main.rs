@@ -34,7 +34,7 @@ fn main() -> ExitCode {
         eprintln!("{}", i18n::t_with("no_display", &[("name", NAME)]));
         return ExitCode::FAILURE;
     }
-    without_opengl();
+    choose_renderer();
 
     logging::init();
     tracing::info!("{}", cli::VERSION_LINE);
@@ -86,11 +86,23 @@ pub fn has_display() -> bool {
 }
 
 /// Through OpenGL, iced leaves shapes out or stops: the circle is made of
-/// them. A computer without Vulkan gets iced's software renderer instead.
-fn without_opengl() {
-    const CHOICE: &str = "WGPU_BACKEND";
-    if std::env::var_os(CHOICE).is_none() {
-        // SAFETY: called at the start of main, before any other thread.
-        unsafe { std::env::set_var(CHOICE, "vulkan,metal,dx12") };
+/// them. A computer without Vulkan gets iced's software renderer instead, and so
+/// does a user who asked for it. What the session says about it comes first.
+fn choose_renderer() {
+    const SYSTEMS: &str = "WGPU_BACKEND";
+    const RENDERER: &str = "ICED_BACKEND";
+    let is_free = |name| std::env::var_os(name).is_none();
+    let is_software = || {
+        let prefs = preferences::file_path().map(|path| preferences::load(&path));
+        prefs.is_some_and(|prefs| prefs.is_ok_and(|prefs| prefs.software_drawing))
+    };
+    // SAFETY: called at the start of main, before any other thread.
+    unsafe {
+        if is_free(SYSTEMS) {
+            std::env::set_var(SYSTEMS, "vulkan,metal,dx12");
+        }
+        if is_free(RENDERER) && is_software() {
+            std::env::set_var(RENDERER, "tiny-skia");
+        }
     }
 }

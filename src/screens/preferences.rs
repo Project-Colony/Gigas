@@ -21,6 +21,7 @@ use iced::{Element, Length, Padding};
 /// The keys of the program's own sections in General.
 const LANGUAGE_SECTION: &str = "language";
 const SHORTCUTS_SECTION: &str = "shortcuts";
+const DRAWING_SECTION: &str = "drawing";
 
 /// The place of Protection in the list of categories.
 pub const PROTECTION: usize = STANDARD_CATEGORIES.len();
@@ -30,13 +31,16 @@ const OVER_TIME: usize = PROTECTION + 1;
 pub const ENTRY: &str = "entry";
 
 /// The shortcuts, as pairs of string keys: what to press, what happens.
-const SHORTCUTS: [(&str, &str); 24] = [
+const SHORTCUTS: [(&str, &str); 29] = [
     ("keys_arrows", "shortcut_arrows"),
     ("keys_pages", "shortcut_pages"),
     ("keys_ends", "shortcut_ends"),
     ("keys_tab", "shortcut_tab"),
     ("keys_enter", "shortcut_enter"),
     ("keys_backspace", "shortcut_backspace"),
+    ("keys_walk", "shortcut_walk"),
+    ("keys_find", "shortcut_find"),
+    ("keys_find_next", "shortcut_find_next"),
     ("keys_digits", "shortcut_digits"),
     ("keys_space", "shortcut_space"),
     ("keys_delete", "shortcut_delete"),
@@ -53,6 +57,8 @@ const SHORTCUTS: [(&str, &str); 24] = [
     ("keys_time_escape", "shortcut_time_escape"),
     ("keys_open", "shortcut_open"),
     ("keys_again", "shortcut_again"),
+    ("keys_read_again", "shortcut_read_again"),
+    ("keys_parts", "shortcut_parts"),
     ("keys_preferences", "shortcut_preferences"),
     ("keys_escape", "shortcut_escape"),
 ];
@@ -73,6 +79,7 @@ pub fn view<'a>(app: &'a App, look: &Look) -> Element<'a, Message> {
         0 => kit
             .general()
             .push(language(app, &typo))
+            .push(drawing(app, &typo))
             .push(shortcuts(app, &typo))
             .into(),
         1 => kit.appearance().into(),
@@ -158,6 +165,22 @@ fn language<'a>(app: &App, typo: &Typography) -> Element<'a, Message> {
     ];
     let title = "preferences_section_language";
     section(app, typo, LANGUAGE_SECTION, title, content.into())
+}
+
+fn drawing<'a>(app: &App, typo: &Typography) -> Element<'a, Message> {
+    let is_on = app.prefs.software_drawing;
+    let content = column![
+        widgets::section_description(typo, t("drawing_desc")),
+        widgets::functional_toggle(
+            typo,
+            t("drawing_software"),
+            "",
+            is_on,
+            Message::SoftwareDrawing(!is_on),
+        ),
+    ];
+    let title = "preferences_section_drawing";
+    section(app, typo, DRAWING_SECTION, title, content.into())
 }
 
 fn shortcuts<'a>(app: &App, typo: &Typography) -> Element<'a, Message> {

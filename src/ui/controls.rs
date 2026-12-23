@@ -617,6 +617,40 @@ pub fn links<'a, Message: 'a>(
         .into()
 }
 
+/// A command to type in a terminal, with a way to copy it.
+pub fn command<'a, Message: Clone + 'a>(
+    look: &Look,
+    command: &str,
+    copy: &str,
+    message: Message,
+) -> Element<'a, Message> {
+    let look = *look;
+    let command = words(&look, command, 12.0, look.on_card(look.heading))
+        .wrapping(text::Wrapping::WordOrGlyph)
+        .width(Length::Fill);
+    let label = words(&look, copy, 12.0, look.on_card(look.accent));
+    let content = row![command, label]
+        .spacing(look.px(12.0))
+        .align_y(Vertical::Center);
+    Press::new(content, move |frame: &mut Frame, status: Status| {
+        let strength = if status.pressed {
+            0.2
+        } else {
+            0.1 * status.hover
+        };
+        let fill = mix(look.surface, look.accent, strength);
+        fill_rounded(frame, 0.0, look.px(7.0), fill);
+        if status.focused {
+            draw_ring(frame, &look, fill, look.px(7.0));
+        }
+    })
+    .on_press(message)
+    .align(Horizontal::Left, Vertical::Center)
+    .padding(Padding::from([look.px(7.0), look.px(10.0)]))
+    .width(Length::Fill)
+    .into()
+}
+
 /// Takes a line out of its list.
 pub fn cross<'a, Message: Clone + 'a>(look: &Look, message: Message) -> Press<'a, Message> {
     let look = *look;

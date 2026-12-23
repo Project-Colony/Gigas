@@ -2,14 +2,21 @@
 
 use super::storage::open_normal;
 use std::fs::TryLockError;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The files that cargo locks in a profile of its build folder.
 pub const CARGO_LOCKS: [&str; 3] = [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"];
 
-/// Whether cargo builds in `target` now: it holds a lock in a profile, which is
-/// a folder of `target` or of the folder of a platform.
+/// Whether cargo builds in `target` now: it holds a lock in a profile, or in the
+/// folder itself.
 pub fn cargo_builds_in(target: &Path) -> bool {
+    std::iter::once(target.to_path_buf())
+        .chain(profiles_of(target))
+        .any(|profile| is_held(&profile))
+}
+
+/// The profiles of a build folder: right in it, or in the folder of a platform.
+pub fn profiles_of(target: &Path) -> impl Iterator<Item = PathBuf> {
     let folders = |folder: &Path| {
         let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
         entries
@@ -17,16 +24,21 @@ pub fn cargo_builds_in(target: &Path) -> bool {
             .map(|entry| entry.path())
             .collect::<Vec<_>>()
     };
-    let is_held = |profile: &Path| {
-        let files = CARGO_LOCKS.iter().map(|name| profile.join(name));
-        files
-            .filter_map(|file| open_normal(&file).ok())
-            .any(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
-    };
-    is_held(target)
-        || folders(target)
-            .iter()
-            .any(|folder| is_held(folder) || folders(folder).iter().any(|profile| is_held(profile)))
+    let has_a_lock = |folder: &PathBuf| CARGO_LOCKS.iter().any(|name| folder.join(name).is_file());
+    folders(target).into_iter().flat_map(move |folder| {
+        if has_a_lock(&folder) {
+            vec![folder]
+        } else {
+            folders(&folder).into_iter().filter(has_a_lock).collect()
+        }
+    })
+}
+
+fn is_held(profile: &Path) -> bool {
+    let files = CARGO_LOCKS.iter().map(|name| profile.join(name));
+    files
+        .filter_map(|file| open_normal(&file).ok())
+        .any(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
 }
 
 /// The name of a program that has its working folder, its own file or an open

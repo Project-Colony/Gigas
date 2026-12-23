@@ -3,14 +3,20 @@
 
 use super::explorer::Explorer;
 use super::{App, Screen};
+use crate::engine::advice::{Advice, What};
 use crate::engine::analysis::Report;
 use crate::engine::bin::{Binned, Entry, Guard, Kept};
-use crate::engine::caches::{Cache, Rule};
+use crate::engine::btrfs::Allocation;
+use crate::engine::caches::{Cache, CachePart, Rule};
 use crate::engine::disks::{Disk, Space};
 use crate::engine::history::{Author, History, Missing};
+use crate::engine::live::LivePart;
 use crate::engine::places::Places;
+use crate::engine::problem::Problem;
 use crate::engine::protection::Protection;
+use crate::engine::rest::{Held, Rest};
 use crate::engine::scan::{Request, Scan};
+use crate::engine::steam::Steam;
 use crate::engine::tree::{Found, Kind, NodeId, Tree};
 use crate::i18n::{Locale, set_locale};
 use crate::preferences::Prefs;
@@ -52,6 +58,11 @@ pub struct Item(&'static str, u64, Vec<Item>);
 impl Item {
     pub fn of(name: &'static str, size: u64) -> Self {
         Self(name, size, Vec::new())
+    }
+
+    /// With these in it, which its size counts.
+    pub fn with(name: &'static str, size: u64, inside: Vec<Self>) -> Self {
+        Self(name, size, inside)
     }
 }
 
@@ -226,6 +237,154 @@ pub fn report_with_culprit() -> Report {
     report_of(past.into(), &now)
 }
 
+/// With what the design does not have: a build in parts, games of Steam, versions of
+/// Rust.
+pub fn rich_report() -> Report {
+    let mut now = home(187);
+    let part = |name, size, incremental| {
+        let inside = vec![
+            Item::of("incremental", incremental),
+            Item::of("deps", size / 2),
+        ];
+        Item(name, size, inside)
+    };
+    now[0].2[0].2[0].2 = vec![part("debug", 420, 130), part("release", 130, 0)];
+    let steamapps = vec![
+        Item("common", 300, vec![Item::of("dota 2 beta", 280)]),
+        Item(
+            "compatdata",
+            60,
+            vec![Item::of("1091500", 40), Item::of("570", 20)],
+        ),
+        Item(
+            "shadercache",
+            70,
+            vec![Item::of("1091500", 45), Item::of("999", 15)],
+        ),
+    ];
+    now[3] = Item("Jeux", 440, vec![Item("steamapps", 430, steamapps)]);
+    let rusts = [
+        "stable-x86_64-unknown-linux-gnu",
+        "1.99.1-x86_64-unknown-linux-gnu",
+    ];
+    let rusts = rusts.map(|name| Item::of(name, 14)).into();
+    now.push(Item(".rustup", 30, vec![Item("toolchains", 28, rusts)]));
+
+    let past = [(75, home(118)), (45, home(126)), (21, home(125))];
+    let mut report = report_of(past.into(), &now);
+    let tree = &report.scan.tree;
+    let root = PathBuf::from(HOME);
+    let node = |path: &str| tree.find(&root.join(path)).unwrap();
+    let target = ".cache/colony-builds/Gigas-target";
+    let parts = [
+        ("debug", Rule::CargoProfile),
+        ("debug/incremental", Rule::CargoIncremental),
+        ("release", Rule::CargoProfile),
+    ];
+    let parts = parts.map(|(path, rule)| CachePart {
+        rule,
+        node: node(&format!("{target}/{path}")),
+    });
+    report.caches[0].parts = parts.into();
+    let games = root.join("Jeux/steamapps");
+    for game in ["1091500", "999"] {
+        let path = games.join("shadercache").join(game);
+        report.caches.push(Cache {
+            rule: Rule::SteamShaders,
+            node: tree.find(&path).unwrap(),
+            path,
+            protected: None,
+            busy: false,
+            parts: Vec::new(),
+        });
+    }
+    let rust = |name: &str, is_default: bool| Advice {
+        what: What::Toolchain {
+            name: name.into(),
+            is_default,
+        },
+        node: node(&format!(".rustup/toolchains/{name}")),
+        command: (!is_default).then(|| format!("rustup toolchain uninstall {name}")),
+    };
+    report.advice = vec![
+        Advice {
+            what: What::Uv,
+            node: node(".cache/uv"),
+            command: Some("uv cache prune".into()),
+        },
+        rust("stable-x86_64-unknown-linux-gnu", true),
+        rust("1.99.1-x86_64-unknown-linux-gnu", false),
+    ];
+    report.steam = Steam::invented(
+        &[(570, "Dota 2"), (1_091_500, "Cyberpunk 2077")],
+        &[(games.join("common/dota 2 beta"), 570)],
+    );
+    report
+}
+
+/// The same as a whole disk, which uses `used` GiB.
+pub fn disk_report(used: u64, is_tight: bool) -> Report {
+    let mut report = rich_report();
+    report.scan.unreadable = [("lost+found", Problem::NotAllowed)]
+        .map(|(path, why)| (PathBuf::from(HOME).join(path), why))
+        .into();
+    let held = |program: &str, size: u64| Held {
+        program: program.into(),
+        size: size * GIB / 10,
+    };
+    report.rest = Some(Rest {
+        root: HOME.into(),
+        space: Space {
+            total: 930 * GIB,
+            used: used * GIB,
+            free: (930 - used) * GIB,
+        },
+        compressed: true,
+        held: vec![held("firefox", 8), held("code", 4)],
+        btrfs: Some(Allocation {
+            size: 930 * GIB,
+            given: if is_tight { 927 } else { 700 } * GIB,
+            metadata: 13 * GIB,
+            metadata_used: if is_tight { 11 } else { 7 } * GIB,
+        }),
+    });
+    report
+}
+
+/// An analysis that was stopped.
+pub fn partial_report() -> Report {
+    let mut report = report(false);
+    report.history = History::new(&report.request);
+    report.scan.is_partial = true;
+    report.caches.clear();
+    report
+}
+
+/// The circle in the middle of an analysis.
+pub fn growing(part: u64) -> Vec<LivePart> {
+    let mut number = 0;
+    let mut live = |name: &str, size: u64, inside: Vec<LivePart>| {
+        number += 1;
+        LivePart {
+            what: number,
+            name: OsStr::new(name).into(),
+            size: size * part * GIB / 100,
+            inside,
+        }
+    };
+    let cache = vec![
+        live("colony-builds", 90, Vec::new()),
+        live("uv", 28, Vec::new()),
+    ];
+    let documents = vec![live("Repositories", 45, Vec::new())];
+    vec![
+        live(".cache", 130, cache),
+        live("Documents", 60, documents),
+        live("Jeux", 22, Vec::new()),
+        live("lost+found", 1, Vec::new()),
+    ]
+}
+
 /// The analysis of `now`, after those that were made that many days before.
 fn report_of(past: Vec<(i64, Vec<Item>)>, now: &[Item]) -> Report {
     let root = PathBuf::from(HOME);
@@ -247,6 +406,7 @@ fn report_of(past: Vec<(i64, Vec<Item>)>, now: &[Item]) -> Report {
             path,
             protected: None,
             busy: false,
+            parts: Vec::new(),
         }
     };
     let caches = vec![
@@ -263,8 +423,12 @@ fn report_of(past: Vec<(i64, Vec<Item>)>, now: &[Item]) -> Report {
             tree,
             unreadable: BTreeMap::new(),
             marks: Vec::new(),
+            is_partial: false,
         },
         caches,
+        advice: Vec::new(),
+        steam: Steam::default(),
+        rest: None,
         kept: Kept::default(),
         history,
         history_problem: None,

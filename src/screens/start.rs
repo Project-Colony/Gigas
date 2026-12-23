@@ -2,13 +2,14 @@
 //! counts while it runs, and what went wrong when it stops.
 
 use super::{folder_name, list_line, short_path, start_name};
+use crate::app::explorer::Explorer;
 use crate::app::{App, Message, Reading, Screen};
 use crate::engine::disks::{Disk, Space};
 use crate::engine::scan::Request;
 use crate::i18n::{t, t_with};
 use crate::ui::circle::{Arc, Centre, Circle, Target};
 use crate::ui::controls::{
-    self, beside_links, bold, link, links, one_line, outline, pill, scroll, words,
+    self, beside_links, bold, link, link_in, links, one_line, outline, pill, scroll, words,
 };
 use crate::ui::ring::{self, Part};
 use crate::ui::{Look, Plan};
@@ -19,7 +20,8 @@ use iced::widget::{column, row, space};
 use iced::{Element, Length, Point, Rectangle, Renderer, Theme, mouse};
 use std::path::Path;
 
-/// The disks as a circle: how large they are, and how full.
+/// The disks as a circle, or the analysis that runs, or the disk around the
+/// analysis that the user went up from.
 pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message> {
     let mut circle = Circle {
         look: *look,
@@ -30,29 +32,46 @@ pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
         popped: None,
         centre: Centre::default(),
         rest: Centre::default(),
+        hidden: None,
+        is_hidden_chosen: false,
         is_rest_unknown: false,
         leader: None,
         motion: None,
         searching: false,
+        growing: false,
         on_press: Box::new(|_: Target<usize>| None),
         hand: None,
         held: None,
     };
-    match &app.screen {
-        Screen::Reading(reading) => {
+    let thinnest = ring::thinnest(plan.unit);
+    let around = app.disk_above().zip(app.analysis_at_hand());
+    match (&app.screen, around) {
+        (Screen::Reading(reading), _) => {
             circle.searching = true;
+            circle.growing = true;
+            circle.arcs = growing(reading, thinnest);
             circle.centre = Centre {
                 label: folder_name(app, &reading.request.root),
                 size: wording::amount(reading.progress.size),
-                hint: t("hint_cancel").to_string(),
+                hint: t("hint_stop").to_string(),
+                ..Centre::default()
+            };
+            circle.rest = Centre {
+                label: t("rest_of_reading").to_string(),
                 ..Centre::default()
             };
             circle.on_press =
                 Box::new(|target| (target == Target::Centre).then_some(Message::CancelAnalysis));
         }
+        (Screen::Start, Some((disk, explorer))) => {
+            around_an_analysis(app, disk, explorer, &mut circle, thinnest);
+        }
         _ => {
             let disks = app.disks.as_deref().unwrap_or_default();
-            circle.arcs = arcs(disks);
+            let below = app
+                .analysis_at_hand()
+                .map(|explorer| &explorer.report().request);
+            circle.arcs = arcs(disks, thinnest);
             let used = disks.iter().filter_map(|disk| Some(disk.space?.used));
             circle.centre = Centre {
                 label: t("this_computer").to_string(),
@@ -65,12 +84,130 @@ pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
                 ..Centre::default()
             };
             circle.on_press = Box::new(move |target| match target {
-                Target::Part(index) => Some(Message::Analyse(Request::disk(disks.get(index)?))),
-                Target::Centre | Target::Rest => None,
+                Target::Part(index) => {
+                    let disk = disks.get(index)?;
+                    // The one that was analysed opens as it is.
+                    let is_known = below.is_some_and(|request| request.root == disk.root);
+                    Some(if is_known {
+                        Message::GoDown
+                    } else {
+                        Message::Analyse(Request::disk(disk))
+                    })
+                }
+                _ => None,
             });
         }
     }
     circle.into()
+}
+
+/// The two rings as far as the analysis knows them.
+fn growing(reading: &Reading, thinnest: f32) -> Vec<Arc<usize>> {
+    let mut all = Vec::new();
+    let mut parts = Vec::new();
+    for part in &reading.circle {
+        all.push(part);
+        let inside = part.inside.iter().map(|inner| {
+            all.push(inner);
+            (inner.what as usize, inner.size)
+        });
+        parts.push(Part {
+            what: part.what as usize,
+            size: part.size,
+            inside: inside.collect(),
+        });
+    }
+    let total = reading.progress.size;
+    let known: u64 = parts.iter().map(|part| part.size).sum();
+    let (slices, _) = ring::lay_out(parts, total.max(known), thinnest);
+    slices
+        .into_iter()
+        .filter_map(|slice| {
+            let part = all.iter().find(|part| part.what as usize == slice.what)?;
+            let name = wording::visible(&part.name);
+            Some(Arc::new(slice, name, wording::amount(part.size)))
+        })
+        .collect()
+}
+
+/// The numbers of the parts of [`around_an_analysis`], before those of the folders.
+const ANALYSED: usize = 0;
+const NOT_ANALYSED: usize = 1;
+const FREE: usize = 2;
+const FOLDERS: usize = 3;
+
+/// A disk that was not analysed as a whole: the folder that was, what is used
+/// besides it, and what is free.
+fn around_an_analysis<'a>(
+    app: &'a App,
+    disk: &'a Disk,
+    explorer: &'a Explorer,
+    circle: &mut Circle<'a, usize, Message>,
+    thinnest: f32,
+) {
+    let Some(space) = disk.space else {
+        return;
+    };
+    let tree = explorer.tree();
+    let root = tree.root();
+    let size = tree.node(root).size;
+    // Compression, and files that share their blocks, can make it larger than what
+    // the disk uses.
+    let known = size.min(space.used);
+    let scale = |part: u64| (part as f64 * known as f64 / size.max(1) as f64) as u64;
+    let folders = tree.children(root).iter().take(40).enumerate();
+    let folders = folders.map(|(rank, node)| (FOLDERS + rank, scale(tree.node(*node).size)));
+    let parts = [
+        (ANALYSED, known, folders.collect()),
+        (NOT_ANALYSED, space.used - known, Vec::new()),
+        (FREE, space.free, Vec::new()),
+    ];
+    let parts = parts.map(|(what, size, inside)| Part { what, size, inside });
+    let (slices, _) = ring::lay_out(parts, space.used + space.free, thinnest);
+    circle.arcs = slices
+        .into_iter()
+        .map(|slice| {
+            let what = slice.what;
+            let name = match what {
+                ANALYSED => folder_name(app, &explorer.report().request.root),
+                NOT_ANALYSED => t("not_analysed").to_string(),
+                FREE => t("free_space").to_string(),
+                folder => {
+                    let node = tree.children(root)[folder - FOLDERS];
+                    wording::visible(tree.name(node))
+                }
+            };
+            let amount = match what {
+                ANALYSED => size,
+                NOT_ANALYSED => space.used - known,
+                FREE => space.free,
+                folder => tree.node(tree.children(root)[folder - FOLDERS]).size,
+            };
+            Arc {
+                hatched: what == NOT_ANALYSED,
+                dimmed: false,
+                shade: if what == FREE { 4 } else { slice.rank },
+                hint: match what {
+                    NOT_ANALYSED => t("hint_analyse"),
+                    FREE => "",
+                    _ => t("hint_enter"),
+                },
+                ..Arc::new(slice, name, wording::amount(amount))
+            }
+        })
+        .collect();
+    circle.centre = Centre {
+        label: folder_label(&disk.root),
+        size: wording::amount(space.used),
+        note: t("used").to_string(),
+        hint: t("hint_up").to_string(),
+    };
+    circle.on_press = Box::new(move |target| match target {
+        Target::Centre => Some(Message::Up),
+        Target::Part(NOT_ANALYSED) => Some(Message::Analyse(Request::disk(disk))),
+        Target::Part(FREE) | Target::Rest | Target::Hidden => None,
+        Target::Part(_) => Some(Message::GoDown),
+    });
 }
 
 /// Nearly full is the only case that calls for the colour of growth.
@@ -79,7 +216,7 @@ fn is_nearly_full(space: Space) -> bool {
 }
 
 /// One arc for each disk, and above it what is used of it.
-fn arcs(disks: &[Disk]) -> Vec<Arc<usize>> {
+fn arcs(disks: &[Disk], thinnest: f32) -> Vec<Arc<usize>> {
     let mut known: Vec<_> = disks
         .iter()
         .enumerate()
@@ -92,7 +229,7 @@ fn arcs(disks: &[Disk]) -> Vec<Arc<usize>> {
         size: space.total,
         inside: vec![(*index, space.used.min(space.total))],
     });
-    let (slices, _) = ring::lay_out(parts, total);
+    let (slices, _) = ring::lay_out(parts, total, thinnest);
     slices
         .into_iter()
         .map(|slice| {
@@ -101,17 +238,11 @@ fn arcs(disks: &[Disk]) -> Vec<Arc<usize>> {
                 0 => space.total,
                 _ => space.used,
             };
+            let amount = wording::amount(disk.space.map_or(0, size));
             Arc {
-                name: folder_label(&disk.root),
-                size: wording::amount(disk.space.map_or(0, size)),
                 hint: t("hint_analyse"),
                 grown: disk.space.is_some_and(is_nearly_full),
-                shade: slice.rank,
-                dimmed: false,
-                locked: false,
-                waits: false,
-                hatched: false,
-                slice,
+                ..Arc::new(slice, folder_label(&disk.root), amount)
             }
         })
         .collect()
@@ -128,9 +259,55 @@ pub fn view<'a>(app: &'a App, look: &Look, width: f32, circle: bool) -> Element<
             let path = start_name(app, &request.root);
             failed(&path, reason, look, width)
         }
-        Screen::Start | Screen::Ready(_) => choose(app, look, width, circle),
+        Screen::Start | Screen::Ready(_) => match app.disk_above().zip(app.analysis_at_hand()) {
+            Some((disk, explorer)) => disk_view(app, disk, explorer, look, width),
+            None => choose(app, look, width, circle),
+        },
     };
     scroll(look, content).height(Length::Fill).into()
+}
+
+/// The disk around the analysis: what is known of it, and the way to know the rest.
+fn disk_view<'a>(
+    app: &App,
+    disk: &Disk,
+    explorer: &Explorer,
+    look: &Look,
+    width: f32,
+) -> Element<'a, Message> {
+    let tree = explorer.tree();
+    let size = tree.node(tree.root()).size;
+    let root = &explorer.report().request.root;
+    let place = start_name(app, root);
+    let known = t_with(
+        "disk_known",
+        &[("place", &place), ("size", &wording::size(size))],
+    );
+    let is_more = disk.space.is_some_and(|space| size > space.used);
+    let name = wording::visible(&disk.root);
+    let texts = column![
+        one_line(look, &name, 26.0, look.heading, width, true),
+        words(look, disk_detail(disk), 14.0, look.muted),
+        space().height(look.px(2.0)),
+        words(look, known, 15.0, look.heading)
+            .line_height(iced::widget::text::LineHeight::Relative(1.5)),
+    ]
+    .push(is_more.then(|| words(look, t("compressed_disk"), 12.0, look.faint)))
+    .push(space().height(look.px(4.0)))
+    .push(pill(
+        look,
+        t("analyse_disk"),
+        Some(Message::Analyse(Request::disk(disk))),
+    ))
+    .spacing(look.px(10.0));
+    let down = t_with("back_to", &[("place", &place)]);
+    let ways = [
+        link(look, down, Some(Message::GoDown)).into(),
+        link(look, t("all_disks"), Some(Message::Start)).into(),
+    ];
+    column![beside_links(look, texts), links(look, ways)]
+        .spacing(look.px(10.0))
+        .into()
 }
 
 fn choose<'a>(app: &'a App, look: &Look, width: f32, circle: bool) -> Element<'a, Message> {
@@ -154,6 +331,11 @@ fn choose<'a>(app: &'a App, look: &Look, width: f32, circle: bool) -> Element<'a
         link(look, path, Some(Message::Analyse(Request::folder(folder)))).into()
     });
     let pick = link(look, t("choose_folder"), Some(Message::PickFolder)).into();
+    let down = app.analysis_at_hand().map(|explorer| {
+        let place = start_name(app, &explorer.report().request.root);
+        let text = t_with("back_to", &[("place", &place)]);
+        link_in(look, text, look.text_in(look.accent), Some(Message::GoDown)).into()
+    });
     let home = Message::Analyse(Request::folder(&places.home));
     let start = column![
         bold(look, t("start_title"), 26.0, look.heading),
@@ -188,15 +370,15 @@ fn choose<'a>(app: &'a App, look: &Look, width: f32, circle: bool) -> Element<'a
     }
     column![
         beside_links(look, start),
-        links(look, std::iter::once(pick).chain(last)),
+        links(look, down.into_iter().chain([pick]).chain(last)),
         beside_links(look, content),
     ]
     .spacing(look.px(10.0))
     .into()
 }
 
-fn disk_line<'a>(disk: &Disk, look: &Look, width: f32) -> Element<'a, Message> {
-    let detail = disk.space.map_or_else(
+fn disk_detail(disk: &Disk) -> String {
+    disk.space.map_or_else(
         || disk.format.clone(),
         |space| {
             t_with(
@@ -208,7 +390,10 @@ fn disk_line<'a>(disk: &Disk, look: &Look, width: f32) -> Element<'a, Message> {
                 ],
             )
         },
-    );
+    )
+}
+
+fn disk_line<'a>(disk: &Disk, look: &Look, width: f32) -> Element<'a, Message> {
     let part = disk
         .space
         .map_or(0.0, |space| space.used as f32 / space.total.max(1) as f32);
@@ -218,7 +403,7 @@ fn disk_line<'a>(disk: &Disk, look: &Look, width: f32) -> Element<'a, Message> {
         space().width(look.px(12.0)),
         column![
             one_line(look, &name, 14.0, look.heading, room, true),
-            one_line(look, &detail, 11.0, look.muted, room, false),
+            one_line(look, &disk_detail(disk), 11.0, look.muted, room, false),
             Canvas::new(Usage {
                 look: *look,
                 part,
@@ -284,9 +469,10 @@ fn reading_view<'a>(app: &App, reading: &Reading, look: &Look, width: f32) -> El
     }
     let content = content.push(space().height(look.px(8.0))).push(outline(
         look,
-        t("cancel"),
+        t("stop"),
         Some(Message::CancelAnalysis),
     ));
+    let content = content.push(words(look, t("stop_shows"), 12.0, look.faint));
     beside_links(look, content)
 }
 

@@ -105,7 +105,9 @@ fn as_text(scan: &Scan, end: End) -> Said {
             let node = tree.node(*id);
             let name = wording::visible(tree.name(*id));
             let size = match node.kind {
-                Kind::Mount | Kind::Subvolume | Kind::LeftOut => t("not_counted").to_string(),
+                Kind::Mount | Kind::Subvolume | Kind::LeftOut | Kind::Gone => {
+                    t("not_counted").to_string()
+                }
                 _ => output::size(node.size),
             };
             (size, name)

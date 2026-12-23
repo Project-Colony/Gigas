@@ -3,10 +3,12 @@
 //! A folder of a project proves what it is by the files around it. The others
 //! are known by their place in the home folder.
 
-use super::in_use;
+use super::git;
+use super::in_use::{self, CARGO_LOCKS};
 use super::places::{Places, real};
 use super::protection::{Protection, Reason};
 use super::scan::{Mark, Scan};
+use super::steam::{self, Steam};
 use super::storage::open_normal;
 use super::tree::{NodeId, Tree};
 use serde::{Deserialize, Serialize};
@@ -14,15 +16,22 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Rule {
     CargoTarget,
+    /// One profile of a build folder, such as `debug`.
+    CargoProfile,
+    /// What cargo keeps in a profile to build a little faster the next time.
+    CargoIncremental,
     CargoRegistry,
     NodeModules,
     Npm,
+    Pnpm,
+    Pip,
     Uv,
     GoBuild,
     Ccache,
@@ -40,9 +49,13 @@ impl Rule {
     pub fn name_key(self) -> &'static str {
         match self {
             Self::CargoTarget => "cache_cargo_target",
+            Self::CargoProfile => "cache_cargo_profile",
+            Self::CargoIncremental => "cache_cargo_incremental",
             Self::CargoRegistry => "cache_cargo_registry",
             Self::NodeModules => "cache_node_modules",
             Self::Npm => "cache_npm",
+            Self::Pnpm => "cache_pnpm",
+            Self::Pip => "cache_pip",
             Self::Uv => "cache_uv",
             Self::GoBuild => "cache_go_build",
             Self::Ccache => "cache_ccache",
@@ -60,17 +73,26 @@ impl Rule {
     fn is_a_build(self) -> bool {
         matches!(
             self,
-            Self::CargoTarget | Self::GoBuild | Self::Ccache | Self::Sccache
+            Self::CargoTarget
+                | Self::CargoProfile
+                | Self::CargoIncremental
+                | Self::GoBuild
+                | Self::Ccache
+                | Self::Sccache
         )
     }
 
     /// The key of the sentence that says how much of a folder it is.
     pub fn source_key(self) -> &'static str {
         match self {
-            Self::CargoTarget => "cache_from_cargo_target",
+            Self::CargoTarget | Self::CargoProfile | Self::CargoIncremental => {
+                "cache_from_cargo_target"
+            }
             Self::CargoRegistry => "cache_from_cargo_registry",
             Self::NodeModules => "cache_from_node_modules",
             Self::Npm => "cache_from_npm",
+            Self::Pnpm => "cache_from_pnpm",
+            Self::Pip => "cache_from_pip",
             Self::Uv => "cache_from_uv",
             Self::GoBuild => "cache_from_go_build",
             Self::Ccache => "cache_from_ccache",
@@ -87,8 +109,15 @@ impl Rule {
     /// The key of the sentence that says what happens once it is gone.
     pub fn consequence_key(self) -> &'static str {
         match self {
-            Self::CargoTarget | Self::GoBuild | Self::Ccache | Self::Sccache => "cache_after_build",
-            Self::CargoRegistry | Self::Npm | Self::Uv => "cache_after_download",
+            Self::CargoIncremental => "cache_after_incremental",
+            Self::CargoTarget
+            | Self::CargoProfile
+            | Self::GoBuild
+            | Self::Ccache
+            | Self::Sccache => "cache_after_build",
+            Self::CargoRegistry | Self::Npm | Self::Pnpm | Self::Pip | Self::Uv => {
+                "cache_after_download"
+            }
             Self::NodeModules => "cache_after_node_modules",
             Self::Paru | Self::Yay => "cache_after_package",
             Self::Thumbnails => "cache_after_thumbnails",
@@ -104,10 +133,45 @@ impl Rule {
         }
     }
 
+    /// The key of the words that say how it was recognised.
+    pub fn proof_key(self) -> &'static str {
+        match self {
+            Self::CargoTarget => "proof_cargo_target",
+            Self::CargoProfile | Self::CargoIncremental => "proof_cargo_profile",
+            Self::NodeModules => "proof_node_modules",
+            Self::Paru | Self::Yay => "proof_package",
+            Self::SteamShaders => "proof_steam_shaders",
+            _ => "proof_place",
+        }
+    }
+
+    /// Whether git has a say: these folders are in projects.
+    fn is_in_a_project(self) -> bool {
+        matches!(
+            self,
+            Self::CargoTarget | Self::CargoProfile | Self::CargoIncremental | Self::NodeModules
+        )
+    }
+
+    /// Whether git leaves the folder alone: it ignores it, and follows nothing in
+    /// it. Outside of a repository there is nothing to ask.
+    pub fn is_left_to_programs(self, path: &Path, home: &Path, cancelled: &AtomicBool) -> bool {
+        !self.is_in_a_project()
+            || git::repository_around(path)
+                .is_none_or(|repository| git::leaves_alone(repository, path, home, cancelled))
+    }
+
     /// Whether the folder at `path` still is what the rule says.
     pub fn is_proven(self, path: &Path, places: &Places) -> bool {
         match self {
             Self::CargoTarget => is_cargo_target(path),
+            Self::CargoProfile => is_cargo_profile(path) && is_in_cargo_target(path),
+            Self::CargoIncremental => {
+                path.file_name().is_some_and(|name| name == "incremental")
+                    && path.parent().is_some_and(|profile| {
+                        is_cargo_profile(profile) && is_in_cargo_target(profile)
+                    })
+            }
             Self::NodeModules => is_node_modules(path, &places.home),
             Self::SteamShaders => is_steam_shaders(path),
             Self::Paru | Self::Yay => {
@@ -130,23 +194,39 @@ pub struct Cache {
     pub protected: Option<Reason>,
     /// A build wrote in it during the analysis or right before.
     pub busy: bool,
+    /// What can go in the place of the whole.
+    pub parts: Vec<CachePart>,
+}
+
+/// A part of a cache that can go on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachePart {
+    pub rule: Rule,
+    pub node: NodeId,
 }
 
 /// A build that wrote its last file longer ago is over.
 const STILL_BUILDING: Duration = Duration::from_secs(5 * 60);
 
-/// The caches in an analysis, largest first. One inside another is left out.
+/// The caches in an analysis, largest first. One inside another is left out, and
+/// what is in a bin already.
 pub fn find(scan: &Scan, places: &Places, protection: &Protection) -> Vec<Cache> {
     let tree = &scan.tree;
     let marked = scan.marks.iter().filter_map(|(mark, node)| {
         let rule = match mark {
-            Mark::CargoTarget => Rule::CargoTarget,
+            Mark::CacheTag => Rule::CargoTarget,
             Mark::NodeModules => Rule::NodeModules,
-            Mark::SteamShaders => Rule::SteamShaders,
             _ => return None,
         };
         Some((rule, *node))
     });
+    // One for each game.
+    let shaders = scan
+        .marks
+        .iter()
+        .filter(|(mark, _)| *mark == Mark::SteamShaders)
+        .flat_map(|(_, node)| tree.children(*node))
+        .map(|node| (Rule::SteamShaders, *node));
     let placed = known_places(places)
         .into_iter()
         .filter_map(|(rule, path)| Some((rule, tree.find(&path)?)));
@@ -156,16 +236,27 @@ pub fn find(scan: &Scan, places: &Places, protection: &Protection) -> Vec<Cache>
         .flat_map(|(rule, clones)| tree.children(clones).iter().map(move |node| (rule, *node)));
 
     let now = SystemTime::now();
+    let never = AtomicBool::new(false);
     let mut caches: Vec<_> = marked
+        .chain(shaders)
         .chain(placed)
         .chain(packages)
         .filter(|(_, node)| tree.node(*node).is_folder())
         .map(|(rule, node)| (rule, node, tree.path(node)))
         .filter(|(rule, _, path)| rule.is_proven(path, places))
-        .map(|(rule, node, path)| Cache {
+        .map(|(rule, node, path)| (protection.reason(&path), rule, node, path))
+        .filter(|(protected, ..)| *protected != Some(Reason::Bin))
+        // Last, because git takes a moment.
+        .filter(|(_, rule, _, path)| rule.is_left_to_programs(path, &places.home, &never))
+        .map(|(protected, rule, node, path)| Cache {
             rule,
             node,
-            protected: protection.reason(&path),
+            parts: if rule == Rule::CargoTarget {
+                parts_of_target(tree, node, &path)
+            } else {
+                Vec::new()
+            },
+            protected,
             busy: rule.is_a_build() && {
                 let quiet_since = tree.node(node).modified() + STILL_BUILDING;
                 quiet_since > now || in_use::cargo_builds_in(&path)
@@ -181,6 +272,39 @@ pub fn find(scan: &Scan, places: &Places, protection: &Protection) -> Vec<Cache>
     });
     caches.sort_by_key(|cache| std::cmp::Reverse(tree.node(cache.node).size));
     caches
+}
+
+/// The profiles of a build folder, each with its `incremental` folder. Never less:
+/// what is in them changed from one version of cargo to the next.
+fn parts_of_target(tree: &Tree, target: NodeId, path: &Path) -> Vec<CachePart> {
+    let folders = |folder: NodeId| {
+        let children = tree.children(folder).iter().copied();
+        children.filter(|child| tree.node(*child).is_folder())
+    };
+    let mut parts = Vec::new();
+    for folder in folders(target) {
+        let own = path.join(tree.name(folder));
+        let profiles: Vec<_> = if is_cargo_profile(&own) {
+            vec![folder]
+        } else {
+            // A platform has profiles of its own.
+            folders(folder)
+                .filter(|profile| is_cargo_profile(&own.join(tree.name(*profile))))
+                .collect()
+        };
+        for profile in profiles {
+            parts.push(CachePart {
+                rule: Rule::CargoProfile,
+                node: profile,
+            });
+            let incremental = folders(profile).find(|child| tree.name(*child) == "incremental");
+            parts.extend(incremental.map(|node| CachePart {
+                rule: Rule::CargoIncremental,
+                node,
+            }));
+        }
+    }
+    parts
 }
 
 /// How much of `folder` is in the caches below it, for each rule, largest
@@ -211,6 +335,8 @@ fn known_places(places: &Places) -> Vec<(Rule, PathBuf)> {
     if cfg!(windows) {
         known.extend([
             (Rule::Npm, cache.join("npm-cache").join("_cacache")),
+            (Rule::Pnpm, cache.join("pnpm").join("store")),
+            (Rule::Pip, cache.join("pip").join("Cache")),
             (Rule::Uv, cache.join("uv").join("cache")),
             (
                 Rule::Sccache,
@@ -222,6 +348,9 @@ fn known_places(places: &Places) -> Vec<(Rule, PathBuf)> {
     } else {
         known.extend([
             (Rule::Npm, home.join(".npm/_cacache")),
+            (Rule::Pnpm, places.data.join("pnpm/store")),
+            (Rule::Pnpm, home.join("Library/pnpm/store")),
+            (Rule::Pip, cache.join("pip")),
             (Rule::Uv, home.join(".cache/uv")),
             (Rule::Ccache, cache.join("ccache")),
             (Rule::Sccache, cache.join("sccache")),
@@ -259,16 +388,27 @@ pub fn is_made_again(path: &Path, home: &Path) -> bool {
         || is_node_modules(path, home)
 }
 
-/// `CACHEDIR.TAG` alone proves nothing: uv puts one on installed programs.
-/// Cargo signs its own and keeps `.rustc_info.json` next to it.
+/// `CACHEDIR.TAG` alone proves nothing: uv puts one on installed programs. Cargo
+/// signs its own, next to the profiles or to `.rustc_info.json`. The two are apart
+/// when the user gave a folder of its own to what cargo makes on the way.
 fn is_cargo_target(path: &Path) -> bool {
     // The text of cargo is 177 bytes long. Anybody can make a longer file.
     let mut tag = Vec::new();
-    path.join(".rustc_info.json").is_file()
-        && open_normal(&path.join("CACHEDIR.TAG"))
-            .is_ok_and(|file| file.take(512).read_to_end(&mut tag).is_ok())
+    open_normal(&path.join("CACHEDIR.TAG"))
+        .is_ok_and(|file| file.take(512).read_to_end(&mut tag).is_ok())
         && tag.starts_with(b"Signature: 8a477f597d28d172789f06886806bc55")
         && String::from_utf8_lossy(&tag).contains("created by cargo")
+        && (path.join(".rustc_info.json").is_file() || in_use::profiles_of(path).next().is_some())
+}
+
+/// Cargo locks a file in each profile, with every version so far.
+fn is_cargo_profile(path: &Path) -> bool {
+    CARGO_LOCKS.iter().any(|name| path.join(name).is_file())
+}
+
+/// Whether the build folder is right around, or around the folder of a platform.
+fn is_in_cargo_target(profile: &Path) -> bool {
+    profile.ancestors().skip(1).take(2).any(is_cargo_target)
 }
 
 /// Made again from the project's lock file, which must be there. A program
@@ -296,13 +436,13 @@ fn is_node_modules(path: &Path, home: &Path) -> bool {
             .any(|folder| has_one(folder, &LOCK_FILES))
 }
 
-/// Every Steam library keeps its shaders next to its games.
+/// Every Steam library keeps its shaders next to its games, one folder for each.
 fn is_steam_shaders(path: &Path) -> bool {
-    path.file_name().is_some_and(|name| name == "shadercache")
-        && path.parent().is_some_and(|library| {
-            library.file_name().is_some_and(|name| name == "steamapps")
-                && library.join("common").is_dir()
-        })
+    matches!(Steam::about(path), Some(steam::About::Shaders(_)))
+        && path
+            .ancestors()
+            .nth(2)
+            .is_some_and(|library| library.join("common").is_dir())
 }
 
 #[cfg(all(test, unix))]
@@ -503,7 +643,7 @@ mod tests {
                 (Rule::CargoRegistry, ".cargo/registry".into(), false),
                 (
                     Rule::SteamShaders,
-                    "Games/steamapps/shadercache".into(),
+                    "Games/steamapps/shadercache/570".into(),
                     false
                 ),
             ]
@@ -525,9 +665,13 @@ mod tests {
         use Rule::*;
         for rule in [
             CargoTarget,
+            CargoProfile,
+            CargoIncremental,
             CargoRegistry,
             NodeModules,
             Npm,
+            Pnpm,
+            Pip,
             Uv,
             GoBuild,
             Ccache,
@@ -544,6 +688,7 @@ mod tests {
                 rule.consequence_key(),
                 rule.remade_key(),
                 rule.source_key(),
+                rule.proof_key(),
             ] {
                 assert_ne!(crate::i18n::t(key), key, "no text for {key}");
             }

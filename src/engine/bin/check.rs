@@ -144,7 +144,8 @@ fn ask(candidate: &Candidate, guard: &Guard, cancelled: &AtomicBool) -> Result<C
 
     let scan = read_again(candidate, cancelled)?;
     if let Some(rule) = candidate.rule
-        && !rule.is_proven(path, &guard.places)
+        && !(rule.is_proven(path, &guard.places)
+            && rule.is_left_to_programs(path, &guard.places.home, cancelled))
     {
         return Err(Refusal::NotACache);
     }
@@ -316,6 +317,12 @@ fn lock(scan: &Scan, candidate: &Candidate, places: &Places) -> Result<Vec<File>
             CARGO_LOCKS.map(|name| folder.join(name))
         })
         .collect();
+    if candidate.rule == Some(Rule::CargoIncremental)
+        && let Some(profile) = candidate.path.parent()
+    {
+        // Its locks are next to it, and stay.
+        files.extend(CARGO_LOCKS.map(|name| profile.join(name)));
+    }
     files.sort();
     files.dedup();
     if candidate.rule == Some(Rule::CargoRegistry) {

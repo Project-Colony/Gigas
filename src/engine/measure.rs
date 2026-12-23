@@ -434,6 +434,7 @@ mod tests {
             tree: after,
             unreadable: Default::default(),
             marks: Vec::new(),
+            is_partial: false,
         };
         let largest = |least| {
             let (node, gain) = largest_gain(&scan, &history, least)?;
@@ -459,6 +460,7 @@ mod tests {
             ("past", include_str!("history/past.rs")),
             ("thinning", include_str!("history/thinning.rs")),
             ("links", include_str!("links.rs")),
+            ("live", include_str!("live.rs")),
             ("measure", include_str!("measure.rs")),
             ("notification", include_str!("notification.rs")),
             ("places", include_str!("places.rs")),
@@ -467,6 +469,7 @@ mod tests {
             ("schedule", include_str!("schedule.rs")),
             ("storage", include_str!("storage.rs")),
             ("tree", include_str!("tree.rs")),
+            ("renewal", include_str!("tree/renewal.rs")),
             ("warning", include_str!("warning.rs")),
         ];
         for (name, source) in modules {

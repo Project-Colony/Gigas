@@ -1,12 +1,16 @@
 //! A finished analysis and where the user is in it. No drawing here, and
 //! nothing that touches the user's files.
 
+use crate::engine::advice::Advice;
 use crate::engine::analysis::Report;
 use crate::engine::bin::{Candidate, Refusal};
-use crate::engine::caches::{self, Cache, Rule};
+use crate::engine::caches::{self, Cache, CachePart, Rule};
+use crate::engine::changed::{News, Seen};
 use crate::engine::culprit::{self, Culprit};
 use crate::engine::history::{Baseline, Change, Missing, Past, Point, Why};
 use crate::engine::protection::Protection;
+use crate::engine::rest::Rest;
+use crate::engine::steam::{self, Steam};
 use crate::engine::tree::{Kind, NodeId, Tree};
 use crate::preferences::{Growth, LeftOut, Prefs};
 use crate::ui::ring::{self, Move, Part, Slice};
@@ -106,8 +110,17 @@ pub struct Explorer {
     travel: Option<Travel>,
     /// The folders that were left out, and what they took before.
     left_out: HashMap<NodeId, u64>,
-    /// The room that they still have in the circle, in each folder around them.
+    /// What is no longer on the disk, and what it took.
+    gone: HashMap<NodeId, u64>,
+    /// The parts whose content is not what the analysis saw.
+    changed: HashSet<NodeId>,
+    /// The room that what does not count still has in the circle, in each folder
+    /// around it.
     kept_room: HashMap<NodeId, u64>,
+    /// The thinnest part that the circle draws, as an angle.
+    thinnest: f32,
+    /// The build folders whose parts are listed.
+    opened: HashSet<NodeId>,
     pub stage: Stage,
     folder: NodeId,
     chosen: Option<NodeId>,
@@ -146,8 +159,26 @@ pub enum CacheLine {
         nodes: Vec<NodeId>,
     },
     Folder(NodeId),
+    /// A part of the line above that can go on its own.
+    Part(NodeId, Rule),
     /// A build writes in this one: it cannot be ticked.
     Busy(NodeId),
+    /// What follows is for another program to do.
+    ToOthers,
+    /// The rank of it in the analysis.
+    Advice(usize),
+}
+
+/// The circle of a folder.
+#[derive(Debug)]
+pub struct Rings {
+    /// The first ring, then the second one.
+    pub slices: Vec<Slice<NodeId>>,
+    /// The size of what is too thin for a slice.
+    pub small: u64,
+    /// What the disk uses and no file explains. Only for a whole disk.
+    pub hidden: u64,
+    pub total: u64,
 }
 
 impl Explorer {
@@ -168,7 +199,11 @@ impl Explorer {
             travel: None,
             growth: prefs.growth,
             left_out: HashMap::new(),
+            gone: HashMap::new(),
+            changed: HashSet::new(),
             kept_room: HashMap::new(),
+            thinnest: ring::thinnest(1.0),
+            opened: HashSet::new(),
             report,
             protection,
             stage: Stage::Circle,
@@ -194,6 +229,59 @@ impl Explorer {
 
     pub fn report(&self) -> &Report {
         &self.report
+    }
+
+    /// The same to hold for a moment, away from the window.
+    pub fn shared_report(&self) -> Arc<Report> {
+        Arc::clone(&self.report)
+    }
+
+    /// Whether the analysis was stopped before the end.
+    pub fn is_partial(&self) -> bool {
+        self.report.scan.is_partial
+    }
+
+    /// How a part is called: Steam gives numbers to the folders of its games.
+    pub fn name_of(&self, node: NodeId) -> String {
+        let tree = self.tree();
+        let game = match self.game_of(node) {
+            Some(steam::About::Shaders(game) | steam::About::Prefix(game)) => Some(game),
+            None => tree
+                .parent(node)
+                .filter(|parent| tree.name(*parent) == "common")
+                .and_then(|_| self.steam().game_in(&tree.path(node))),
+        };
+        let name = game.and_then(|game| self.steam().name(game));
+        name.map_or_else(|| wording::visible(tree.name(node)), wording::visible)
+    }
+
+    /// What a folder of Steam is about.
+    pub fn game_of(&self, node: NodeId) -> Option<steam::About> {
+        let tree = self.tree();
+        // A whole path for each part of each frame would be a waste.
+        let name = tree.name(node).as_encoded_bytes();
+        name.iter()
+            .all(u8::is_ascii_digit)
+            .then(|| Steam::about(&tree.path(node)))
+            .flatten()
+    }
+
+    pub fn steam(&self) -> &Steam {
+        &self.report.steam
+    }
+
+    /// The disk as a whole, when that is what is on screen.
+    pub fn rest(&self) -> Option<&Rest> {
+        let rest = self.report.rest.as_ref();
+        rest.filter(|_| self.folder == self.tree().root())
+    }
+
+    /// What the disk uses and no file explains. What was left out or is gone is
+    /// told on its own.
+    pub fn hidden(&self) -> u64 {
+        let root = self.tree().root();
+        self.rest()
+            .map_or(0, |rest| rest.hidden(self.room_of(root)))
     }
 
     pub fn tree(&self) -> &Tree {
@@ -346,6 +434,7 @@ impl Explorer {
         self.without(node, |report| report.scan.tree.leave_out(node));
         self.missing.left_out.push(path.clone());
         self.find_left_out(&[LeftOut { path, size }]);
+        self.changed.remove(&node);
         let column = self.baseline.as_ref().map(|since| since.column);
         self.compare_with(column.filter(|_| self.is_chosen_day));
         self.choose(Some(node));
@@ -359,11 +448,153 @@ impl Explorer {
                 self.left_out.insert(node, *size);
             }
         }
+        self.keep_room();
+    }
+
+    fn keep_room(&mut self) {
+        let tree = &self.report.scan.tree;
         self.kept_room.clear();
-        for (node, size) in &self.left_out {
+        for (node, size) in self.left_out.iter().chain(&self.gone) {
             for around in std::iter::once(*node).chain(tree.ancestors(*node)) {
                 *self.kept_room.entry(around).or_default() += size;
             }
+        }
+    }
+
+    /// The parts that are drawn or listed now, for a look at the disk.
+    pub fn on_screen(&self) -> Vec<Seen> {
+        /// Nobody reads more lines than this before the next look.
+        const MOST: usize = 500;
+        let tree = self.tree();
+        let mut nodes: HashSet<NodeId> = HashSet::from([self.folder]);
+        nodes.extend(self.chosen);
+        if self.stage == Stage::Circle {
+            nodes.extend(self.rings().slices.iter().map(|slice| slice.what));
+        } else {
+            nodes.extend(self.lines().iter().take(MOST));
+        }
+        let listed = self.groups.iter().filter_map(|line| match line {
+            CacheLine::Group { nodes, .. } => nodes.first().copied(),
+            CacheLine::Folder(node) | CacheLine::Part(node, _) | CacheLine::Busy(node) => {
+                Some(*node)
+            }
+            CacheLine::ToOthers | CacheLine::Advice(_) => None,
+        });
+        nodes.extend(listed);
+        let mut nodes: Vec<_> = nodes
+            .into_iter()
+            .filter(|node| {
+                let kind = tree.node(*node).kind;
+                kind != Kind::Gone && kind != Kind::LeftOut && !kind.is_elsewhere()
+            })
+            .collect();
+        nodes.sort_unstable();
+        nodes
+            .into_iter()
+            .map(|node| Seen::new(tree, node))
+            .collect()
+    }
+
+    /// Takes in what became of those parts. Returns whether it is news.
+    pub fn learn(&mut self, news: &News) -> bool {
+        let tree = self.tree();
+        let is_known = |node: &NodeId| self.gone.contains_key(node);
+        // What it held went with it.
+        let gone: Vec<_> = news
+            .gone
+            .iter()
+            .copied()
+            .filter(|node| !is_known(node) && tree.parent(*node).is_some())
+            .filter(|node| {
+                !tree
+                    .ancestors(*node)
+                    .any(|above| news.gone.contains(&above))
+            })
+            .collect();
+        let before = self.changed.len();
+        self.changed.extend(&news.changed);
+        for node in &gone {
+            self.lose(*node);
+        }
+        self.changed.retain(|node| !self.gone.contains_key(node));
+        !gone.is_empty() || self.changed.len() != before
+    }
+
+    /// Takes what is no longer on the disk out of the totals. It keeps its place, so
+    /// that nothing moves under the pointer.
+    fn lose(&mut self, node: NodeId) {
+        let size = self.room_of(node);
+        self.without(node, |report| report.scan.tree.mark_gone(node));
+        self.gone.insert(node, size);
+        self.keep_room();
+        let tree = &self.report.scan.tree;
+        let is_inside = |one: NodeId| tree.ancestors(one).any(|above| above == node);
+        if (self.folder == node || is_inside(self.folder))
+            && let Some(parent) = tree.parent(node)
+        {
+            self.folder = parent;
+            self.motion = None;
+        }
+        match self.chosen {
+            Some(chosen) if is_inside(chosen) => self.choose(Some(node)),
+            _ => self.refresh(),
+        }
+    }
+
+    pub fn gone(&self) -> &HashMap<NodeId, u64> {
+        &self.gone
+    }
+
+    pub fn has_changed(&self, node: NodeId) -> bool {
+        self.changed.contains(&node)
+    }
+
+    /// The folders to read again for everything to be true.
+    pub fn outdated(&self) -> Vec<PathBuf> {
+        let nodes = self.gone.keys().chain(&self.changed);
+        let mut paths: Vec<_> = nodes.map(|node| self.tree().path(*node)).collect();
+        paths.sort();
+        paths
+    }
+
+    /// The part that "read again" is about: the one that the user chose, or the
+    /// folder on screen.
+    pub fn part_to_read(&self) -> NodeId {
+        let tree = self.tree();
+        let chosen = self.chosen.filter(|_| self.is_picked);
+        let is_a_folder = |node: &NodeId| tree.node(*node).is_folder();
+        chosen.filter(is_a_folder).unwrap_or(self.folder)
+    }
+
+    /// Takes the place of `before`, an analysis of the same place: the user stays in
+    /// the same view, with the same part chosen.
+    pub fn resume(&mut self, before: &Self) {
+        let old = before.tree();
+        let find = |node: NodeId| self.tree().find(&old.path(node));
+        let around = |node: NodeId| {
+            let mut above = std::iter::once(node).chain(old.ancestors(node));
+            above.find_map(find)
+        };
+        let folder = around(before.folder).filter(|node| self.tree().node(*node).is_folder());
+        let chosen = before.chosen.and_then(find);
+        let below = around(before.caches_below);
+        let opened = before.opened.iter().copied().filter_map(find).collect();
+        self.opened = opened;
+        self.caches_below = below.unwrap_or(self.tree().root());
+        self.filter = before.filter;
+        self.motion = before.motion;
+        self.folder = folder.unwrap_or(self.tree().root());
+        self.stage = before.stage;
+        if self.stage == Stage::LargeFiles {
+            self.list_large();
+        }
+        match chosen.filter(|node| self.stage == Stage::LargeFiles || self.is_shown(*node)) {
+            Some(node) => {
+                self.choose(Some(node));
+                self.is_picked = before.is_picked;
+            }
+            None if self.stage != Stage::LargeFiles => self.choose_first(),
+            None => {}
         }
     }
 
@@ -381,6 +612,12 @@ impl Explorer {
     fn look_at_lock(&self, node: NodeId) -> Option<Refusal> {
         let tree = self.tree();
         let path = tree.path(node);
+        if self.is_partial() {
+            return Some(Refusal::Partial);
+        }
+        if tree.node(node).kind == Kind::Gone {
+            return Some(Refusal::Missing);
+        }
         if tree.node(node).kind.is_elsewhere() {
             return Some(Refusal::OtherDisk(path));
         }
@@ -398,7 +635,9 @@ impl Explorer {
             return Some(Refusal::GitStore);
         }
         let caches = &self.report.caches;
-        let is_building = caches.iter().any(|cache| cache.node == node && cache.busy);
+        let holds =
+            |cache: &Cache| cache.node == node || cache.parts.iter().any(|part| part.node == node);
+        let is_building = caches.iter().any(|cache| cache.busy && holds(cache));
         is_building.then_some(Refusal::Building)
     }
 
@@ -407,8 +646,8 @@ impl Explorer {
         node == above || self.tree().ancestors(node).any(|folder| folder == above)
     }
 
-    /// The slices of the circle, and the size of what is too thin for one.
-    pub fn slices(&self) -> (Vec<Slice<NodeId>>, u64) {
+    /// The circle of the folder on screen.
+    pub fn rings(&self) -> Rings {
         /// More of them would be too thin.
         const MOST: usize = 400;
         let parts = self.parts_of(self.folder).take(MOST);
@@ -417,7 +656,20 @@ impl Explorer {
             size,
             inside: self.parts_of(what).take(MOST).collect(),
         });
-        ring::lay_out(parts, self.room_of(self.folder))
+        let hidden = self.hidden();
+        let total = self.room_of(self.folder) + hidden;
+        let (slices, left) = ring::lay_out(parts, total, self.thinnest);
+        Rings {
+            slices,
+            small: left - hidden,
+            hidden,
+            total,
+        }
+    }
+
+    /// A small circle draws fewer parts.
+    pub fn draw_from(&mut self, thinnest: f32) {
+        self.thinnest = thinnest;
     }
 
     /// The size that a part is drawn with: what was left out keeps its place.
@@ -464,7 +716,10 @@ impl Explorer {
             _ => 0,
         };
         let children = self.tree().children(self.folder);
-        let first = children.iter().take(200).rev().max_by_key(|id| grown(id));
+        let is_there = |id: &&NodeId| self.tree().node(**id).kind != Kind::Gone;
+        let children = children.iter().filter(is_there).take(200);
+        // The first of equal ones is the largest.
+        let first = children.reduce(|a, b| if grown(b) > grown(a) { b } else { a });
         let first = first.copied();
         self.choose(first);
         self.is_picked = false;
@@ -538,17 +793,36 @@ impl Explorer {
         self.go(node, |start, sweep| Move::Into { start, sweep }, place);
     }
 
+    /// Goes to a folder wherever it is, the way the circle opens and closes.
+    pub fn visit(&mut self, folder: NodeId) {
+        if folder == self.folder || !self.tree().node(folder).is_folder() {
+            return;
+        }
+        let left = self.folder;
+        if self.is_in(folder, left) {
+            self.enter(folder);
+            return;
+        }
+        // The part of `folder` that was open, when it is an ancestor.
+        let tree = self.tree();
+        let mut path = std::iter::once(left).chain(tree.ancestors(left));
+        let part = path.find(|node| tree.parent(*node) == Some(folder));
+        drop(path);
+        self.folder = folder;
+        let place = part.and_then(|part| self.place_of(part));
+        self.folder = left;
+        self.go(folder, |start, sweep| Move::OutOf { start, sweep }, place);
+        if let Some(part) = part {
+            self.choose(Some(part));
+        }
+    }
+
     /// Opens the folder above. False at the top.
     pub fn up(&mut self) -> bool {
         let Some(above) = self.tree().parent(self.folder) else {
             return false;
         };
-        let left = self.folder;
-        self.folder = above;
-        let place = self.place_of(left);
-        self.folder = left;
-        self.go(above, |start, sweep| Move::OutOf { start, sweep }, place);
-        self.choose(Some(left));
+        self.visit(above);
         true
     }
 
@@ -562,7 +836,7 @@ impl Explorer {
     }
 
     fn place_of(&self, node: NodeId) -> Option<(f32, f32)> {
-        let (slices, _) = self.slices();
+        let slices = self.rings().slices;
         let slice = slices.iter().find(|slice| slice.what == node)?;
         Some((slice.start, slice.sweep))
     }
@@ -605,6 +879,17 @@ impl Explorer {
         self.is_picked = false;
     }
 
+    /// Lists the folder from its first part that the circle does not draw.
+    pub fn show_small(&mut self) {
+        let drawn: HashSet<_> = self.rings().slices.iter().map(|slice| slice.what).collect();
+        let children = self.tree().children(self.folder).iter();
+        let first = children.copied().find(|node| !drawn.contains(node));
+        self.show(Stage::List);
+        if first.is_some() {
+            self.choose(first);
+        }
+    }
+
     /// The lines of the list on screen.
     pub fn lines(&self) -> &[NodeId] {
         match self.stage {
@@ -613,16 +898,14 @@ impl Explorer {
         }
     }
 
-    /// The place of the chosen part in the list on screen.
-    pub fn chosen_line(&self) -> Option<usize> {
-        let chosen = self.chosen?;
-        self.lines().iter().position(|node| *node == chosen)
-    }
-
     /// Moves in the list on screen.
     pub fn step_in_list(&mut self, step: Step) {
         let last = self.lines().len().saturating_sub(1);
-        let line = match (self.chosen_line(), step) {
+        let chosen = self
+            .lines()
+            .iter()
+            .position(|node| Some(*node) == self.chosen);
+        let line = match (chosen, step) {
             (_, Step::Inwards) => last,
             (Some(line), Step::Next) => (line + 1).min(last),
             (Some(line), Step::Previous) => line.saturating_sub(1),
@@ -633,7 +916,7 @@ impl Explorer {
 
     /// Moves along a ring, or from one to the other.
     pub fn step_in_circle(&mut self, step: Step) {
-        let (slices, _) = self.slices();
+        let slices = self.rings().slices;
         let chosen = slices
             .iter()
             .position(|slice| Some(slice.what) == self.chosen);
@@ -669,8 +952,14 @@ impl Explorer {
         &self.ticked
     }
 
+    /// A folder and something in it are never ticked together: the last one says what
+    /// goes.
     pub fn tick(&mut self, node: NodeId) {
         if !self.ticked.remove(&node) {
+            let tree = &self.report.scan.tree;
+            let inside = |one: NodeId, above: NodeId| tree.ancestors(one).any(|id| id == above);
+            self.ticked
+                .retain(|other| !inside(*other, node) && !inside(node, *other));
             self.ticked.insert(node);
         }
         self.weigh_ticked();
@@ -686,6 +975,15 @@ impl Explorer {
         self.ticked_gain
     }
 
+    /// Whether it goes with what is ticked.
+    pub fn is_ticked(&self, node: NodeId) -> bool {
+        let tree = self.tree();
+        self.ticked.contains(&node)
+            || tree
+                .ancestors(node)
+                .any(|above| self.ticked.contains(&above))
+    }
+
     fn weigh_ticked(&mut self) {
         self.ticked_gain = self.gain(self.ticked.iter().copied());
     }
@@ -697,7 +995,11 @@ impl Explorer {
                 self.ticked.remove(node);
             }
         } else {
-            self.ticked.extend(nodes);
+            for node in nodes {
+                if !self.ticked.contains(node) {
+                    self.tick(*node);
+                }
+            }
         }
         self.weigh_ticked();
     }
@@ -707,6 +1009,40 @@ impl Explorer {
     pub fn list_caches(&mut self, below: NodeId) {
         self.untick_all();
         self.caches_below = below;
+        self.group_caches();
+    }
+
+    /// Shows or hides what can go in the place of a whole build folder.
+    pub fn open_parts(&mut self, node: NodeId, opens: bool) {
+        if opens {
+            self.opened.insert(node);
+        } else {
+            self.opened.remove(&node);
+            // Nobody sends to the bin what is out of sight.
+            let parts: Vec<_> = self
+                .parts_of_cache(node)
+                .iter()
+                .map(|part| part.node)
+                .collect();
+            self.ticked.retain(|ticked| !parts.contains(ticked));
+            self.weigh_ticked();
+        }
+        self.group_caches();
+    }
+
+    pub fn is_open(&self, node: NodeId) -> bool {
+        self.opened.contains(&node)
+    }
+
+    pub fn parts_of_cache(&self, node: NodeId) -> &[CachePart] {
+        let mut caches = self.report.caches.iter();
+        caches
+            .find(|cache| cache.node == node)
+            .map_or(&[], |cache| &cache.parts)
+    }
+
+    fn group_caches(&mut self) {
+        let below = self.caches_below;
         let mut groups: HashMap<Rule, Vec<NodeId>> = HashMap::new();
         for cache in self.caches_that_can_go() {
             if self.is_in(cache.node, below) {
@@ -720,16 +1056,44 @@ impl Explorer {
             .map(|(rule, nodes)| (rule, size(&nodes), nodes))
             .collect();
         groups.sort_by_key(|(rule, size, _)| (std::cmp::Reverse(*size), rule.name_key()));
-        self.groups = groups
-            .into_iter()
-            .flat_map(|(rule, size, nodes)| {
-                let folders = if nodes.len() > 1 { &nodes[..] } else { &[] };
-                let folders: Vec<_> = folders.iter().copied().map(CacheLine::Folder).collect();
-                std::iter::once(CacheLine::Group { rule, size, nodes }).chain(folders)
-            })
-            .collect();
-        let busy = self.busy_caches().into_iter().map(CacheLine::Busy);
-        self.groups.extend(busy);
+        let mut lines = Vec::new();
+        for (rule, size, nodes) in groups {
+            let with_parts = |node: NodeId| {
+                let parts = if self.opened.contains(&node) {
+                    self.parts_of_cache(node)
+                } else {
+                    &[]
+                };
+                parts
+                    .iter()
+                    .map(|part| CacheLine::Part(part.node, part.rule))
+            };
+            let only = (nodes.len() == 1).then(|| nodes[0]);
+            let folders = if only.is_none() { &nodes[..] } else { &[] };
+            let folders = folders.iter().flat_map(|node| {
+                std::iter::once(CacheLine::Folder(*node)).chain(with_parts(*node))
+            });
+            let folders: Vec<_> = folders
+                .chain(only.into_iter().flat_map(with_parts))
+                .collect();
+            lines.push(CacheLine::Group { rule, size, nodes });
+            lines.extend(folders);
+        }
+        lines.extend(self.busy_caches().into_iter().map(CacheLine::Busy));
+        let advice = self.report.advice.iter().enumerate();
+        let advice = advice
+            .filter(|(_, advice)| self.is_in(advice.node, below))
+            .map(|(rank, _)| CacheLine::Advice(rank));
+        let advice: Vec<_> = advice.collect();
+        if !advice.is_empty() {
+            lines.push(CacheLine::ToOthers);
+            lines.extend(advice);
+        }
+        self.groups = lines;
+    }
+
+    pub fn advice(&self, rank: usize) -> &Advice {
+        &self.report.advice[rank]
     }
 
     pub fn cache_lines(&self) -> &[CacheLine] {
@@ -746,6 +1110,14 @@ impl Explorer {
         caches
             .filter(|cache| cache.protected.is_none() && !cache.busy)
             .filter(|cache| !self.kept_room.contains_key(&cache.node))
+            // The command of its own program does it better.
+            .filter(|cache| {
+                !self
+                    .report
+                    .advice
+                    .iter()
+                    .any(|advice| advice.node == cache.node)
+            })
     }
 
     /// The caches of the listed folder that a build was writing in, largest
@@ -773,21 +1145,38 @@ impl Explorer {
         })
     }
 
-    /// The folders of the circle that hold a cache that can go.
-    pub fn holds_caches(&self) -> HashSet<NodeId> {
+    /// The parts of the circle that hold what can go, and those that are made of it.
+    pub fn what_can_go(&self) -> CanGo {
         let below = self.caches_below;
-        self.caches_that_can_go()
-            .filter(|cache| self.is_in(cache.node, below))
-            .flat_map(|cache| std::iter::once(cache.node).chain(self.tree().ancestors(cache.node)))
-            .collect()
+        let tree = self.tree();
+        let advice = self.report.advice.iter().map(|advice| advice.node);
+        let nodes: Vec<_> = self
+            .caches_that_can_go()
+            .map(|cache| cache.node)
+            .chain(advice)
+            .filter(|node| self.is_in(*node, below))
+            .collect();
+        let mut sizes: HashMap<NodeId, u64> = HashMap::new();
+        for node in &nodes {
+            let size = tree.node(*node).size;
+            for around in std::iter::once(*node).chain(tree.ancestors(*node)) {
+                *sizes.entry(around).or_default() += size;
+            }
+        }
+        CanGo {
+            nodes: nodes.into_iter().collect(),
+            sizes,
+        }
     }
 
     pub fn rule_of(&self, node: NodeId) -> Option<Rule> {
-        self.report
-            .caches
-            .iter()
-            .find(|cache| cache.node == node)
-            .map(|cache| cache.rule)
+        self.report.caches.iter().find_map(|cache| {
+            if cache.node == node {
+                return Some(cache.rule);
+            }
+            let part = cache.parts.iter().find(|part| part.node == node);
+            part.map(|part| part.rule)
+        })
     }
 
     /// `node` as it goes to the bin.
@@ -842,6 +1231,10 @@ impl Explorer {
         self.changes.borrow_mut().clear();
         let report = Arc::make_mut(&mut self.report);
         report.caches.retain(|cache| !gone.contains(&cache.node));
+        for cache in &mut report.caches {
+            cache.parts.retain(|part| !gone.contains(&part.node));
+        }
+        report.advice.retain(|advice| !gone.contains(&advice.node));
         change(report);
 
         self.ticked.retain(|node| !gone.contains(node));
@@ -849,7 +1242,10 @@ impl Explorer {
         self.not_entered.retain(|node| !gone.contains(node));
         self.large.retain(|node| !gone.contains(node));
         self.left_out.retain(|node, _| !gone.contains(node));
+        self.gone.retain(|node, _| !gone.contains(node));
+        self.changed.retain(|node| !gone.contains(node));
         self.find_left_out(&[]);
+        self.group_caches();
     }
 
     /// The user's list of protected folders changed.
@@ -866,7 +1262,7 @@ impl Explorer {
     }
 
     /// The small files and the thin parts of the folder, for the circle.
-    pub fn rest(&self, slices: &[Slice<NodeId>]) -> usize {
+    pub fn small_count(&self, slices: &[Slice<NodeId>]) -> usize {
         let drawn = slices.iter().filter(|slice| slice.ring == 0).count();
         let children = self.tree().children(self.folder).len();
         children - drawn + self.tree().node(self.folder).small_files as usize
@@ -874,6 +1270,35 @@ impl Explorer {
 
     pub fn modified(&self, node: NodeId) -> i64 {
         wording::seconds(self.tree().node(node).modified())
+    }
+}
+
+/// What can go, for the circle.
+#[derive(Debug, Default)]
+pub struct CanGo {
+    nodes: HashSet<NodeId>,
+    /// How much of it is in each folder.
+    sizes: HashMap<NodeId, u64>,
+}
+
+impl CanGo {
+    /// Whether some of it is in this part, or around it.
+    pub fn is_about(&self, tree: &Tree, node: NodeId) -> bool {
+        self.sizes.contains_key(&node) || self.is_inside(tree, node)
+    }
+
+    /// Whether the part is made of it, or nearly: not when it holds much more.
+    pub fn is_most_of(&self, tree: &Tree, node: NodeId) -> bool {
+        let part = self.sizes.get(&node).copied().unwrap_or(0);
+        self.is_inside(tree, node)
+            || part > 0 && u128::from(part) * 10 >= u128::from(tree.node(node).size) * 9
+    }
+
+    fn is_inside(&self, tree: &Tree, node: NodeId) -> bool {
+        self.nodes.contains(&node)
+            || tree
+                .ancestors(node)
+                .any(|above| self.nodes.contains(&above))
     }
 }
 

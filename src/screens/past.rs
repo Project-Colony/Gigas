@@ -45,7 +45,7 @@ pub fn circle<'a>(
             inside: inside.collect(),
         });
     }
-    let (slices, unknown) = ring::lay_out(parts, past.size);
+    let (slices, unknown) = ring::lay_out(parts, past.size, ring::thinnest(plan.unit));
     let chosen = slices.iter().position(|slice| {
         all[slice.what].node.is_some() && all[slice.what].node == explorer.chosen()
     });
@@ -58,21 +58,14 @@ pub fn circle<'a>(
         .into_iter()
         .map(|slice| {
             let part = all[slice.what];
+            let name = wording::visible(part.name());
             Arc {
-                name: wording::visible(part.name()),
-                size: wording::amount(part.size),
-                grown: false,
-                shade: slice.rank,
-                dimmed: false,
-                locked: false,
-                waits: false,
-                hatched: false,
                 hint: if part.node.is_some() {
                     ""
                 } else {
                     t("gone_since")
                 },
-                slice,
+                ..Arc::new(slice, name, wording::amount(part.size))
             }
         })
         .collect();
@@ -96,10 +89,13 @@ pub fn circle<'a>(
             size: wording::amount(unknown),
             ..Centre::default()
         },
+        hidden: None,
+        is_hidden_chosen: false,
         is_rest_unknown: true,
         leader: has_leader.then(|| circle::leader(look, plan, false)),
         motion: None,
         searching: false,
+        growing: false,
         on_press: Box::new(|target: Target<usize>| {
             (target == Target::Centre).then_some(Message::BackToToday)
         }),
@@ -118,7 +114,7 @@ pub fn list<'a>(
     width: f32,
 ) -> Element<'a, Message> {
     let look = *look;
-    let height = super::list::line_height(&look, Stage::List);
+    let height = super::list::line_height(app, &look, Stage::List);
     let known: u64 = past.parts.iter().map(|part| part.size).sum();
     let unknown = past.size.saturating_sub(known);
     let columns = move |name: Element<'a, Message>, change: String, size: Text<'a>| {

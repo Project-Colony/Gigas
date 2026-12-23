@@ -206,6 +206,19 @@ impl History {
         self.thin();
     }
 
+    /// Puts what was read again since the last analysis in its place: today has one
+    /// size. The file is left as it is, because nothing was measured as a whole.
+    pub fn replace_last(&mut self, tree: &Tree, missing: Missing) {
+        let Some(Column { date, by, .. }) = self.columns.pop() else {
+            return;
+        };
+        let last = self.columns.len();
+        for series in &mut self.folders {
+            series.sizes.retain(|(column, _)| (*column as usize) < last);
+        }
+        self.record(tree, date, by, missing);
+    }
+
     /// The known sizes of a folder, oldest first. `path` is whole. A clock that
     /// was wrong gives dates out of order, and dates after the last analysis:
     /// those have no place on a line of time.
@@ -291,6 +304,7 @@ fn size_now(tree: &Tree, path: &Path, missing: &HashSet<&Path>) -> Option<u64> {
         return match node.kind {
             Kind::Folder => Some(node.size),
             Kind::Mount | Kind::Subvolume | Kind::LeftOut => None,
+            Kind::Gone => Some(0),
             // A file has taken its name.
             Kind::File | Kind::SharedFile | Kind::CountedElsewhere => Some(0),
         };

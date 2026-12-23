@@ -94,7 +94,7 @@ fn the_analysis_opens_on_what_grew_and_nothing_is_ticked() {
     assert!(explorer.about().unwrap().grown);
     assert!(explorer.ticked().is_empty());
 
-    let (slices, _) = explorer.slices();
+    let slices = explorer.rings().slices;
     let popped = &slices[explorer.popped(&slices).unwrap()];
     let name = explorer.tree().name(popped.what);
     assert_eq!(name, "colony-builds", "what explains the growth comes out");
@@ -219,7 +219,7 @@ fn what_can_go_is_grouped_and_leaves_out_what_is_protected() {
         lines
             .filter_map(|line| match line {
                 CacheLine::Group { rule, nodes, .. } => Some((*rule, nodes.len())),
-                CacheLine::Folder(_) | CacheLine::Busy(_) => None,
+                _ => None,
             })
             .collect()
     };
@@ -773,7 +773,7 @@ mod by_hand {
             }
             // The three lines of the folder, from the largest.
             let look = Look::current(live.app.window);
-            let height = screens::list::line_height(&look, Stage::List);
+            let height = screens::list::line_height(&live.app, &look, Stage::List);
             let first = live.app.window.height;
             let line = |live: &Live, path: &str| {
                 let at = place(live, path);
@@ -812,7 +812,7 @@ mod by_hand {
             );
 
             // Another part is chosen, by a click that only closes the menu.
-            live.point_at(place(&live, "Documents"));
+            live.point_at(place(&live, ".cache/colony-builds"));
             assert_eq!(live.app.menu.as_ref().unwrap().node, menu.node);
             live.press(Button::Left);
             live.release(Button::Left);
@@ -1249,6 +1249,23 @@ pub(super) mod for_real {
         }
     }
 
+    /// The messages that a task gives, without what they ask.
+    pub fn outputs(task: Task<Message>) -> Vec<Message> {
+        let stream = task::into_stream(task).expect("a task that does something");
+        let actions = iced::futures::executor::block_on_stream(stream);
+        actions
+            .filter_map(|action| match action {
+                Action::Output(message) => Some(message),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// How many items of the question may go.
+    pub fn accepted(app: &App) -> usize {
+        basket(app).accepted().count()
+    }
+
     pub fn real_app(folder: &Folder) -> App {
         let home = folder.0.canonicalize().unwrap().join("home");
         write(&home.join("project/one"), 300_000);
@@ -1315,6 +1332,9 @@ pub(super) mod for_real {
             assert!(project.join("deep/two").exists());
             assert!(app.undo.is_empty());
             assert!(app.bin.own().is_empty());
+            // It is read again where it came back.
+            let node = view(&app).tree().find(&project.join("deep/two"));
+            assert!(node.is_some());
         }
     }
 }

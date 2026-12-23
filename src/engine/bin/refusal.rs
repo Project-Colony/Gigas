@@ -29,6 +29,8 @@ pub enum Refusal {
     OtherDisk(PathBuf),
     /// The user left this folder out of the analysis.
     LeftOut(PathBuf),
+    /// The analysis was stopped: nobody knows all that it holds.
+    Partial,
     /// This folder cannot be read, so what it holds is not known.
     Unreadable(PathBuf),
     /// It is no longer there.
@@ -94,6 +96,7 @@ impl Refusal {
             Self::Bound(Bound { at, .. }) => with_path("refusal_bound", at),
             Self::OtherDisk(path) => with_path("refusal_other_disk", path),
             Self::LeftOut(path) => with_path("refusal_left_out", path),
+            Self::Partial => t("refusal_partial").to_string(),
             Self::Unreadable(path) => with_path("refusal_unreadable", path),
             Self::Missing => t("refusal_missing").to_string(),
             Self::Changed => t("refusal_changed").to_string(),
@@ -207,6 +210,7 @@ mod tests {
             Refusal::OtherDisk(path.clone()),
             Refusal::Unreadable(path.clone()),
             Refusal::Missing,
+            Refusal::Partial,
             Refusal::Changed,
             Refusal::NotACache,
             Refusal::InUse("cargo".into()),

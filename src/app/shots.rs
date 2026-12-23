@@ -5,10 +5,12 @@
 
 use super::basket::{Shared, State};
 use super::demo::{self, HOME, app, app_with, report, with_globals};
-use super::explorer::{Explorer, Filter, Stage};
+use super::explorer::{Explorer, Filter, Stage, Step};
 use super::{App, Message, Notice, Reading, Screen, Side, live};
 use crate::engine::bin::emptying::Returned;
 use crate::engine::bin::{Caution, Ignored, Refusal, Review};
+use crate::engine::changed::News;
+use crate::engine::find::{Pattern, search};
 use crate::engine::git::Work;
 use crate::engine::problem::Problem;
 use crate::engine::scan::{Progress, Request, ScanError};
@@ -327,6 +329,7 @@ fn shots_of_the_states() {
                 size: 213 * demo::GIB,
                 unreadable: 3,
             },
+            circle: Vec::new(),
             cancelled: std::sync::Arc::default(),
             before: None,
         });
@@ -946,5 +949,205 @@ fn shots_of_the_culprit() {
         crate::preferences::Prefs::default().apply();
         let small = sized(app_with(demo::report_with_culprit()), 400.0, 640.0);
         still(&small, "culprit-400x640");
+    });
+}
+
+fn searched(app: App, typed: &str) -> App {
+    let mut app = with(
+        app,
+        [Message::OpenFinder, Message::TypeToFind(typed.into())],
+    );
+    if let Some(pattern) = Pattern::new(typed) {
+        let tree = explorer(&app).tree();
+        let found = search(tree, &pattern, &false.into()).unwrap();
+        let number = app.number;
+        drop(app.update(Message::Found(number, found)));
+    }
+    app
+}
+
+/// What the look at the disk finds when the user comes back.
+fn after_a_while() -> App {
+    let mut app = main_screen();
+    let news = News {
+        gone: vec![node(&app, "Jeux")],
+        changed: vec![node(&app, ".cache/paru"), node(&app, "Documents")],
+    };
+    let number = app.look_number;
+    drop(app.update(Message::Looked(number, news)));
+    app
+}
+
+fn reading_at(part: u64) -> App {
+    let mut app = app();
+    app.screen = Screen::Reading(Reading {
+        number: 1,
+        request: Request::folder(HOME),
+        progress: Progress {
+            files: 684_310,
+            folders: 101_877,
+            size: 220 * part * demo::GIB / 100,
+            unreadable: 1,
+        },
+        circle: demo::growing(part),
+        cancelled: std::sync::Arc::default(),
+        before: None,
+    });
+    app
+}
+
+const ENYA: Change = Change::Theme {
+    family: "stellar_blade",
+    variant: "enya",
+};
+const LARGE: [Change; 2] = [
+    Change::FontSize(FontSize::Large),
+    Change::TextSize(TextSize::XLarge),
+];
+
+#[test]
+fn shots_of_a_circle_that_stays_true() {
+    with_globals(|| {
+        still(&reading_at(60), "live");
+        still(&sized(reading_at(60), 400.0, 640.0), "live-400x640");
+        still(&change(reading_at(60), [ENYA]), "live-light");
+        crate::preferences::Prefs::default().apply();
+        still(&app_with(demo::partial_report()), "partial");
+        let list = with(
+            app_with(demo::partial_report()),
+            [Message::Show(Stage::List)],
+        );
+        still(&list, "partial-list");
+
+        still(&after_a_while(), "changed");
+        let games = node(&after_a_while(), "Jeux");
+        still(&with(after_a_while(), [Message::Press(games)]), "gone");
+        let documents = node(&after_a_while(), "Documents");
+        let documents = Message::Press(documents);
+        still(&with(after_a_while(), [documents]), "changed-chosen");
+        let list = with(after_a_while(), [Message::Show(Stage::List)]);
+        still(&list, "changed-list");
+        still(&change(after_a_while(), [ENYA]), "changed-light");
+        crate::preferences::Prefs::default().apply();
+
+        let mut again = main_screen();
+        let documents = node(&again, "Documents");
+        again = with(again, [Message::Press(documents), Message::ReadPartAgain]);
+        still(&again, "reading-again");
+    });
+}
+
+#[test]
+fn shots_of_finding() {
+    with_globals(|| {
+        still(&searched(main_screen(), ""), "find-empty");
+        let found = searched(main_screen(), "target");
+        still(&found, "find");
+        still(&with(found, [Message::FindNext(Step::Next)]), "find-next");
+        still(&searched(main_screen(), "xyz"), "find-nothing");
+        let list = with(main_screen(), [Message::Show(Stage::List)]);
+        still(&searched(list, "*"), "find-list");
+        let small = sized(main_screen(), 400.0, 640.0);
+        still(&searched(small, "target"), "find-400x640");
+        let high = sized(main_screen(), 760.0, 1200.0);
+        still(&searched(high, "target"), "find-760x1200");
+        let large = sized(main_screen(), 2560.0, 1440.0);
+        still(&searched(large, "target"), "find-2560x1440");
+        still(
+            &searched(change(main_screen(), LARGE), "target"),
+            "find-text-168",
+        );
+        crate::preferences::Prefs::default().apply();
+        still(
+            &searched(change(main_screen(), [ENYA]), "target"),
+            "find-light",
+        );
+    });
+}
+
+#[test]
+fn shots_of_everything_that_can_go() {
+    with_globals(|| {
+        let rich = || with(app_with(demo::rich_report()), [Message::ShowAllCaches]);
+        still(&rich(), "all-that-can-go");
+        let target = node(&rich(), BUILDS);
+        let debug = node(&rich(), &format!("{BUILDS}/debug/incremental"));
+        let opened = [Message::OpenParts(target, true), Message::Tick(debug)];
+        still(&with(rich(), opened.clone()), "parts-of-a-build");
+        still(
+            &sized(with(rich(), opened.clone()), 1160.0, 1100.0),
+            "parts-high",
+        );
+        still(&sized(rich(), 600.0, 900.0), "all-that-can-go-600x900");
+        still(&sized(rich(), 2560.0, 1440.0), "all-that-can-go-2560x1440");
+        still(
+            &change(sized(rich(), 1160.0, 1100.0), LARGE),
+            "all-that-can-go-text-168",
+        );
+        crate::preferences::Prefs::default().apply();
+        still(
+            &change(sized(with(rich(), opened), 1160.0, 1100.0), [ENYA]),
+            "all-that-can-go-light",
+        );
+        crate::preferences::Prefs::default().apply();
+
+        let app = app_with(demo::rich_report());
+        let steam = [
+            ("Jeux/steamapps/common/dota 2 beta", "steam-game"),
+            ("Jeux/steamapps/compatdata/570", "steam-prefix"),
+            ("Jeux/steamapps/shadercache/999", "steam-unknown"),
+        ];
+        for (path, name) in steam {
+            let part = Message::GoTo(node(&app, path));
+            still(&with(app_with(demo::rich_report()), [part]), name);
+        }
+    });
+}
+
+#[test]
+fn shots_of_a_whole_disk() {
+    with_globals(|| {
+        let disk = |used, is_tight| app_with(demo::disk_report(used, is_tight));
+        still(&disk(520, false), "disk");
+        still(&with(disk(520, false), [Message::ShowRest]), "rest");
+        let tight = || with(sized(disk(520, true), 1160.0, 1000.0), [Message::ShowRest]);
+        still(&tight(), "rest-tight");
+        still(&with(disk(390, false), [Message::ShowRest]), "rest-less");
+        hovered(&disk(520, false), "disk-hover-hidden", 330.0, 165.0);
+        still(
+            &sized(with(disk(520, true), [Message::ShowRest]), 400.0, 640.0),
+            "rest-400x640",
+        );
+        still(&change(tight(), [ENYA]), "rest-light");
+        crate::preferences::Prefs::default().apply();
+
+        let mut home = main_screen();
+        // The invented home folder is on this disk.
+        home.disks.as_mut().unwrap()[0].root = PathBuf::from(HOME).parent().unwrap().into();
+        let up = with(home, [Message::Up]);
+        still(&up, "disk-above");
+        hovered(&up, "disk-above-hover", 250.0, 380.0);
+        let computer = with(up, [Message::Up]);
+        still(&computer, "computer-above");
+        set_locale(Locale::En);
+        still(&with(disk(520, true), [Message::ShowRest]), "rest-english");
+        still(
+            &with(app_with(demo::rich_report()), [Message::ShowAllCaches]),
+            "all-that-can-go-english",
+        );
+        still(&after_a_while(), "changed-english");
+    });
+}
+
+#[test]
+fn shots_of_every_width() {
+    with_globals(|| {
+        still(&sized(main_screen(), 600.0, 800.0), "window-600x800");
+        still(&sized(main_screen(), 2560.0, 1440.0), "window-2560x1440");
+        let page = [
+            Message::TogglePreferences,
+            Message::ToggleSection("drawing"),
+        ];
+        still(&with(main_screen(), page), "preferences-drawing");
     });
 }

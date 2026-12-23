@@ -5,9 +5,10 @@ use crate::app::{App, Message};
 use crate::engine::bin::Refusal;
 use crate::engine::culprit::Culprit;
 use crate::engine::history::{Change, Why};
+use crate::engine::steam;
 use crate::engine::tree::Kind;
 use crate::i18n::{t, t_with};
-use crate::screens::{past, short_path, start_name, with_short_paths};
+use crate::screens::{caches, find, past, short_path, start_name, with_short_paths};
 use crate::ui::chart::Chart;
 use crate::ui::controls::{
     LINK_SIDE, beside_links, bold, choice, lines_of_links, link, link_in, links, one_line, pill,
@@ -27,6 +28,7 @@ pub fn view<'a>(
     size: Size,
 ) -> Element<'a, Message> {
     let content = match explorer.about() {
+        _ if let Some(finding) = find::instead(app, look) => beside_links(look, finding),
         Some(about) => chosen(app, explorer, about, look, size),
         None => empty(explorer, look),
     };
@@ -241,15 +243,26 @@ enum Behind {
 
 fn today(app: &App, explorer: &Explorer, about: &About, look: &Look, width: f32) -> Texts {
     let (fact, follows) = explanation(app, explorer, about);
-    let kind = explorer.tree().node(about.node).kind;
+    let tree = explorer.tree();
+    let kind = tree.node(about.node).kind;
+    let path = || tree.path(about.node);
+    let is_a_game = kind == Kind::Folder;
+    let game = is_a_game
+        .then(|| explorer.steam().game_in(&path()))
+        .flatten();
     // The folder stays, and what it holds is free: the rest is as usual.
     let is_shell = about
         .locked
         .as_ref()
         .is_some_and(Refusal::spares_the_content);
     let button = if kind == Kind::LeftOut {
-        let path = explorer.tree().path(about.node);
-        Some(("count_again", Message::CountAgain(path)))
+        Some(("count_again", Message::CountAgain(path())))
+    } else if kind == Kind::Gone || explorer.has_changed(about.node) {
+        Some(("read_again", Message::ReadAgain(vec![path()])))
+    } else if explorer.is_partial() {
+        Some(("analyse_again", Message::AnalyseAgain))
+    } else if let Some(game) = game {
+        Some(("uninstall", Message::Uninstall(game)))
     } else if kind.is_elsewhere() {
         Some(("read_too", Message::ReadToo(about.node)))
     } else {
@@ -470,8 +483,16 @@ fn actions(app: &App, explorer: &Explorer, about: &About) -> Vec<(&'static str, 
     let path = explorer.tree().path(about.node);
     let mut choices = app.choices(explorer, about.node, &path);
     // What is seldom asked for is in the menu, and the button says the other.
-    choices
-        .retain(|(_, message)| !matches!(message, Message::DoNotCount(_) | Message::CountAgain(_)));
+    choices.retain(|(_, message)| {
+        let is_elsewhere = matches!(
+            message,
+            Message::DoNotCount(_)
+                | Message::CountAgain(_)
+                | Message::ReadAgain(_)
+                | Message::Uninstall(_)
+        );
+        !is_elsewhere
+    });
     if !explorer.ticked().is_empty() {
         choices.retain(|(_, message)| !matches!(message, Message::SetAside(_)));
     }
@@ -488,7 +509,11 @@ fn title<'a>(
 ) -> (Element<'a, Message>, f32) {
     const SMALL: f32 = 12.0;
     let tree = explorer.tree();
-    let name = wording::visible(tree.name(about.node));
+    let name = if explorer.game_of(about.node).is_some() {
+        caches::game(explorer, about.node)
+    } else {
+        explorer.name_of(about.node)
+    };
     let parent = tree
         .parent(about.node)
         .filter(|parent| *parent != explorer.folder())
@@ -525,6 +550,15 @@ fn title<'a>(
 /// What happened since the analysis that today is compared with.
 fn change_sentence(app: &App, explorer: &Explorer, about: &About) -> String {
     let size = wording::size(explorer.tree().node(about.node).size);
+    if let Some(before) = explorer.gone().get(&about.node) {
+        return t_with("is_gone", &[("size", &wording::size(*before))]);
+    }
+    if explorer.is_partial() {
+        return t_with("takes_at_least", &[("size", &size)]);
+    }
+    if explorer.has_changed(about.node) {
+        return t_with("took_then", &[("size", &size)]);
+    }
     if let Some(before) = explorer.left_out().get(&about.node) {
         return t_with("is_left_out", &[("size", &wording::size(*before))]);
     }
@@ -562,7 +596,14 @@ fn explanation(app: &App, explorer: &Explorer, about: &About) -> (String, String
         Kind::LeftOut => {
             return (t("left_out_fact").into(), t("left_out_after").into());
         }
+        Kind::Gone => return (t("gone_fact").into(), t("gone_after").into()),
         Kind::Folder | Kind::File => {}
+    }
+    if explorer.is_partial() {
+        return (t("partial_fact").into(), t("partial_after").into());
+    }
+    if explorer.has_changed(about.node) {
+        return (t("changed_fact").into(), t("changed_after").into());
     }
     match &about.locked {
         Some(Refusal::Building) => {
@@ -573,6 +614,22 @@ fn explanation(app: &App, explorer: &Explorer, about: &About) -> (String, String
             return (t("is_protected").into(), reason);
         }
         _ => {}
+    }
+    match explorer.game_of(about.node) {
+        Some(steam::About::Prefix(_)) => {
+            return (t("prefix_fact").into(), t("prefix_after").into());
+        }
+        Some(steam::About::Shaders(_)) => {
+            return (t("shaders_fact").into(), t("cache_after_shaders").into());
+        }
+        None => {}
+    }
+    if explorer
+        .steam()
+        .game_in(&explorer.tree().path(about.node))
+        .is_some()
+    {
+        return (t("game_fact").into(), t("game_after").into());
     }
     if let Some((rule, size)) = about.caches.first() {
         return (

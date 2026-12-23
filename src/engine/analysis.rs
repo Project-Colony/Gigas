@@ -1,11 +1,15 @@
 //! One analysis from start to end: the scan, the caches in it, and the growth
 //! since the one before.
 
+use super::advice::{self, Advice};
 use super::background;
 use super::bin::{Guard, Kept};
 use super::caches::{self, Cache};
 use super::history::{self, Author, History};
-use super::scan::{self, Progress, Request, Scan, ScanError};
+use super::live::LivePart;
+use super::rest::Rest;
+use super::scan::{self, Progress, Request, Scan, ScanError, Told};
+use super::steam::Steam;
 use crate::i18n::{t, t_with};
 use crate::wording;
 use iced::futures::Stream;
@@ -16,6 +20,8 @@ use std::sync::atomic::AtomicBool;
 #[derive(Debug, Clone)]
 pub enum Event {
     Progress(Progress),
+    /// The circle as far as it is known.
+    Circle(Vec<LivePart>),
     Finished(Arc<Report>),
     Failed(ScanError),
 }
@@ -28,14 +34,56 @@ pub struct Report {
     pub date: i64,
     pub scan: Scan,
     pub caches: Vec<Cache>,
+    /// What another program cleans better.
+    pub advice: Vec<Advice>,
+    pub steam: Steam,
     pub kept: Kept,
+    /// Only for a whole disk.
+    pub rest: Option<Rest>,
     pub history: History,
     /// The sentence to show when something went wrong with the history.
     pub history_problem: Option<String>,
 }
 
+impl Report {
+    /// Finds what there is to say about a scan that ended at `date`.
+    pub(super) fn new(
+        request: Request,
+        scan: Scan,
+        guard: &Guard,
+        date: i64,
+        (history, history_problem): (History, Option<String>),
+    ) -> Self {
+        let Guard { places, protection } = guard;
+        let has = |program: &str| advice::is_installed(program, places);
+        // Something may be missing from each folder: none of it is offered.
+        let is_whole = !scan.is_partial;
+        Self {
+            caches: if is_whole {
+                caches::find(&scan, places, protection)
+            } else {
+                Vec::new()
+            },
+            advice: if is_whole {
+                advice::find(&scan.tree, places, protection, has)
+            } else {
+                Vec::new()
+            },
+            steam: Steam::of(&scan, places),
+            kept: Kept::new(&scan, places),
+            rest: is_whole.then(|| Rest::of(&request)).flatten(),
+            history,
+            history_problem,
+            request,
+            date,
+            scan,
+        }
+    }
+}
+
 /// Starts an analysis on its own thread. `history` is the folder that keeps
-/// the past sizes. The stream ends after `Finished` or `Failed`.
+/// the past sizes. The stream ends after `Finished` or `Failed`. An analysis that is
+/// cancelled gives what it read, which is not kept in the history.
 pub fn start(
     request: Request,
     guard: Guard,
@@ -43,8 +91,11 @@ pub fn start(
     cancelled: Arc<AtomicBool>,
 ) -> impl Stream<Item = Event> {
     background::run(move |send| {
-        let result = analyse(request, &guard, &history, &cancelled, |progress| {
-            send(Event::Progress(progress));
+        let result = analyse(request, &guard, &history, &cancelled, |told| {
+            send(match told {
+                Told::Counts(progress) => Event::Progress(progress),
+                Told::Circle(parts) => Event::Circle(parts),
+            });
         });
         send(match result {
             Ok(report) => Event::Finished(Arc::new(report)),
@@ -58,26 +109,21 @@ fn analyse(
     guard: &Guard,
     history: &Path,
     cancelled: &AtomicBool,
-    report: impl FnMut(Progress),
+    report: impl FnMut(Told),
 ) -> Result<Report, ScanError> {
     let request = request.real()?;
     // The daily measure leaves the disk to the window meanwhile.
     let _turn = history::say_analysing(history);
-    let scan = scan::scan(&request, cancelled, report)?;
-    let caches = caches::find(&scan, &guard.places, &guard.protection);
-    let kept = Kept::new(&scan, &guard.places);
+    let scan = scan::scan_live(&request, cancelled, report)?;
     let date = wording::now();
-    let by = (date, Author::Window);
-    let (past, trouble) = history::add(history, &request, &scan, by, |_| true);
-    Ok(Report {
-        history: past.unwrap_or_else(|| History::new(&request)),
-        history_problem: trouble.map(|trouble| trouble.message()),
-        request,
-        date,
-        scan,
-        caches,
-        kept,
-    })
+    let (past, trouble) = if scan.is_partial {
+        (None, None)
+    } else {
+        history::add(history, &request, &scan, (date, Author::Window), |_| true)
+    };
+    let past = past.unwrap_or_else(|| History::new(&request));
+    let trouble = trouble.map(|trouble| trouble.message());
+    Ok(Report::new(request, scan, guard, date, (past, trouble)))
 }
 
 impl ScanError {

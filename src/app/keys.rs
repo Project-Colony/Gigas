@@ -41,7 +41,7 @@ impl App {
             Key::Named(Named::Escape) => return self.back(),
             Key::Named(key) if self.menu.is_some() => return self.key_in_menu(key),
             Key::Character(",") if modifiers.command() => {
-                return self.update(Message::TogglePreferences);
+                return self.act(Message::TogglePreferences);
             }
             _ => {}
         }
@@ -58,10 +58,19 @@ impl App {
         if modifiers.command() {
             return match key.as_ref() {
                 Key::Character("o" | "O") => self.open_chosen(),
+                Key::Character("f" | "F") => self.act(Message::OpenFinder),
+                Key::Character("r" | "R") => self.act(Message::ReadPartAgain),
                 // A question is answered first, and a name is being written.
                 Key::Character("z" | "Z") if !self.is_asking() || self.basket_is_over() => {
-                    self.update(Message::Undo)
+                    self.act(Message::Undo)
                 }
+                _ => Task::none(),
+            };
+        }
+        if modifiers == Modifiers::ALT {
+            return match key {
+                Key::Named(Named::ArrowLeft) => self.act(Message::Back),
+                Key::Named(Named::ArrowRight) => self.act(Message::Forward),
                 _ => Task::none(),
             };
         }
@@ -71,14 +80,17 @@ impl App {
         match key.as_ref() {
             Key::Named(Named::F10) if modifiers.shift() => self.menu_of_chosen(),
             Key::Named(Named::ContextMenu) => self.menu_of_chosen(),
-            Key::Named(Named::F5) => self.update(Message::AnalyseAgain),
+            Key::Named(Named::F5) => self.act(Message::AnalyseAgain),
+            Key::Named(Named::BrowserBack) => self.act(Message::Back),
+            Key::Named(Named::BrowserForward) => self.act(Message::Forward),
+            Key::Named(Named::Find) => self.act(Message::OpenFinder),
             Key::Named(key) => match &self.side {
                 Side::About => self.key_in_main(key),
                 Side::Caches(_) | Side::NotRead(_) | Side::Waiting(_) | Side::Bin(_) => {
                     self.key_in_side(key)
                 }
                 // The whole list is there to be read before the answer.
-                Side::Basket(_) => self.scroll(SIDE, key),
+                Side::Basket(_) | Side::Rest => self.scroll(SIDE, key),
             },
             Key::Character(letter) => self.letter(letter, physical_key),
             Key::Unidentified => Task::none(),
@@ -101,18 +113,23 @@ impl App {
             Message::TogglePreferences
         } else if !matches!(self.side, Side::About) {
             Message::CloseSide
+        } else if self.finder.is_some() {
+            Message::CloseFinder
+        } else if self.again.is_some() {
+            Message::StopAgain
         } else {
             match &self.screen {
                 Screen::Ready(explorer) if explorer.travel().is_some() => Message::BackToToday,
                 Screen::Reading(_) => Message::CancelAnalysis,
                 Screen::Failed { .. } => Message::Start,
+                Screen::Start if self.analysis_at_hand().is_some() => Message::GoDown,
                 Screen::Ready(explorer) if explorer.stage != Stage::Circle => {
                     Message::Show(self.home_stage())
                 }
                 Screen::Ready(_) | Screen::Start => return Task::none(),
             }
         };
-        self.update(message)
+        self.act(message)
     }
 
     /// The arrows and Enter in the menu of a part.
@@ -132,7 +149,7 @@ impl App {
             }
             (Named::Enter | Named::Space, Some(line)) if line < count => {
                 let (_, message) = choices.swap_remove(line);
-                return self.update(Message::Choose(Box::new(message)));
+                return self.act(Message::Choose(Box::new(message)));
             }
             _ => {}
         }
@@ -172,7 +189,7 @@ impl App {
         };
         let node = explorer.chosen().unwrap_or(explorer.folder());
         let path = explorer.tree().path(node);
-        self.update(Message::OpenFolder(path))
+        self.act(Message::OpenFolder(path))
     }
 
     fn letter(&mut self, letter: &str, physical: Physical) -> Task<Message> {
@@ -190,6 +207,10 @@ impl App {
         let Screen::Ready(explorer) = &self.screen else {
             return Task::none();
         };
+        // The name of a key, wherever it is on the keyboard.
+        if letter == "/" {
+            return self.act(Message::OpenFinder);
+        }
         // By place: a French keyboard needs Shift for its digits.
         let digit = DIGITS
             .iter()
@@ -204,10 +225,10 @@ impl App {
             Stage::List
         };
         match letter.to_lowercase().as_str() {
-            "l" => self.update(Message::Show(list)),
-            "f" => self.update(Message::Show(Stage::LargeFiles)),
-            "c" => self.update(Message::ShowCaches),
-            "b" => self.update(Message::ShowBin),
+            "l" => self.act(Message::Show(list)),
+            "f" => self.act(Message::Show(Stage::LargeFiles)),
+            "c" => self.act(Message::ShowCaches),
+            "b" => self.act(Message::ShowBin),
             "t" => self.show_the_past(),
             _ => Task::none(),
         }
@@ -247,20 +268,38 @@ impl App {
         } else if is_past {
             Task::none()
         } else {
-            self.update(Message::TravelBy(Step::Previous))
+            self.act(Message::TravelBy(Step::Previous))
         }
     }
 
     fn key_in_main(&mut self, key: Named) -> Task<Message> {
+        if matches!(self.screen, Screen::Start) {
+            match key {
+                Named::Backspace if self.above.is_some() => return self.act(Message::Up),
+                Named::Enter if self.analysis_at_hand().is_some() => {
+                    return self.act(Message::GoDown);
+                }
+                _ => {}
+            }
+        }
+        // The arrows go from one match to the next, as Enter in the field.
+        let has_matches = self.listed_matches().is_some_and(|found| !found.is_empty());
+        if has_matches && let Named::ArrowDown | Named::ArrowUp = key {
+            return self.act(Message::FindNext(if key == Named::ArrowUp {
+                Step::Previous
+            } else {
+                Step::Next
+            }));
+        }
         let explorer = match (&self.screen, &self.places) {
             (Screen::Ready(explorer), _) => explorer,
             // The main button of these screens, without going to it first.
             (Screen::Start, Some(places)) if key == Named::Enter => {
                 let home = Request::folder(&places.home);
-                return self.update(Message::Analyse(home));
+                return self.act(Message::Analyse(home));
             }
             (Screen::Failed { .. }, _) if key == Named::Enter => {
-                return self.update(Message::AnalyseAgain);
+                return self.act(Message::AnalyseAgain);
             }
             _ => return Task::none(),
         };
@@ -273,7 +312,7 @@ impl App {
                 Named::End => Step::Inwards,
                 _ => return Task::none(),
             };
-            return self.update(Message::TravelBy(step));
+            return self.act(Message::TravelBy(step));
         }
         let chosen = explorer.chosen();
         let in_circle = explorer.stage == Stage::Circle && self.home_stage() == Stage::Circle;
@@ -300,16 +339,16 @@ impl App {
             return self.follow_table();
         }
         match (key, chosen) {
-            (Named::Enter, Some(node)) => self.update(Message::Enter(node)),
-            (Named::ArrowRight, Some(node)) => self.update(Message::Enter(node)),
-            (Named::Backspace | Named::ArrowLeft, _) => self.update(Message::Up),
-            (Named::Space, Some(node)) if !in_circle => self.update(Message::Tick(node)),
+            (Named::Enter, Some(node)) => self.act(Message::Enter(node)),
+            (Named::ArrowRight, Some(node)) => self.act(Message::Enter(node)),
+            (Named::Backspace | Named::ArrowLeft, _) => self.act(Message::Up),
+            (Named::Space, Some(node)) if !in_circle => self.act(Message::Tick(node)),
             (Named::Delete, _) if !explorer.ticked().is_empty() => {
-                self.update(Message::SetTickedAside)
+                self.act(Message::SetTickedAside)
             }
             // Nothing is chosen in advance for this one.
             (Named::Delete, Some(node)) if explorer.is_picked() => {
-                self.update(Message::SetAside(vec![node]))
+                self.act(Message::SetAside(vec![node]))
             }
             (Named::Delete, Some(_)) => self.tell(t("choose_before").to_string()),
             _ => Task::none(),
@@ -365,9 +404,31 @@ impl App {
                 let line = explorer.cache_lines().get(*line);
                 line.and_then(|line| match line {
                     CacheLine::Group { nodes, .. } => Some(Message::TickAll(nodes.clone())),
-                    CacheLine::Folder(node) => Some(Message::Tick(*node)),
-                    CacheLine::Busy(_) => None,
+                    CacheLine::Folder(node) | CacheLine::Part(node, _) => {
+                        Some(Message::Tick(*node))
+                    }
+                    CacheLine::Busy(_) | CacheLine::ToOthers | CacheLine::Advice(_) => None,
                 })
+            }
+            // The parts of a build folder open and close as in a list of files.
+            (Side::Caches(line), Screen::Ready(explorer), Named::ArrowRight | Named::ArrowLeft) => {
+                let line = explorer.cache_lines().get(*line);
+                let node = line.and_then(|line| screens::caches::build_folder(explorer, line));
+                node.map(|node| Message::OpenParts(node, key == Named::ArrowRight))
+            }
+            (Side::Caches(line), Screen::Ready(explorer), Named::Enter)
+                if matches!(
+                    explorer.cache_lines().get(*line),
+                    Some(CacheLine::Advice(_))
+                ) =>
+            {
+                match explorer.cache_lines().get(*line) {
+                    Some(CacheLine::Advice(rank)) => {
+                        let command = explorer.advice(*rank).command.clone();
+                        command.map(Message::CopyCommand)
+                    }
+                    _ => None,
+                }
             }
             (Side::Caches(_), Screen::Ready(explorer), Named::Enter | Named::Delete)
                 if !explorer.ticked().is_empty() =>
@@ -379,6 +440,6 @@ impl App {
             }
             _ => None,
         };
-        message.map_or(Task::none(), |message| self.update(message))
+        message.map_or(Task::none(), |message| self.act(message))
     }
 }

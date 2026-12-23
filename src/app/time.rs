@@ -99,19 +99,19 @@ impl App {
             list.retain(|other| !other.path.starts_with(&left_out.path));
             list.push(left_out.clone());
         });
+        self.again = None;
         self.explore(|explorer| explorer.leave_out(node));
         self.rebind_waiting();
         self.undo.push(undo);
         self.tell_with_undo(t_with("now_left_out", &[("name", &name)]))
     }
 
-    /// Counts a folder again. Nobody knows what it holds now, so the place is
-    /// analysed again.
+    /// Counts a folder again. Nobody knows what it holds now, so it is read.
     pub(super) fn count_again(&mut self, path: &Path) -> Task<Message> {
         let is_on_screen = self.is_left_out_on_screen(path);
         self.forget_left_out(path);
         if is_on_screen {
-            self.update(Message::AnalyseAgain)
+            self.read_again(vec![path.to_path_buf()], super::again::Told::Nothing)
         } else {
             Task::none()
         }

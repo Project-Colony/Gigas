@@ -294,7 +294,7 @@ fn the_circle_of_the_past_is_whole() {
             size: part.size,
             inside: Vec::new(),
         });
-        let (slices, rest) = ring::lay_out(parts, past.size);
+        let (slices, rest) = ring::lay_out(parts, past.size, ring::thinnest(1.0));
         let drawn: f32 = slices.iter().map(|slice| slice.sweep).sum();
         let grey = rest as f64 / past.size as f64 * std::f64::consts::TAU;
         assert!((f64::from(drawn) + grey - std::f64::consts::TAU).abs() < 1e-4);
@@ -334,6 +334,7 @@ fn today_can_be_compared_with_another_day() {
             number: 9,
             request: Request::folder(HOME),
             progress: Progress::default(),
+            circle: Vec::new(),
             cancelled: Arc::default(),
             before: Some(before),
         });
@@ -427,7 +428,7 @@ fn a_folder_left_out_leaves_the_totals_and_keeps_its_place() {
         );
 
         // Its place in the circle is the one it had.
-        let (slices, _) = view(&app).slices();
+        let slices = view(&app).rings().slices;
         let part = |node| slices.iter().find(|slice| slice.what == node).unwrap();
         let sweep = taken as f64 / whole as f64 * std::f64::consts::TAU;
         assert!((f64::from(part(builds).sweep) - sweep).abs() < 1e-3);
@@ -493,7 +494,7 @@ fn a_folder_left_out_with_another_one_in_it_keeps_the_size_of_both() {
         let (cache, builds) = (node(&app, ".cache"), node(&app, ".cache/colony-builds"));
         let taken = view(&app).tree().node(cache).size;
         let sweep = |app: &App| {
-            let (slices, _) = view(app).slices();
+            let slices = view(app).rings().slices;
             slices
                 .iter()
                 .find(|slice| slice.what == cache)

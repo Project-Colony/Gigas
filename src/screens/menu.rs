@@ -23,7 +23,7 @@ pub fn view<'a>(app: &App, look: &Look) -> Option<Element<'a, Message>> {
     let height = head_height + choices.len() as f32 * line_height + 2.0 * around;
 
     let tree = explorer.tree();
-    let name = wording::visible(tree.name(menu.node));
+    let name = explorer.name_of(menu.node);
     let room = width - 2.0 * (around + look.px(10.0));
     let head = container(
         column![

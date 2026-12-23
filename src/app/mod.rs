@@ -1,11 +1,13 @@
 //! The window: its state, and what each message does. The drawing is in
 //! `src/screens/`.
 
+mod again;
 pub mod basket;
 mod bin;
 #[cfg(test)]
 pub mod demo;
 pub mod explorer;
+pub mod finder;
 mod hand;
 mod keys;
 #[cfg(test)]
@@ -17,14 +19,21 @@ mod tests;
 mod time;
 #[cfg(test)]
 mod time_tests;
+#[cfg(test)]
+mod true_tests;
+mod views;
 pub mod waiting;
 
 use crate::cli::Opening;
+use crate::engine::again as engine_again;
 use crate::engine::analysis::{self, Report};
 use crate::engine::background;
 use crate::engine::bin::emptying::{self, Returned};
 use crate::engine::bin::{self as engine_bin, Entry, Guard, Naming, Refusal, Review, contents};
+use crate::engine::changed::News;
 use crate::engine::disks::{self, Disk};
+use crate::engine::find::Found;
+use crate::engine::live::LivePart;
 use crate::engine::measure::Place;
 use crate::engine::places::Places;
 use crate::engine::problem::Problem;
@@ -33,24 +42,27 @@ use crate::engine::scan::{Progress, Request};
 use crate::engine::tree::NodeId;
 use crate::i18n::{self, t, t_with};
 use crate::preferences::{self, Edit, Growth, Language, Prefs};
-use crate::ui::Look;
 use crate::ui::rows;
 use crate::ui::rows::Heights;
+use crate::ui::{Look, Plan, ring};
 use crate::{desktop, screens, wording};
+use again::{Again, Told};
 use basket::{Basket, Phase};
 use bin::{Contents, Emptying, PutBackAnswer, Undo};
 use colony_ui::preferences::Change;
 use colony_ui::theme::active_palette;
 use explorer::{Explorer, Filter, Stage, Step};
+use finder::Finder;
 use hand::{Carried, Menu};
 use iced::keyboard;
-use iced::{Element, Event, Point, Size, Subscription, Task, Theme, window};
+use iced::{Element, Event, Point, Size, Subscription, Task, Theme, mouse, window};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use time::{Daily, TimerAnswer, TimerWork};
+use views::Views;
 use waiting::Waiting;
 
 /// The names of the lists that the arrows scroll.
@@ -94,6 +106,16 @@ pub struct App {
     /// `None` until they are listed.
     pub disks: Option<Vec<Disk>>,
     pub screen: Screen,
+    /// The analysis that the user went up from, while the disks are on screen.
+    below: Option<Box<Explorer>>,
+    /// The disk that is on screen above it. `None` for the whole computer.
+    above: Option<PathBuf>,
+    views: Views,
+    /// Folders that are read again, under the analysis on screen.
+    pub again: Option<Again>,
+    /// Tells the late answers of a look at the disk apart.
+    look_number: u64,
+    pub finder: Option<Finder>,
     pub side: Side,
     /// What the user put next to the bin. Nothing of it has moved.
     pub waiting: Waiting,
@@ -139,6 +161,8 @@ pub struct Reading {
     number: u64,
     pub request: Request,
     pub progress: Progress,
+    /// The circle as far as it is known.
+    pub circle: Vec<LivePart>,
     cancelled: Arc<AtomicBool>,
     /// The analysis on screen before, which comes back when this one stops.
     before: Option<Box<Explorer>>,
@@ -153,6 +177,8 @@ pub enum Side {
     Caches(usize),
     /// What the analysis could not read.
     NotRead(usize),
+    /// Why the files of a disk do not add up to what it uses.
+    Rest,
     Basket(Basket),
     /// What waits next to the bin.
     Waiting(usize),
@@ -190,6 +216,10 @@ pub enum Message {
 
     Resized(Size),
     Key(keyboard::Event),
+    /// Escape, while a name was being written.
+    EscapeFromField,
+    /// Drawing with the processor, from the next start.
+    SoftwareDrawing(bool),
     DismissNotice,
     NoticeExpired(u64),
 
@@ -207,11 +237,40 @@ pub enum Message {
     AnalysisEnded(u64),
     CancelAnalysis,
 
+    /// Reads these folders again, or what is around them when they are gone.
+    ReadAgain(Vec<PathBuf>),
+    /// The chosen folder, or the one on screen.
+    ReadPartAgain,
+    /// All that is not what the analysis saw.
+    ReadChangedAgain,
+    /// What the question refused because it changed.
+    ReadRefusedAgain,
+    Again(u64, engine_again::Event),
+    AgainEnded(u64),
+    StopAgain,
+    /// This window has the keyboard again.
+    Focused,
+    Looked(u64, News),
+
+    /// To the place before, or after, the one on screen.
+    Back,
+    Forward,
+    /// Back to the analysis below the disks.
+    GoDown,
+
+    OpenFinder,
+    CloseFinder,
+    TypeToFind(String),
+    Found(u64, Found),
+    FindNext(Step),
+
     /// Chooses a part, or opens it when it already was the chosen one.
     Press(NodeId),
     Enter(NodeId),
     Up,
     Show(Stage),
+    /// The list, from the first part that is too small for the circle.
+    ShowSmall,
     Filter(Filter),
     Tick(NodeId),
     TickAll(Vec<NodeId>),
@@ -268,7 +327,13 @@ pub enum Message {
     /// What can go in the chosen part, or in all that was analysed.
     ShowCaches,
     ShowAllCaches,
+    /// Shows or hides the parts of a build folder.
+    OpenParts(NodeId, bool),
     ShowNotRead,
+    ShowRest,
+    /// Steam's own window, which removes a game.
+    Uninstall(u32),
+    SteamOpened(Result<(), Problem>),
     /// What waits, or the bin when nothing does.
     ShowBin,
     /// What the bins hold, even when something waits.
@@ -300,7 +365,10 @@ pub enum Message {
     WasPutBack(Vec<PutBackAnswer>),
     OpenBin,
     BinOpened(Result<desktop::Shown, Problem>),
-    CopyCommand,
+    /// Puts a command on the clipboard. Gigas runs none.
+    CopyCommand(String),
+    /// The folders that could not be read, one path per line.
+    CopyNotRead,
     Emptying(u64, emptying::Event),
 }
 
@@ -372,6 +440,12 @@ impl App {
             data,
             disks: None,
             screen: Screen::Start,
+            below: None,
+            above: None,
+            views: Views::default(),
+            again: None,
+            look_number: 0,
+            finder: None,
             side: Side::About,
             waiting: Waiting::default(),
             bin: Contents::default(),
@@ -393,6 +467,41 @@ impl App {
         if !cfg!(test) {
             self.now = wording::now();
         }
+        let (before, walks) = (self.view_now(), self.views.walks);
+        let task = self.act(message);
+        self.fit_circle();
+        // Going back is no new view.
+        if let (Some(before), Some(now)) = (before, self.view_now())
+            && before != now
+            && walks == self.views.walks
+        {
+            self.views.leave(before);
+        }
+        task
+    }
+
+    /// The parts that are drawn depend on the size of the circle.
+    fn fit_circle(&mut self) {
+        let look = Look::current(self.window);
+        let plan = Plan::new(self.window, &look, false);
+        if let Screen::Ready(explorer) = &mut self.screen {
+            explorer.draw_from(ring::thinnest(plan.unit));
+        }
+    }
+
+    fn list_disks(&self) -> Task<Message> {
+        // The tests have an invented computer.
+        if cfg!(test) {
+            return Task::none();
+        }
+        Task::run(
+            background::run(|send| send(disks::disks())),
+            Message::DisksListed,
+        )
+    }
+
+    /// Does what a message asks.
+    fn act(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::TogglePreferences => {
                 self.preferences_open = !self.preferences_open;
@@ -451,6 +560,15 @@ impl App {
                 self.menu = None;
             }
             Message::Key(event) => return self.key(event),
+            Message::EscapeFromField => {
+                if self.finder.is_some() && !self.preferences_open {
+                    self.close_finder();
+                    return self.follow_table();
+                }
+            }
+            Message::SoftwareDrawing(is_on) => {
+                self.edit(move |prefs| prefs.software_drawing = is_on);
+            }
             Message::DismissNotice => self.notice = None,
             Message::NoticeExpired(number) => {
                 if self
@@ -465,16 +583,35 @@ impl App {
             Message::DisksListed(disks) => self.disks = Some(disks),
             Message::BinRead(number, event) => self.bin_read(number, event),
             Message::Start => {
-                self.side = Side::About;
-                self.menu = None;
-                self.screen = Screen::Start;
-                self.waiting.detach();
+                self.go_above(None);
                 // A disk may have been plugged in since.
-                return Task::run(
-                    background::run(|send| send(disks::disks())),
-                    Message::DisksListed,
-                );
+                return self.list_disks();
             }
+            Message::Back => return self.walk(false),
+            Message::Forward => return self.walk(true),
+            Message::GoDown => {
+                self.go_down();
+                return self.follow_table();
+            }
+
+            Message::ReadAgain(folders) => return self.read_again(folders, Told::Difference),
+            Message::ReadPartAgain => return self.read_part_again(),
+            Message::ReadChangedAgain => return self.read_changed_again(),
+            Message::ReadRefusedAgain => return self.read_refused_again(),
+            Message::Again(number, event) => return self.again(number, event),
+            Message::AgainEnded(number) => self.again_ended(number),
+            Message::StopAgain => self.stop_again(),
+            Message::Focused => return self.look_at_the_disk(),
+            Message::Looked(number, news) => return self.looked(number, &news),
+
+            Message::OpenFinder => return self.open_finder(),
+            Message::CloseFinder => {
+                self.close_finder();
+                return self.follow_table();
+            }
+            Message::TypeToFind(typed) => return self.type_name_to_find(typed),
+            Message::Found(number, found) => self.found(number, found),
+            Message::FindNext(step) => return self.find_next(step),
             Message::PickFolder => return pick_folder(Message::FolderPicked),
             Message::FolderPicked(Some(folder)) => {
                 let last = folder.clone();
@@ -512,6 +649,7 @@ impl App {
             }
 
             Message::Press(node) => {
+                self.find_from(node);
                 self.explore(|explorer| {
                     if explorer.chosen() == Some(node) {
                         explorer.enter(node);
@@ -528,13 +666,23 @@ impl App {
             Message::Up => {
                 let mut at_top = false;
                 self.explore(|explorer| at_top = !explorer.up());
-                if at_top {
-                    return self.update(Message::Start);
+                if at_top || matches!(self.screen, Screen::Start) {
+                    return self.go_up_from_the_top();
                 }
                 return self.follow_table();
             }
             Message::Show(stage) => {
+                if stage == Stage::LargeFiles {
+                    self.finder = None;
+                }
                 self.explore(|explorer| explorer.show(stage));
+                self.table_offset = 0.0;
+                return self.follow_table();
+            }
+            Message::ShowSmall => {
+                self.finder = None;
+                self.explore(Explorer::show_small);
+                self.table_offset = 0.0;
                 return self.follow_table();
             }
             Message::Filter(filter) => {
@@ -562,7 +710,7 @@ impl App {
             Message::CloseMenu => self.menu = None,
             Message::Choose(message) => {
                 self.menu = None;
-                return self.update(*message);
+                return self.act(*message);
             }
             Message::Unfocused => {
                 self.carried = None;
@@ -615,7 +763,27 @@ impl App {
                 self.explore(|explorer| explorer.list_caches(explorer.tree().root()));
                 self.open_side(Side::Caches(0));
             }
+            Message::OpenParts(node, opens) => {
+                self.explore_beside(|explorer| explorer.open_parts(node, opens));
+            }
             Message::ShowNotRead => self.open_side(Side::NotRead(0)),
+            Message::ShowRest => {
+                // It is about the disk as a whole.
+                self.explore(|explorer| explorer.visit(explorer.tree().root()));
+                self.open_side(Side::Rest);
+            }
+            Message::Uninstall(game) => {
+                return Task::run(
+                    background::run(move |send| {
+                        send(desktop::uninstall(game).map_err(Problem::from));
+                    }),
+                    Message::SteamOpened,
+                );
+            }
+            Message::SteamOpened(Ok(())) => return self.tell(t("steam_asks").to_string()),
+            Message::SteamOpened(Err(problem)) => {
+                self.fail(t_with("steam_failed", &[("error", &problem.message())]));
+            }
             Message::ShowBin if !self.waiting.items().is_empty() => {
                 self.open_side(Side::Waiting(0));
             }
@@ -680,14 +848,23 @@ impl App {
             Message::WasPutBack(answers) => return self.was_put_back(answers),
             Message::OpenBin => return self.open_bin(),
             Message::BinOpened(answer) => return self.bin_opened(answer),
-            Message::CopyCommand => {
-                let copied = iced::clipboard::write(desktop::EMPTYING_COMMAND.to_string());
-                let told = self.tell(t("command_copied").to_string());
-                return Task::batch([copied, told]);
+            Message::CopyCommand(command) => return self.copy(command, "command_copied"),
+            Message::CopyNotRead => {
+                if let Screen::Ready(explorer) = &self.screen {
+                    let closed = explorer.report().scan.unreadable.keys();
+                    // One line each, whatever is in a name.
+                    let lines: Vec<_> = closed.map(wording::visible).collect();
+                    return self.copy(lines.join("\n"), "list_copied");
+                }
             }
             Message::Emptying(number, event) => return self.emptied(number, event),
         }
         Task::none()
+    }
+
+    fn copy(&mut self, text: String, told: &str) -> Task<Message> {
+        let told = self.tell(t(told).to_string());
+        Task::batch([iced::clipboard::write(text), told])
     }
 
     /// Tells something that needs no answer, for a few seconds.
@@ -852,7 +1029,7 @@ impl App {
         let explorer = match &mut self.screen {
             Screen::Ready(explorer) => Some(explorer),
             Screen::Reading(reading) => reading.before.as_mut(),
-            Screen::Start | Screen::Failed { .. } => None,
+            Screen::Start | Screen::Failed { .. } => self.below.as_mut(),
         };
         if let Some(explorer) = explorer {
             explorer.protect(guard.protection);
@@ -911,8 +1088,10 @@ impl App {
         );
         let before = match std::mem::replace(&mut self.screen, Screen::Start) {
             Screen::Ready(explorer) => Some(explorer),
-            _ => None,
+            _ => self.below.take(),
         };
+        self.above = None;
+        self.again = None;
         self.side = Side::About;
         self.notice = None;
         self.menu = None;
@@ -921,6 +1100,7 @@ impl App {
             number,
             request,
             progress: Progress::default(),
+            circle: Vec::new(),
             cancelled,
             before,
         });
@@ -942,14 +1122,42 @@ impl App {
                     reading.progress = progress;
                 }
             }
-            analysis::Event::Finished(report) => return self.finished(report),
+            analysis::Event::Circle(parts) => {
+                if let Screen::Reading(reading) = &mut self.screen {
+                    reading.circle = parts;
+                }
+            }
+            analysis::Event::Finished(report) => {
+                if report.scan.is_partial && !self.is_worth_a_look(&report) {
+                    return self.cancelled();
+                }
+                return self.finished(report);
+            }
             analysis::Event::Failed(crate::engine::scan::ScanError::Cancelled) => {
-                self.stop_reading(None);
-                return self.tell(t("scan_cancelled").to_string());
+                return self.cancelled();
             }
             analysis::Event::Failed(error) => self.stop_reading(Some(error.message())),
         }
         Task::none()
+    }
+
+    fn cancelled(&mut self) -> Task<Message> {
+        self.stop_reading(None);
+        self.tell(t("scan_cancelled").to_string())
+    }
+
+    /// A part of a place that is known as a whole says nothing new, and neither does
+    /// a first folder.
+    fn is_worth_a_look(&self, report: &Report) -> bool {
+        let before = match &self.screen {
+            Screen::Reading(reading) => reading.before.as_ref(),
+            _ => None,
+        };
+        let is_known = before.is_some_and(|before| {
+            !before.is_partial() && before.report().request.root == report.request.root
+        });
+        let tree = &report.scan.tree;
+        !is_known && tree.node(tree.root()).size > 0
     }
 
     fn finished(&mut self, report: Arc<Report>) -> Task<Message> {
@@ -967,18 +1175,24 @@ impl App {
         }) = &self.screen
             && before.report().request.root == explorer.report().request.root
         {
-            let folder = before.tree().path(before.folder());
-            if let Some(folder) = explorer.tree().find(&folder) {
-                explorer.enter(folder);
-            }
-            explorer.show(before.stage);
+            explorer.resume(before);
             self.follow_comparison(before, &mut explorer);
+        } else {
+            self.views.forget();
         }
         self.table_offset = 0.0;
+        let is_partial = explorer.is_partial();
         self.screen = Screen::Ready(Box::new(explorer));
+        self.look_number += 1;
         let opening = self.opening.take();
         self.show_opening(opening);
-        self.follow_waiting()
+        let found = self.search_again();
+        let told = if is_partial {
+            self.tell(t("scan_stopped_early").to_string())
+        } else {
+            Task::none()
+        };
+        Task::batch([told, self.follow_waiting(), found])
     }
 
     /// Ends an analysis that gave nothing. The one before comes back.
@@ -1037,7 +1251,7 @@ impl App {
             Side::Caches(line) | Side::NotRead(line) | Side::Waiting(line) | Side::Bin(line) => {
                 Some(line)
             }
-            Side::About | Side::Basket(_) => None,
+            Side::About | Side::Rest | Side::Basket(_) => None,
         }
     }
 
@@ -1068,10 +1282,10 @@ impl App {
     /// Scrolls the list to the chosen line.
     fn follow_table(&self) -> Task<Message> {
         match &self.screen {
-            Screen::Ready(explorer) => match explorer.chosen_line() {
+            Screen::Ready(explorer) => match self.chosen_line(explorer) {
                 Some(line) => {
                     let look = Look::current(self.window);
-                    let height = screens::list::line_height(&look, explorer.stage);
+                    let height = screens::list::line_height(self, &look, explorer.stage);
                     rows::reveal(TABLE, Heights::Same(line + 1, height).place(line))
                 }
                 None => Task::none(),
@@ -1080,14 +1294,41 @@ impl App {
         }
     }
 
+    /// The lines of the list on screen: those of a folder, or what was found.
+    pub fn listed<'a>(&'a self, explorer: &'a Explorer) -> &'a [NodeId] {
+        self.listed_matches()
+            .filter(|_| explorer.stage != Stage::LargeFiles)
+            .unwrap_or(explorer.lines())
+    }
+
+    /// The place of the chosen part among them.
+    pub fn chosen_line(&self, explorer: &Explorer) -> Option<usize> {
+        let chosen = explorer.chosen()?;
+        let mut lines = self.listed(explorer).iter();
+        lines.position(|node| *node == chosen)
+    }
+
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             keyboard::listen().map(Message::Key),
-            iced::event::listen_with(|event, _status, _window| match event {
+            iced::event::listen_with(|event, status, _window| match event {
+                // A field takes this key for itself, and only lets go of the
+                // keyboard.
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    ..
+                }) if status == iced::event::Status::Captured => Some(Message::EscapeFromField),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Back)) => {
+                    Some(Message::Back)
+                }
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Forward)) => {
+                    Some(Message::Forward)
+                }
                 Event::Window(
                     window::Event::Opened { size, .. } | window::Event::Resized(size),
                 ) => Some(Message::Resized(size)),
                 Event::Window(window::Event::Unfocused) => Some(Message::Unfocused),
+                Event::Window(window::Event::Focused) => Some(Message::Focused),
                 _ => None,
             }),
         ])

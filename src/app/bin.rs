@@ -266,6 +266,8 @@ impl App {
             return Task::none();
         }
         self.menu = None;
+        // It would give other numbers to what is asked about.
+        self.again = None;
         self.number += 1;
         let number = self.number;
         let basket = Basket::new(number, wanted, self.last_returned);
@@ -399,7 +401,10 @@ impl App {
         let is_done = basket.phase == Phase::Done;
         if let Some((path, node)) = gone {
             self.menu = None;
-            if let (Some(node), Screen::Ready(explorer)) = (node, &mut self.screen) {
+            // Of the analysis on screen, or of the one below the disks.
+            if let Some(explorer) = self.analysis_at_hand_mut()
+                && let Some(node) = node.or_else(|| explorer.tree().find(&path))
+            {
                 explorer.remove(node);
             }
             self.waiting.take_out(&path);
@@ -441,7 +446,7 @@ impl App {
             Some(Undo::Move(entries)) => self.put_back(entries, Naming::Same),
             Some(Undo::Protect(entry)) => {
                 self.notice = None;
-                self.update(Message::RemoveEntry(entry))
+                self.act(Message::RemoveEntry(entry))
             }
             Some(Undo::LeaveOut(path, inner)) => {
                 self.notice = None;
@@ -523,7 +528,17 @@ impl App {
             }
             (None, back) => self.tell(wording::count("was_put_back", back.len() as u64)),
         };
-        Task::batch([told, self.read_bin()])
+        // They are seen again where they were.
+        let around = back.iter().filter_map(|(_, place)| place.parent());
+        let around: Vec<_> = around
+            .filter(|folder| {
+                let explorer = self.analysis_at_hand();
+                explorer.is_some_and(|explorer| folder.starts_with(&explorer.report().request.root))
+            })
+            .map(Path::to_path_buf)
+            .collect();
+        let seen = self.read_again(around, super::again::Told::Nothing);
+        Task::batch([told, self.read_bin(), seen])
     }
 
     /// Shows the bins in the file manager, where they are emptied, and follows

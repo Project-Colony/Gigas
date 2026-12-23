@@ -18,8 +18,13 @@ impl Name {
     }
 }
 
+/// What tells a file from every other one: its disk and its number there.
+pub type Identity = (u64, u64);
+
 #[derive(Debug, Clone)]
 struct SharedFile {
+    /// Kept for a folder that is read again on its own.
+    identity: Identity,
     size: u64,
     /// How many names it has, those outside of the analysis included. Some
     /// systems do not say; `finish` then takes the number of names seen.
@@ -32,19 +37,20 @@ struct SharedFile {
 
 #[derive(Debug, Clone, Default)]
 pub struct Links {
-    /// By device and file number. Empty once the analysis is finished.
-    known: HashMap<(u64, u64), u32>,
+    /// Empty once the analysis is finished.
+    known: HashMap<Identity, u32>,
     files: Vec<SharedFile>,
     names: Vec<(u32, Name)>,
 }
 
 impl Links {
     /// Returns whether the file was unknown.
-    pub fn add(&mut self, identity: (u64, u64), size: u64, total: Option<u32>, name: Name) -> bool {
+    pub fn add(&mut self, identity: Identity, size: u64, total: Option<u32>, name: Name) -> bool {
         let next = self.files.len() as u32;
         let file = *self.known.entry(identity).or_insert(next);
         if file == next {
             self.files.push(SharedFile {
+                identity,
                 size,
                 total,
                 first: 0,
@@ -62,7 +68,7 @@ impl Links {
     }
 
     /// Groups the names by file.
-    fn index(&mut self) {
+    pub fn index(&mut self) {
         self.names.sort_by_key(|(file, _)| *file);
         for file in &mut self.files {
             file.first = 0;
@@ -80,6 +86,22 @@ impl Links {
     /// The files, as numbers to give to the functions below.
     pub fn files(&self) -> std::ops::Range<usize> {
         0..self.files.len()
+    }
+
+    pub fn identity(&self, file: usize) -> Identity {
+        self.files[file].identity
+    }
+
+    /// How many names it has that this analysis did not see. `None` where the
+    /// system does not say.
+    pub fn unseen(&self, file: usize) -> Option<u32> {
+        let file = &self.files[file];
+        file.total.map(|total| total.saturating_sub(file.seen))
+    }
+
+    /// As the system gave it.
+    pub fn told(&self, file: usize) -> Option<u32> {
+        self.files[file].total
     }
 
     pub fn size(&self, file: usize) -> u64 {

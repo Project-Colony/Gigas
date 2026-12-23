@@ -69,6 +69,27 @@ pub fn bare(name: &str) -> String {
         .collect()
 }
 
+/// A name without its accents and capitals, for somebody who looks for it.
+pub fn without_accents(name: &str) -> String {
+    name.nfkd()
+        .filter(|letter| !unicode_normalization::char::is_combining_mark(*letter))
+        .flat_map(char::to_lowercase)
+        // The apostrophe of printed texts, which few keyboards have.
+        .map(|letter| if letter == '\u{2019}' { '\'' } else { letter })
+        .collect()
+}
+
+/// A path as a shell takes it: whatever is in its name, it is one word.
+pub fn in_a_command(path: &Path) -> String {
+    let path = path.display().to_string();
+    let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "/._-".contains(letter);
+    if path.chars().all(is_plain) {
+        path
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
+    }
+}
+
 /// A path in a sentence. The middle of a very long one is left out.
 pub fn short(path: &Path) -> String {
     const MOST: usize = 200;

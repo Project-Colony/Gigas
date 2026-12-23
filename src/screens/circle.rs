@@ -1,10 +1,11 @@
 //! The circle of a folder.
 
-use super::{folder_name, past};
+use super::{find, folder_name, past};
 use crate::app::explorer::Explorer;
 use crate::app::{App, Message, Side};
+use crate::engine::tree::Kind;
 use crate::i18n::t;
-use crate::ui::circle::{Arc, Centre, Circle, Hand, Leader, Target};
+use crate::ui::circle::{Arc, Centre, Circle, Hand, Leader, Sign, Target};
 use crate::ui::{Look, Plan};
 use crate::wording;
 use iced::{Element, Point};
@@ -20,25 +21,32 @@ pub fn of_folder<'a>(
     }
     let tree = explorer.tree();
     let folder = explorer.folder();
-    let (slices, rest_size) = explorer.slices();
+    let rings = explorer.rings();
+    let hidden = rings.hidden as f64 / rings.total.max(1) as f64;
+    let slices = rings.slices;
     let chosen = slices
         .iter()
         .position(|slice| Some(slice.what) == explorer.chosen());
     let popped = explorer.popped(&slices);
     let rest = Centre {
-        label: wording::count("small_parts", explorer.rest(&slices) as u64),
-        size: wording::amount(rest_size),
+        label: wording::count("small_parts", explorer.small_count(&slices) as u64),
+        size: wording::amount(rings.small),
         hint: t("hint_list").to_string(),
         ..Centre::default()
     };
     // What can go is lit, the rest of the circle steps back.
-    let lit = matches!(app.side, Side::Caches(_)).then(|| explorer.holds_caches());
+    let lit = matches!(app.side, Side::Caches(_)).then(|| explorer.what_can_go());
     let is_asked = matches!(&app.side, Side::Basket(_));
     let mut waiting = app.waiting.nodes();
     // What the pointer carries leaves the same empty place.
     waiting.extend(app.carried.iter().flat_map(|carried| &carried.nodes));
     let waits = |node| {
         waiting.contains(&node) || tree.ancestors(node).any(|above| waiting.contains(&above))
+    };
+    let read_now = app.read_now(explorer);
+    let is_partial = explorer.is_partial();
+    let is_read = |node| {
+        read_now.contains(&node) || tree.ancestors(node).any(|above| read_now.contains(&above))
     };
     let mut calm = 0;
     let arcs: Vec<_> = slices
@@ -53,25 +61,44 @@ pub fn of_folder<'a>(
                 (true, true) => t("hint_enter"),
                 (true, false) => "",
             };
-            let left_out = explorer.left_out().get(&slice.what);
-            let size = left_out.copied().unwrap_or(tree.node(slice.what).size);
+            let node = slice.what;
+            let apart = explorer.left_out().get(&node);
+            let apart = apart.or_else(|| explorer.gone().get(&node));
+            let is_gone = tree.node(node).kind == Kind::Gone;
+            let size = wording::amount(apart.copied().unwrap_or(tree.node(node).size));
+            let is_locked = || apart.is_none() && !is_partial && explorer.locked(node).is_some();
+            let is_out = lit.as_ref().is_some_and(|lit| !lit.is_about(tree, node));
             Arc {
-                hint: if is_asked { "" } else { hint },
-                name: wording::visible(tree.name(slice.what)),
-                size: wording::amount(size),
+                hint: match hint {
+                    _ if is_asked => "",
+                    _ if is_gone => t("hint_gone"),
+                    hint => hint,
+                },
                 grown,
                 shade,
-                hatched: left_out.is_some(),
-                locked: left_out.is_none() && explorer.locked(slice.what).is_some(),
-                waits: !waiting.is_empty() && waits(slice.what),
-                dimmed: lit.as_ref().is_some_and(|lit| !lit.contains(&slice.what)),
-                slice,
+                hatched: apart.is_some(),
+                gone: is_gone,
+                sign: if explorer.has_changed(node) {
+                    Some(Sign::Changed)
+                } else {
+                    is_locked().then_some(Sign::Lock)
+                },
+                waits: !waiting.is_empty() && waits(node),
+                dimmed: is_out || find::is_dimmed(app, explorer, node),
+                striped: lit.as_ref().is_some_and(|lit| lit.is_most_of(tree, node)),
+                reading: is_read(node),
+                ..Arc::new(slice, explorer.name_of(node), size)
             }
         })
         .collect();
 
     let without = explorer.left_out_in(folder) as u64;
-    let has_leader = popped.is_some() && matches!(app.side, Side::About) && !plan.narrow;
+    let has_name = app.finder.as_ref().is_none_or(|finder| {
+        let found = finder.found.as_ref();
+        found.map_or(!finder.is_empty(), |found| !found.nodes.is_empty())
+    });
+    let has_leader =
+        popped.is_some() && matches!(app.side, Side::About) && !plan.narrow && has_name;
     let grown = explorer
         .chosen()
         .is_some_and(|chosen| explorer.has_grown(chosen));
@@ -83,27 +110,43 @@ pub fn of_folder<'a>(
         arcs,
         chosen,
         popped,
-        centre: Centre {
-            label: folder_name(app, &tree.path(folder)),
-            size: wording::amount(tree.node(folder).size),
-            note: match without {
-                0 => String::new(),
-                count => wording::count("without_folders", count),
+        centre: app.finder.as_ref().map_or_else(
+            || Centre {
+                label: folder_name(app, &tree.path(folder)),
+                size: wording::amount(tree.node(folder).size),
+                note: match without {
+                    _ if is_partial => t("incomplete").to_string(),
+                    0 => String::new(),
+                    count => wording::count("without_folders", count),
+                },
+                hint: t("hint_up").to_string(),
             },
-            hint: t("hint_up").to_string(),
-        },
+            find::centre,
+        ),
         rest,
+        hidden: (hidden > 0.0).then(|| {
+            let centre = Centre {
+                label: t("rest_hidden").to_string(),
+                size: wording::amount(rings.hidden),
+                hint: t("hint_why").to_string(),
+                ..Centre::default()
+            };
+            (hidden as f32 * std::f32::consts::TAU, centre)
+        }),
+        is_hidden_chosen: matches!(app.side, Side::Rest),
         is_rest_unknown: false,
         leader,
         motion: explorer.motion(),
         searching: false,
+        growing: false,
         on_press: Box::new(move |target| match target {
             _ if is_asked => None,
             Target::Centre => Some(Message::Up),
             Target::Part(node) => Some(Message::Press(node)),
-            Target::Rest => Some(Message::Show(crate::app::explorer::Stage::List)),
+            Target::Rest => Some(Message::ShowSmall),
+            Target::Hidden => Some(Message::ShowRest),
         }),
-        hand: (!is_asked).then(|| Hand {
+        hand: (!is_asked && !is_partial).then(|| Hand {
             on_drag: Box::new(|node| Message::Carry(vec![node])),
             on_let_go: Message::Drop(false),
             on_menu: Box::new(Message::OpenMenu),

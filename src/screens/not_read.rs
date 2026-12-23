@@ -103,11 +103,16 @@ pub fn view<'a>(
         },
         Message::SideScrolled,
     );
+    let copy = (!closed.is_empty()).then(|| {
+        let copy = link(&look, t("copy_list"), Some(Message::CopyNotRead));
+        iced::widget::container(copy).padding(iced::Padding::ZERO.left(look.px(9.0)))
+    });
     column![
         side_title(&look, t("not_read_title"), width),
         words(&look, t("not_read_desc"), 13.0, look.muted),
         list,
     ]
+    .push(copy)
     .spacing(look.px(10.0))
     .into()
 }

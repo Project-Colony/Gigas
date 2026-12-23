@@ -8,7 +8,7 @@ use crate::engine::bin::contents::SEES_ALL;
 use crate::engine::bin::{self, Binned, Naming};
 use crate::i18n::{t, t_with};
 use crate::ui::Look;
-use crate::ui::controls::{link, one_line, outline, whole_detail, words};
+use crate::ui::controls::{command, link, one_line, outline, whole_detail, words};
 use crate::ui::fit::fit_in;
 use crate::ui::rows::{Heights, Rows};
 use crate::wording;
@@ -80,16 +80,13 @@ fn foot<'a>(app: &App, look: &Look) -> Element<'a, Message> {
     };
     let told = told.map(|text| words(look, text, 13.0, look.heading));
     let open = outline(look, t("open_bin"), Some(Message::OpenBin));
-    let command: Option<Element<'a, Message>> = (app.needs_command && SEES_ALL).then(|| {
-        let copy = link(look, t("copy_command"), Some(Message::CopyCommand));
-        let command = words(look, EMPTYING_COMMAND, 13.0, look.heading).font(look.typo.bold);
+    let by_hand: Option<Element<'a, Message>> = (app.needs_command && SEES_ALL).then(|| {
+        let copy = Message::CopyCommand(EMPTYING_COMMAND.to_string());
         column![
             words(look, t("no_bin_program"), 12.0, look.muted),
-            row![command, copy]
-                .spacing(look.px(10.0))
-                .align_y(Vertical::Center),
+            command(look, EMPTYING_COMMAND, t("copy_command"), copy),
         ]
-        .spacing(look.px(2.0))
+        .spacing(look.px(6.0))
         .into()
     });
     let own = app.bin.own();
@@ -104,7 +101,7 @@ fn foot<'a>(app: &App, look: &Look) -> Element<'a, Message> {
         .wrap();
     Column::new()
         .push(told)
-        .push(command)
+        .push(by_hand)
         .push(buttons)
         .spacing(look.px(10.0))
         .into()

@@ -507,6 +507,7 @@ fn scan(tree: Tree) -> Scan {
         tree,
         unreadable: BTreeMap::new(),
         marks: Vec::new(),
+        is_partial: false,
     }
 }
 

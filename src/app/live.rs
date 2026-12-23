@@ -9,7 +9,7 @@ use iced::advanced::widget::operation::{Operation, Outcome, focusable};
 use iced::keyboard::key::{Code, Named, Physical};
 use iced::keyboard::{self, Key, Location, Modifiers};
 use iced::{Event, Pixels, Point, Renderer, event, mouse, window};
-use iced_test::runtime::user_interface::{Cache, UserInterface};
+use iced_test::runtime::user_interface::{Cache, State, UserInterface};
 use std::sync::Once;
 use std::time::Instant;
 
@@ -57,9 +57,15 @@ impl Live {
         ));
     }
 
+    /// Draws at `now`, and says whether the window wants another frame after it.
+    pub fn wants_more(&mut self, now: Instant) -> bool {
+        let redraw = Event::Window(window::Event::RedrawRequested(now));
+        self.send(redraw) != window::RedrawRequest::Wait
+    }
+
     /// Gives an event to the window, then its messages to the program, without
     /// the tasks that would touch the computer.
-    pub fn send(&mut self, event: Event) {
+    pub fn send(&mut self, event: Event) -> window::RedrawRequest {
         let mut interface = UserInterface::build(
             self.app.view(),
             self.app.window,
@@ -67,7 +73,7 @@ impl Live {
             &mut self.renderer,
         );
         let mut messages = Vec::new();
-        let (_, statuses) = interface.update(
+        let (state, statuses) = interface.update(
             std::slice::from_ref(&event),
             self.cursor,
             &mut self.renderer,
@@ -82,6 +88,26 @@ impl Live {
         for message in messages {
             drop(self.app.update(message));
         }
+        match state {
+            State::Updated { redraw_request, .. } => redraw_request,
+            State::Outdated => window::RedrawRequest::NextFrame,
+        }
+    }
+
+    /// Builds the window and makes the list of what to draw. The graphics card, or the
+    /// processor, comes after that.
+    pub fn draw(&mut self) {
+        let mut interface = UserInterface::build(
+            self.app.view(),
+            self.app.window,
+            std::mem::take(&mut self.cache),
+            &mut self.renderer,
+        );
+        let style = iced::advanced::renderer::Style {
+            text_color: iced::Color::BLACK,
+        };
+        interface.draw(&mut self.renderer, &self.app.theme(), &style, self.cursor);
+        self.cache = interface.into_cache();
     }
 
     pub fn point_at(&mut self, at: Point) {

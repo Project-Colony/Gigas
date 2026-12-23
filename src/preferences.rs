@@ -43,6 +43,10 @@ pub struct Prefs {
     pub left_out_lost: bool,
     #[serde(default, deserialize_with = "lenient")]
     pub daily: Daily,
+    /// Draws with the processor, for a graphics card that shows nothing or errors.
+    /// Read when the program starts.
+    #[serde(default, deserialize_with = "lenient")]
+    pub software_drawing: bool,
 }
 
 /// From when a folder that grew is told as one: it took both of these.
@@ -144,6 +148,7 @@ impl Default for Prefs {
             left_out: Vec::new(),
             left_out_lost: false,
             daily: Daily::default(),
+            software_drawing: false,
         }
     }
 }

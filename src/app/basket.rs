@@ -254,9 +254,12 @@ impl Basket {
         self.items.iter().filter(|item| item.is_accepted())
     }
 
-    /// Whether something stays only because the analysis is too old.
-    pub fn is_outdated(&self) -> bool {
-        self.count(|state| matches!(state, State::Refused(refusal) if refusal.is_outdated())) > 0
+    /// What stays only because the analysis is too old.
+    pub fn outdated(&self) -> Vec<PathBuf> {
+        let is_outdated =
+            |state: &State| matches!(state, State::Refused(refusal) if refusal.is_outdated());
+        let items = self.items.iter().filter(|item| is_outdated(&item.state));
+        items.map(|item| item.candidate.path.clone()).collect()
     }
 
     /// What moved, to put it back.

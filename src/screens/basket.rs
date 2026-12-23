@@ -289,8 +289,8 @@ fn buttons<'a>(basket: &Basket, look: &Look, width: f32) -> Element<'a, Message>
             ]
         }
         Phase::Ready => {
-            let again = pill(look, t("analyse_again"), Some(Message::AnalyseAgain));
-            let again = basket.is_outdated().then(|| again.into());
+            let again = pill(look, t("read_again"), Some(Message::ReadRefusedAgain));
+            let again = (!basket.outdated().is_empty()).then(|| again.into());
             std::iter::once(close("close").into())
                 .chain(again)
                 .collect()

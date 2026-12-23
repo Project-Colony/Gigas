@@ -95,7 +95,13 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("hint_enter", "clic\u{a0}: entrer"),
     ("hint_analyse", "clic\u{a0}: analyser"),
     ("hint_list", "clic\u{a0}: liste"),
-    ("hint_cancel", "clic\u{a0}: annuler"),
+    ("hint_stop", "clic\u{a0}: arrêter"),
+    ("hint_next", "Entrée\u{a0}: suivant"),
+    ("hint_close", "Échap\u{a0}: fermer"),
+    ("hint_gone", "disparu depuis"),
+    ("hint_why", "clic\u{a0}: pourquoi"),
+    ("incomplete", "incomplet"),
+    ("rest_of_reading", "petits éléments"),
     ("hint_today", "clic\u{a0}: aujourd’hui"),
     ("without_folders_one", "sans {n} dossier"),
     ("without_folders_many", "sans {n} dossiers"),
@@ -108,6 +114,39 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("show_list", "Liste"),
     ("show_large", "Gros fichiers"),
     ("analyse_again", "Analyser à nouveau"),
+    ("read_again", "Relire"),
+    ("read_around", "Relire autour"),
+    ("stop_again_at", "Arrêter la relecture ({size})"),
+    ("find", "Chercher"),
+    ("find_close", "Fermer la recherche"),
+    (
+        "find_how",
+        "Écrivez une partie d’un nom. * remplace des lettres,\u{a0}? une seule. Les majuscules et les accents ne comptent pas.",
+    ),
+    ("read_changed_one", "{n} changement\u{a0}: relire"),
+    ("read_changed_many", "{n} changements\u{a0}: relire"),
+    ("stop_again", "Arrêter la relecture"),
+    ("again_less", "{name}\u{a0}: {size} de moins qu’avant."),
+    ("again_more", "{name}\u{a0}: {size} de plus qu’avant."),
+    ("again_same", "{name}\u{a0}: même taille qu’avant."),
+    (
+        "again_cancelled",
+        "Relecture arrêtée. L’analyse reste comme avant.",
+    ),
+    ("stopped_at", "Arrêtée {day} à {time}"),
+    ("find_name", "un nom"),
+    ("found_one", "{n} trouvé"),
+    ("found_many", "{n} trouvés"),
+    ("found_size", "{count}, {size}"),
+    ("found_nothing_title", "Introuvable"),
+    (
+        "found_nothing",
+        "Aucun fichier ni dossier de cette analyse n’a «\u{a0}{name}\u{a0}» dans son nom.",
+    ),
+    (
+        "find_limit",
+        "Les fichiers de moins de 64\u{a0}Kio sont comptés sans leur nom\u{a0}: ils ne se trouvent pas ici.",
+    ),
     // The call-out
     ("has_grown", "a pris {size} {span}"),
     ("has_shrunk", "a rendu {size} {span}"),
@@ -168,6 +207,38 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "left_out_after",
         "Il n’est pas dans les totaux. Les dossiers autour ne se comparent pas aux jours où il comptait.",
     ),
+    ("is_gone", "n’est plus là, prenait {size}"),
+    ("took_then", "prenait {size} à l’analyse"),
+    ("gone_short", "disparu"),
+    ("gone_fact", "Il a disparu depuis l’analyse."),
+    ("gone_after", "Les totaux ne le comptent plus."),
+    ("changed_fact", "Il a changé depuis l’analyse."),
+    ("changed_after", "Sa taille n’est peut-être plus la même."),
+    ("has_changed_short", "a changé"),
+    ("takes_at_least", "au moins {size}"),
+    ("partial_fact", "L’analyse a été arrêtée avant la fin."),
+    (
+        "partial_after",
+        "Vous pouvez regarder. Rien ne peut aller à la corbeille, et rien n’est gardé pour les comparaisons.",
+    ),
+    ("prefix_fact", "Les dossiers Windows d’un jeu Steam."),
+    (
+        "prefix_after",
+        "Ils contiennent peut-être vos sauvegardes\u{a0}: Gigas ne les propose jamais.",
+    ),
+    ("shaders_fact", "Les shaders d’un jeu Steam."),
+    ("game_fact", "Un jeu installé par Steam."),
+    (
+        "game_after",
+        "Steam le retire proprement et peut le réinstaller.",
+    ),
+    ("uninstall", "Désinstaller dans Steam"),
+    (
+        "steam_asks",
+        "Steam s’ouvre et demande avant de retirer le jeu. Relisez le dossier ensuite.",
+    ),
+    ("steam_failed", "Steam ne s’est pas ouvert. {error}"),
+    ("unknown_game", "Jeu {number}, pas installé"),
     ("do_not_count", "Ne plus compter"),
     ("count_again", "Compter à nouveau"),
     (
@@ -276,6 +347,37 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("no_cache_here", "Aucun cache connu ici."),
     ("no_cache", "Aucun cache connu dans {folder}."),
     ("see_all_caches", "Voir dans toute l’analyse"),
+    ("show_parts", "Par partie"),
+    ("hide_parts", "En entier"),
+    ("part_profile", "Seulement {name}"),
+    ("part_incremental", "Seulement {name}"),
+    ("to_others", "Dans un terminal"),
+    (
+        "to_others_desc",
+        "Le programme qui les a faits sait ce qui sert encore. Gigas ne lance aucune de ces commandes.",
+    ),
+    ("advice_uv", "Retire ce qu’aucun projet n’utilise plus."),
+    ("advice_toolchain_name", "Rust {name}"),
+    (
+        "advice_toolchain",
+        "rustup le télécharge à nouveau si un projet le demande.",
+    ),
+    (
+        "advice_toolchain_default",
+        "La version utilisée par défaut, à garder.",
+    ),
+    ("advice_pacman_name", "Paquets de pacman"),
+    (
+        "advice_pacman",
+        "Retire les anciennes versions. Y revenir demandera de les télécharger.",
+    ),
+    ("advice_journal_name", "Journal du système"),
+    ("advice_journal", "Garde les derniers 500\u{a0}Mio."),
+    ("advice_crashes_name", "Rapports de plantage"),
+    (
+        "advice_crashes",
+        "Des copies de programmes au moment où ils ont planté. Les retire toutes.",
+    ),
     ("caches_kept_one", "{n} dossier protégé"),
     ("caches_kept_many", "{n} dossiers protégés"),
     ("caches_kept_size", "{count} hors de la liste, {size}."),
@@ -284,6 +386,57 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "not_read_desc",
         "Ce qui est dans ces dossiers ne compte pas dans le total.",
+    ),
+    ("copy_list", "Copier la liste"),
+    ("list_copied", "La liste est copiée."),
+    ("rest_title", "Où est le reste"),
+    ("rest_hidden", "Hors des fichiers"),
+    ("rest_more", "Fichiers au-delà"),
+    ("rest_used", "Utilisé sur le disque"),
+    ("rest_found", "Taille des fichiers"),
+    ("rest_compressed", "Compression"),
+    (
+        "rest_compressed_text",
+        "Ce disque compresse les fichiers. Ils prennent moins que la taille affichée, et Linux ne donne la vraie qu’à l’administrateur.",
+    ),
+    ("rest_see", "Les voir"),
+    ("rest_apart_one", "{n} dossier n’est pas compté"),
+    ("rest_apart_many", "{n} dossiers ne sont pas comptés"),
+    (
+        "rest_apart_text",
+        "Un autre disque ou volume commence là, ou vous l’avez laissé de côté.",
+    ),
+    (
+        "rest_closed_text",
+        "Leur contenu prend de la place et n’est pas compté.",
+    ),
+    ("rest_held", "{size} dans des fichiers supprimés"),
+    (
+        "rest_held_text",
+        "Ces programmes les ont encore ouverts\u{a0}: {programs}. La place revient quand ils se ferment.",
+    ),
+    ("rest_snapshots", "Instantanés"),
+    (
+        "rest_snapshots_text",
+        "Les instantanés et les volumes qui ne sont pas montés gardent des fichiers qu’aucun dossier ne montre. «\u{a0}sudo btrfs subvolume list /\u{a0}» les nomme.",
+    ),
+    ("rest_btrfs", "Blocs de btrfs"),
+    (
+        "rest_btrfs_text",
+        "btrfs a donné {given} sur {size} à ses blocs, et il reste {left} à donner. Ses listes de fichiers remplissent {percent}\u{a0}% des leurs.",
+    ),
+    (
+        "rest_btrfs_tight",
+        "Des programmes peuvent bientôt recevoir «\u{a0}plus de place\u{a0}» alors que {free} sont libres. Cette commande regroupe les blocs à moitié vides\u{a0}:",
+    ),
+    ("rest_unknown", "Le disque lui-même"),
+    (
+        "rest_unknown_text",
+        "Ce qui manque encore est surtout ce que le disque écrit sur ses propres fichiers.",
+    ),
+    (
+        "rest_unknown_alone",
+        "Gigas n’a rien trouvé de caché. L’écart est ce que le disque écrit sur ses propres fichiers.",
     ),
     // What waits next to the bin
     ("waiting_one", "{n} élément en attente"),
@@ -469,11 +622,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("was_put_back_as", "Il est revenu sous le nom {name}."),
     (
         "was_put_back_one",
-        "{n} élément est revenu à sa place. Choisissez «\u{a0}Analyser à nouveau\u{a0}» pour le revoir ici.",
+        "{n} élément est revenu à sa place. Gigas le relit ici.",
     ),
     (
         "was_put_back_many",
-        "{n} éléments sont revenus à leur place. Choisissez «\u{a0}Analyser à nouveau\u{a0}» pour les revoir ici.",
+        "{n} éléments sont revenus à leur place. Gigas les relit ici.",
     ),
     (
         "put_back_not_done",
@@ -500,6 +653,15 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "compressed_disk",
         "Sur un disque compressé, le total des fichiers peut dépasser la place utilisée.",
     ),
+    (
+        "disk_known",
+        "Gigas a analysé «\u{a0}{place}\u{a0}», {size}. Il ne sait pas ce que le disque contient d’autre.",
+    ),
+    ("not_analysed", "Pas analysé"),
+    ("free_space", "Libre"),
+    ("analyse_disk", "Analyser tout le disque"),
+    ("back_to", "Revenir à «\u{a0}{place}\u{a0}»"),
+    ("all_disks", "Tous les disques"),
     ("choose_folder", "Choisir un dossier…"),
     ("last_folder", "Dernier dossier\u{a0}: {path}"),
     ("pick_folder", "Choisir un dossier"),
@@ -510,6 +672,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     // The analysis
     ("reading_title", "Analyse en cours…"),
+    ("stop_shows", "L’arrêt montre ce qui est déjà lu."),
     ("closed_folders_one", "{n} dossier illisible"),
     ("closed_folders_many", "{n} dossiers illisibles"),
     ("failed_title", "Ça n’a pas marché"),
@@ -576,6 +739,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("cache_from_npm", "{size} sont des téléchargements de npm."),
     (
+        "cache_from_pnpm",
+        "{size} sont des paquets gardés par pnpm.",
+    ),
+    ("cache_from_pip", "{size} sont des téléchargements de pip."),
+    (
         "cache_from_uv",
         "{size} sont des paquets Python gardés par uv.",
     ),
@@ -605,6 +773,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     // Analysis
     ("scan_cancelled", "L’analyse a été annulée."),
+    (
+        "scan_stopped_early",
+        "L’analyse a été arrêtée. Voici ce qui a été lu.",
+    ),
     (
         "problem_not_allowed",
         "Vous n’avez pas le droit d’y accéder.",
@@ -699,9 +871,13 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("warning_open", "Ouvrir Gigas"),
     // Known caches
     ("cache_cargo_target", "Compilations Rust"),
+    ("cache_cargo_profile", "Un profil d’une compilation Rust"),
+    ("cache_cargo_incremental", "Compilations Rust incrémentales"),
     ("cache_cargo_registry", "Paquets Rust"),
     ("cache_node_modules", "Paquets JavaScript d’un projet"),
     ("cache_npm", "Téléchargements de npm"),
+    ("cache_pnpm", "Paquets de pnpm"),
+    ("cache_pip", "Téléchargements de pip"),
     ("cache_uv", "Paquets Python (uv)"),
     ("cache_go_build", "Compilations Go"),
     ("cache_ccache", "Compilations C et C++ (ccache)"),
@@ -716,6 +892,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "cache_after_build",
         "Elles se refont toutes seules. La prochaine sera plus longue.",
+    ),
+    (
+        "cache_after_incremental",
+        "Seule la prochaine compilation sera un peu plus longue.",
     ),
     (
         "cache_after_download",
@@ -736,6 +916,27 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     (
         "cache_after_shaders",
         "Ils se refont. Un jeu peut saccader au début.",
+    ),
+    (
+        "proof_cargo_target",
+        "Reconnu à l’étiquette que cargo y met.",
+    ),
+    (
+        "proof_cargo_profile",
+        "Reconnu aux verrous que cargo y met.",
+    ),
+    (
+        "proof_node_modules",
+        "Reconnu au package.json et au fichier de verrouillage voisins.",
+    ),
+    ("proof_package", "Reconnu à son PKGBUILD."),
+    (
+        "proof_steam_shaders",
+        "Reconnu à sa place dans une bibliothèque Steam.",
+    ),
+    (
+        "proof_place",
+        "Reconnu à sa place, toujours la même pour ce programme.",
     ),
     // Why something does not go to the bin
     (
@@ -826,8 +1027,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("refusal_missing", "Il n’est plus là."),
     (
+        "refusal_partial",
+        "L’analyse a été arrêtée avant la fin, Gigas ne connaît donc pas tout son contenu. Analysez d’abord à nouveau.",
+    ),
+    (
         "refusal_changed",
-        "Il a changé depuis l’analyse. Choisissez «\u{a0}Analyser à nouveau\u{a0}».",
+        "Il a changé depuis l’analyse. Relisez-le d’abord.",
     ),
     (
         "refusal_swapped",
@@ -835,7 +1040,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "refusal_not_a_cache",
-        "Il ne ressemble plus à un cache. Choisissez «\u{a0}Analyser à nouveau\u{a0}».",
+        "Il ne ressemble plus à un cache, ou git le suit. Relisez-le d’abord.",
     ),
     (
         "refusal_in_use",
@@ -843,7 +1048,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "refusal_building",
-        "Une compilation y travaille, ou y a écrit il y a moins de 5 minutes. Cinq minutes après sa fin, choisissez «\u{a0}Analyser à nouveau\u{a0}».",
+        "Une compilation y travaille, ou y a écrit il y a moins de 5 minutes. Cinq minutes après sa fin, relisez-le.",
     ),
     (
         "refusal_not_allowed",
@@ -984,6 +1189,12 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("left_out_entry", "{path} ({size})"),
     ("preferences_section_shortcuts", "Raccourcis clavier"),
+    ("preferences_section_drawing", "Dessin"),
+    (
+        "drawing_desc",
+        "Si la fenêtre reste vide ou montre des erreurs, laissez le processeur la dessiner dès le prochain démarrage de Gigas. C’est plus lent sur un grand écran.",
+    ),
+    ("drawing_software", "Dessiner avec le processeur"),
     ("keys_arrows", "Flèches"),
     ("shortcut_arrows", "Se déplacer dans le cercle ou la liste"),
     ("keys_pages", "Page préc. / suiv."),
@@ -996,6 +1207,15 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("shortcut_enter", "Entrer dans le dossier choisi"),
     ("keys_backspace", "Retour arrière"),
     ("shortcut_backspace", "Remonter"),
+    ("keys_walk", "Alt+Gauche, Alt+Droite"),
+    (
+        "shortcut_walk",
+        "La vue d’avant, la vue d’après, comme les boutons latéraux d’une souris",
+    ),
+    ("keys_find", "/, Ctrl+F"),
+    ("shortcut_find", "Chercher un nom"),
+    ("keys_find_next", "Entrée, Bas, Haut"),
+    ("shortcut_find_next", "Le suivant trouvé, le précédent"),
     ("keys_digits", "1 à 9"),
     (
         "shortcut_digits",
@@ -1051,6 +1271,16 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("shortcut_preferences", "Préférences"),
     ("keys_again", "F5"),
     ("shortcut_again", "Analyser à nouveau"),
+    ("keys_read_again", "Ctrl+R"),
+    (
+        "shortcut_read_again",
+        "Relire le dossier choisi, ou celui qui est affiché",
+    ),
+    ("keys_parts", "Droite, Gauche"),
+    (
+        "shortcut_parts",
+        "Montrer ou cacher les parties d’une compilation Rust, dans la liste de ce qui peut partir",
+    ),
     ("keys_escape", "Échap"),
     ("shortcut_escape", "Fermer ou annuler"),
     ("preferences_section_language", "Langue"),

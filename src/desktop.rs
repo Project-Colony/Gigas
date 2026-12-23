@@ -14,6 +14,11 @@ pub fn show(path: &Path) -> io::Result<()> {
     open::that_detached(folder)
 }
 
+/// Opens the window of Steam that removes a game. Steam asks before it does.
+pub fn uninstall(game: u32) -> io::Result<()> {
+    open::that_detached(format!("steam://uninstall/{game}"))
+}
+
 /// What the user sees after [`show_bin`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shown {

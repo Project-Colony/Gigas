@@ -5,6 +5,7 @@
 //! never entered, unless the request names it.
 
 use super::disks;
+use super::live::{Branch, LivePart, Totals};
 use super::places::real;
 use super::problem::Problem;
 use super::tree::{Found, Kind, NodeId, Tree, nanoseconds};
@@ -20,6 +21,8 @@ use std::time::{Duration, Instant};
 
 /// How often the live counts are reported.
 const REPORT_EVERY: Duration = Duration::from_millis(100);
+/// How often the circle changes meanwhile. The eye follows no faster.
+const DRAW_EVERY: Duration = Duration::from_millis(500);
 
 /// What to analyse.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +81,24 @@ impl Request {
     }
 }
 
+impl Request {
+    /// The same for a folder below its start.
+    pub fn below(&self, folder: &Path) -> Self {
+        let inside = |paths: &[PathBuf]| {
+            let paths = paths.iter();
+            paths
+                .filter(|path| path.starts_with(folder) && *path != folder)
+                .cloned()
+                .collect()
+        };
+        Self {
+            root: folder.to_path_buf(),
+            enter: inside(&self.enter),
+            leave_out: inside(&self.leave_out),
+        }
+    }
+}
+
 /// The counts while the analysis runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Progress {
@@ -85,6 +106,18 @@ pub struct Progress {
     pub folders: u64,
     pub size: u64,
     pub unreadable: u64,
+}
+
+impl Progress {
+    /// Both together, for folders that are read one after the other.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            files: self.files + other.files,
+            folders: self.folders + other.folders,
+            size: self.size + other.size,
+            unreadable: self.unreadable + other.unreadable,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,8 +133,8 @@ pub enum ScanError {
 /// A sign of what a folder is, given by the name of something in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
-    /// `.rustc_info.json`: a cargo build folder.
-    CargoTarget,
+    /// A `CACHEDIR.TAG` file: maybe a cargo build folder.
+    CacheTag,
     NodeModules,
     SteamShaders,
     /// A `.git` folder, or the `.git` file of a worktree or submodule.
@@ -129,7 +162,7 @@ pub enum Mark {
 impl Mark {
     /// The sign that `name` gives, and whether it is about the folder that
     /// holds it, not about the entry itself.
-    fn of(name: &OsStr, is_folder: bool) -> Option<(Self, bool)> {
+    pub fn of(name: &OsStr, is_folder: bool) -> Option<(Self, bool)> {
         // First, because its name may not be valid text.
         if !is_folder && is_vault(Path::new(name)) {
             return Some((Self::LilypadVault, true));
@@ -142,7 +175,7 @@ impl Mark {
             ("snapshots", true) => Some((Self::Snapshots, true)),
             ("node_modules", true) => Some((Self::NodeModules, false)),
             ("shadercache", true) => Some((Self::SteamShaders, false)),
-            (".rustc_info.json", false) => Some((Self::CargoTarget, true)),
+            ("CACHEDIR.TAG", false) => Some((Self::CacheTag, true)),
             ("HEAD", false) => Some((Self::Head, true)),
             ("places.sqlite" | "Login Data", false) => Some((Self::BrowserProfile, true)),
             ("system.reg", false) => Some((Self::WinePrefix, true)),
@@ -182,6 +215,16 @@ pub struct Scan {
     /// The folders that could not be read, whole or in part, and why.
     pub unreadable: BTreeMap<PathBuf, Problem>,
     pub marks: Vec<(Mark, NodeId)>,
+    /// It was stopped before the end: there is more than what it says.
+    pub is_partial: bool,
+}
+
+/// What a scan tells while it runs.
+#[derive(Debug, Clone)]
+pub enum Told {
+    Counts(Progress),
+    /// The two rings of the circle, as far as they are known.
+    Circle(Vec<LivePart>),
 }
 
 /// Where the scan stops.
@@ -246,8 +289,11 @@ pub fn scan(
     cancelled: &AtomicBool,
     report: impl FnMut(Progress),
 ) -> Result<Scan, ScanError> {
-    let threads = thread::available_parallelism().map_or(4, |count| count.get().min(16));
-    scan_with(threads, request, cancelled, report)
+    scan_with(threads(), request, cancelled, report)
+}
+
+fn threads() -> usize {
+    thread::available_parallelism().map_or(4, |count| count.get().min(16))
 }
 
 /// The same on this many threads.
@@ -256,6 +302,32 @@ pub fn scan_with(
     request: &Request,
     cancelled: &AtomicBool,
     mut report: impl FnMut(Progress),
+) -> Result<Scan, ScanError> {
+    let scan = read(threads, request, cancelled, |told| {
+        if let Told::Counts(progress) = told {
+            report(progress);
+        }
+    })?;
+    if scan.is_partial {
+        return Err(ScanError::Cancelled);
+    }
+    Ok(scan)
+}
+
+/// The same for somebody who watches. Stopping it gives what was read so far.
+pub fn scan_live(
+    request: &Request,
+    cancelled: &AtomicBool,
+    report: impl FnMut(Told),
+) -> Result<Scan, ScanError> {
+    read(threads(), request, cancelled, report)
+}
+
+fn read(
+    threads: usize,
+    request: &Request,
+    cancelled: &AtomicBool,
+    mut report: impl FnMut(Told),
 ) -> Result<Scan, ScanError> {
     let limits = std::sync::Arc::new(Limits::new(request));
     let descend = {
@@ -279,6 +351,7 @@ pub fn scan_with(
         None => return Err(ScanError::Cancelled),
     };
     let mut reported = Instant::now();
+    let mut drawn = reported;
     while let Some(entry) = walk.next_cancellable(cancelled) {
         match entry {
             Ok(entry) => reader.add(&entry, &limits),
@@ -290,26 +363,30 @@ pub fn scan_with(
         // Reading the clock for each entry would cost more than the entry.
         if reader.progress.files % 256 == 0 && reported.elapsed() >= REPORT_EVERY {
             reported = Instant::now();
-            report(reader.progress);
+            report(Told::Counts(reader.progress));
+            if drawn.elapsed() >= DRAW_EVERY {
+                drawn = reported;
+                report(Told::Circle(reader.totals.circle()));
+            }
         }
     }
-    if cancelled.load(Ordering::Relaxed) {
-        return Err(ScanError::Cancelled);
-    }
-    report(reader.progress);
+    report(Told::Counts(reader.progress));
     reader.tree.finish();
     Ok(Scan {
         tree: reader.tree,
         unreadable: reader.unreadable,
         marks: reader.marks,
+        is_partial: cancelled.load(Ordering::Relaxed),
     })
 }
 
 /// Turns the entries of a walk into a tree.
 struct Reader {
     tree: Tree,
-    /// The node of each folder, by the number the walk gave it.
-    folders: Vec<NodeId>,
+    /// The node of each folder, and its part of the circle, by the number the walk
+    /// gave it.
+    folders: Vec<(NodeId, Branch)>,
+    totals: Totals,
     unreadable: BTreeMap<PathBuf, Problem>,
     marks: Vec<(Mark, NodeId)>,
     progress: Progress,
@@ -336,7 +413,8 @@ impl Reader {
             marks.push((disk, tree.root()));
         }
         Ok(Self {
-            folders: vec![tree.root()],
+            folders: vec![(tree.root(), Branch::WHOLE)],
+            totals: Totals::default(),
             tree,
             unreadable: BTreeMap::new(),
             marks,
@@ -346,9 +424,11 @@ impl Reader {
 
     fn add(&mut self, entry: &Entry, limits: &Limits) {
         // The walk gives a folder before what it holds, so it is known here.
-        let folder = entry
+        let (folder, branch) = entry
             .parent_directory_id
-            .map_or(self.tree.root(), |id| self.folders[id.index()]);
+            .map_or((self.tree.root(), Branch::WHOLE), |id| {
+                self.folders[id.index()]
+            });
         let metadata = match &entry.metadata {
             Some(Ok(metadata)) => metadata,
             Some(Err(error)) => {
@@ -367,13 +447,15 @@ impl Reader {
                 found.size = 0;
             }
             self.progress.size += found.size;
+            let branch = self.totals.add_folder(branch, found.name, found.size);
             let node = self.tree.add(folder, found);
             if let (Some(id), Some(node)) = (entry.directory_id, node) {
                 let id = id.index();
                 if self.folders.len() <= id {
-                    self.folders.resize(id + 1, self.tree.root());
+                    let whole = (self.tree.root(), Branch::WHOLE);
+                    self.folders.resize(id + 1, whole);
                 }
-                self.folders[id] = node;
+                self.folders[id] = (node, branch);
             }
             node
         } else {
@@ -384,10 +466,12 @@ impl Reader {
                 let (node, is_new) = self.tree.add_link(folder, found, identity, names);
                 if is_new {
                     self.progress.size += size;
+                    self.totals.add_file(branch, &entry.file_name, size);
                 }
                 node
             } else {
                 self.progress.size += size;
+                self.totals.add_file(branch, &entry.file_name, size);
                 self.tree.add(folder, found)
             }
         };

@@ -235,6 +235,24 @@ pub fn work_around(item: &Path, home: &Path, cancelled: &AtomicBool) -> Option<(
         .map(|work| (repository.to_path_buf(), work))
 }
 
+/// Whether git has nothing to do with `item`, a folder inside of `repository`: it
+/// ignores it, and follows no file in it. False when git cannot answer. A home
+/// folder that is a repository is told not to mind the rest: there, only what it
+/// follows counts.
+pub fn leaves_alone(repository: &Path, item: &Path, home: &Path, cancelled: &AtomicBool) -> bool {
+    let Ok(inside) = item.strip_prefix(repository) else {
+        return false;
+    };
+    let ask = |start: &[&str]| {
+        let arguments = start.iter().map(OsStr::new);
+        git(repository, arguments.chain([inside.as_os_str()]), cancelled)
+    };
+    let is_ignored =
+        || home.starts_with(repository) || ask(&["check-ignore", "--quiet", "--"]).is_some();
+    ask(&["--work-tree=.", "ls-files", "-z", "--"]).is_some_and(|files| files.is_empty())
+        && is_ignored()
+}
+
 /// What git ignores in `item`, which is `repository` or inside of it: no commit
 /// has it, so no server does. A whole folder that is ignored is one path. `None`
 /// when git cannot answer.

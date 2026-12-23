@@ -4,7 +4,9 @@
 //! folder only keeps their number and their total. A node is always created
 //! after its folder, which lets the passes below run over a flat list.
 
-use super::links::{Links, Name};
+mod renewal;
+
+use super::links::{Identity, Links, Name};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -37,12 +39,18 @@ pub enum Kind {
     Subvolume,
     /// A folder that the user does not want to be read.
     LeftOut,
+    /// It was there during the analysis and is not any more.
+    Gone,
 }
 
 impl Kind {
     /// Whether it is another disk, or a part of one, that was not entered.
     pub fn is_elsewhere(self) -> bool {
         matches!(self, Self::Mount | Self::Subvolume)
+    }
+
+    fn is_a_file(self) -> bool {
+        matches!(self, Self::File | Self::SharedFile | Self::CountedElsewhere)
     }
 }
 
@@ -61,6 +69,8 @@ pub struct Node {
     pub size: u64,
     /// The most recent change of anything inside, in nanoseconds since 1970.
     modified: i64,
+    /// The same for the entry alone, with the small files of a folder.
+    own_modified: i64,
     /// A sum over the name, length and date of everything inside. A second
     /// analysis that finds the same sum found the same files.
     pub seal: u64,
@@ -70,6 +80,11 @@ pub struct Node {
 impl Node {
     pub fn is_folder(&self) -> bool {
         self.kind == Kind::Folder
+    }
+
+    /// The date of the entry itself, or of the last of its small files.
+    pub fn own_modified(&self) -> i64 {
+        self.own_modified
     }
 
     pub fn modified(&self) -> SystemTime {
@@ -129,14 +144,12 @@ impl Tree {
             parent,
             first_child: 0,
             children: 0,
-            files: u32::from(!matches!(
-                found.kind,
-                Kind::Folder | Kind::Mount | Kind::Subvolume | Kind::LeftOut
-            )),
+            files: u32::from(found.kind.is_a_file()),
             small_files: 0,
             small_size: 0,
             size: found.size,
             modified: found.modified,
+            own_modified: found.modified,
             seal: found.seal,
             kind: found.kind,
         });
@@ -159,6 +172,7 @@ impl Tree {
         folder.files = folder.files.saturating_add(1);
         folder.size += size;
         folder.modified = folder.modified.max(found.modified);
+        folder.own_modified = folder.own_modified.max(found.modified);
         folder.seal = folder.seal.wrapping_add(found.seal);
     }
 
@@ -169,7 +183,7 @@ impl Tree {
         &mut self,
         folder: NodeId,
         mut found: Found,
-        identity: (u64, u64),
+        identity: Identity,
         names: Option<u32>,
     ) -> (Option<NodeId>, bool) {
         let size = std::mem::take(&mut found.size);
@@ -416,12 +430,23 @@ impl Tree {
     /// Forgets what a folder holds, as if it had not been read. It stays in its
     /// place with a size of zero.
     pub fn leave_out(&mut self, id: NodeId) {
-        if self.parent(id).is_none() || !self.node(id).is_folder() {
+        if self.node(id).is_folder() {
+            self.empty(id, Kind::LeftOut);
+        }
+    }
+
+    /// The same for what is no longer on the disk.
+    pub fn mark_gone(&mut self, id: NodeId) {
+        self.empty(id, Kind::Gone);
+    }
+
+    fn empty(&mut self, id: NodeId, kind: Kind) {
+        if self.parent(id).is_none() {
             return;
         }
         self.discount(id);
         let node = &mut self.nodes[id.index()];
-        node.kind = Kind::LeftOut;
+        node.kind = kind;
         node.children = 0;
         (node.files, node.size) = (0, 0);
         (node.small_files, node.small_size) = (0, 0);

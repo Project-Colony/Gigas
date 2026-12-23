@@ -7,7 +7,7 @@ use crate::engine::history::Change;
 use crate::engine::tree::{Kind, NodeId};
 use crate::i18n::{t, t_with};
 use crate::screens::about::no_file_matches;
-use crate::screens::{folder_name, list_line, past, short_path, side_line_height};
+use crate::screens::{find, folder_name, list_line, past, short_path, side_line_height};
 use crate::ui::controls::{
     self, Tick, beside_links, choice, detail, link, one_line, pill, tick, words,
 };
@@ -16,11 +16,12 @@ use crate::ui::{Look, Press};
 use crate::wording;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::Frame;
-use iced::widget::{Row, column, container, row, space};
+use iced::widget::{Row, column, container, rich_text, row, space, span};
 use iced::{Element, Length, Point, Rectangle, Size};
 
-pub fn line_height(look: &Look, stage: Stage) -> f32 {
-    if stage == Stage::LargeFiles {
+pub fn line_height(app: &App, look: &Look, stage: Stage) -> f32 {
+    // What was found comes from many folders, as large files do.
+    if stage == Stage::LargeFiles || app.listed_matches().is_some() {
         side_line_height(look)
     } else {
         look.px(38.0).round()
@@ -36,19 +37,25 @@ pub fn view<'a>(
     if let Some(past) = past::of(explorer) {
         return past::list(app, explorer, past, look, width);
     }
-    let large = explorer.stage == Stage::LargeFiles;
-    let head = if large {
+    let is_filtered = explorer.stage == Stage::LargeFiles;
+    let finder = app.finder.as_ref().filter(|_| !is_filtered);
+    let large = is_filtered || app.listed_matches().is_some();
+    let head = if is_filtered {
         beside_links(look, filters(explorer.filter(), look))
+    } else if let Some(finder) = finder {
+        beside_links(look, find::above_the_list(finder, look))
     } else {
         way_up(app, explorer, look, width)
     };
-    let nodes = explorer.lines();
+    let nodes = app.listed(explorer);
     let folder = explorer.tree().node(explorer.folder());
     let has_small = !large && folder.small_files > 0;
-    let height = line_height(look, explorer.stage);
+    let height = line_height(app, look, explorer.stage);
 
     let lines: Element<'a, Message> = if nodes.is_empty() && !has_small {
-        let nothing = if large {
+        let nothing = if finder.is_some() && large {
+            t("find_limit").to_string()
+        } else if large {
             no_file_matches(explorer.filter())
         } else {
             t("folder_is_empty").to_string()
@@ -134,6 +141,7 @@ fn icon(kind: Kind) -> &'static str {
         Kind::Folder => "\u{f07b}",
         Kind::Mount | Kind::Subvolume => "\u{f0a0}",
         Kind::LeftOut => "\u{f070}",
+        Kind::Gone => "\u{f00d}",
         Kind::File => "\u{f15b}",
         Kind::SharedFile | Kind::CountedElsewhere => "\u{f0c1}",
     }
@@ -150,7 +158,8 @@ fn icon_text<'a>(look: &Look, kind: Kind, grown: bool) -> Element<'a, Message> {
 /// The box to tick, or what is there instead: a lock for what stays, a small
 /// bin for what waits already.
 fn tick_of<'a>(app: &App, explorer: &Explorer, look: &Look, node: NodeId) -> Element<'a, Message> {
-    if explorer.left_out().contains_key(&node) {
+    let is_apart = explorer.left_out().contains_key(&node) || explorer.gone().contains_key(&node);
+    if is_apart || explorer.is_partial() {
         return space().width(look.px(32.0)).into();
     }
     if explorer.locked(node).is_some() {
@@ -173,7 +182,7 @@ fn with_hand<'a>(
     line: Press<'a, Message>,
     node: NodeId,
 ) -> Element<'a, Message> {
-    if matches!(app.side, Side::Basket(_)) {
+    if matches!(app.side, Side::Basket(_)) || explorer.is_partial() {
         return line.into();
     }
     // The list gives places from its top, wherever it is scrolled.
@@ -221,10 +230,25 @@ fn entry<'a>(
     let gaps = look.px(32.0 + 24.0 + 26.0 + 14.0);
     let room = (width - gaps - columns.bar - columns.change - columns.size).max(look.px(60.0));
 
-    let name = wording::visible(tree.name(id));
-    let name =
-        one_line(look, &name, 14.0, look.heading, room, node.is_folder()).width(Length::Fill);
+    let is_gone = node.kind == Kind::Gone;
+    let color = if is_gone { look.muted } else { look.heading };
+    let name = explorer.name_of(id);
+    let name: Element<'a, Message> = if is_gone {
+        let letters = look.px(14.0).round();
+        let name = crate::ui::fit::fit(&name, look.typo.regular, letters, room, 1);
+        let name = span(name).size(letters).font(look.typo.regular);
+        let name = name.color(color).strikethrough(true);
+        rich_text::<(), Message, _, _>([name])
+            .width(Length::Fill)
+            .into()
+    } else {
+        one_line(look, &name, 14.0, color, room, node.is_folder())
+            .width(Length::Fill)
+            .into()
+    };
     let (change, color) = match change {
+        _ if is_gone => (t("gone_short").to_string(), look.muted),
+        _ if explorer.has_changed(id) => (t("has_changed_short").to_string(), look.muted),
         Some(Change::Grown(gain)) => (
             format!("+{}", wording::size(gain)),
             if grown {
@@ -244,7 +268,9 @@ fn entry<'a>(
         ),
         Some(Change::Same | Change::NotCompared) | None => (String::new(), look.muted),
     };
-    let size = if node.kind.is_elsewhere() || node.kind == Kind::LeftOut {
+    let size = if let Some(size) = explorer.gone().get(&id) {
+        wording::size(*size)
+    } else if node.kind.is_elsewhere() || node.kind == Kind::LeftOut {
         t("not_counted").to_string()
     } else {
         wording::size(node.size)
@@ -269,7 +295,7 @@ fn entry<'a>(
     .push(space().width(look.px(14.0)))
     .align_y(Vertical::Center);
 
-    let height = line_height(look, Stage::List);
+    let height = line_height(app, look, Stage::List);
     let is_chosen = explorer.chosen() == Some(id);
     let line = list_line(look, line, height, is_chosen, Message::Press(id));
     with_hand(app, explorer, line, id)
@@ -338,7 +364,7 @@ fn large_file<'a>(
     let node = tree.node(id);
     let side = look.px(110.0);
     let room = (width - look.px(32.0 + 24.0 + 30.0) - side).max(look.px(60.0));
-    let name = wording::visible(tree.name(id));
+    let name = explorer.name_of(id);
     let folder = tree.parent(id).map(|folder| tree.path(folder));
     let folder = folder.map_or(String::new(), |folder| short_path(app, &folder));
     let line = row![
@@ -365,7 +391,7 @@ fn large_file<'a>(
         space().width(look.px(14.0)),
     ]
     .align_y(Vertical::Center);
-    let height = line_height(look, Stage::LargeFiles);
+    let height = line_height(app, look, Stage::LargeFiles);
     let is_chosen = explorer.chosen() == Some(id);
     let line = list_line(look, line, height, is_chosen, Message::Press(id));
     with_hand(app, explorer, line, id)

@@ -39,10 +39,9 @@ impl App {
         let Screen::Ready(explorer) = &self.screen else {
             return;
         };
-        let tree = explorer.tree();
         let name = match nodes.as_slice() {
             [] => return,
-            [only] => wording::visible(tree.name(*only)),
+            [only] => explorer.name_of(*only),
             several => wording::count("items", several.len() as u64),
         };
         let refusal = nodes.iter().find_map(|node| explorer.locked(*node));
@@ -96,6 +95,10 @@ impl App {
         use crate::engine::bin::Refusal;
         use crate::engine::protection::Reason;
         let open = Message::OpenFolder(path.to_path_buf());
+        if explorer.gone().contains_key(&node) {
+            let again = Message::ReadAgain(vec![path.to_path_buf()]);
+            return vec![(t("read_around"), again)];
+        }
         if explorer.left_out().contains_key(&node) {
             let again = Message::CountAgain(path.to_path_buf());
             return vec![(t("count_again"), again), (t("open_folder"), open)];
@@ -105,6 +108,12 @@ impl App {
         } else {
             vec![(t("open_its_folder"), open)]
         };
+        if explorer.is_partial() {
+            return choices;
+        }
+        if let Some(game) = explorer.steam().game_in(path) {
+            choices.push((t("uninstall"), Message::Uninstall(game)));
+        }
         match (explorer.locked(node), self.waiting.holding(path)) {
             (Some(Refusal::Protected(Reason::Own(_))), _) => {
                 choices.push((t("own_list_show"), Message::ShowProtection));
@@ -118,6 +127,8 @@ impl App {
                 choices.push((t("protect"), Message::Protect(node)));
             }
         }
+        let again = Message::ReadAgain(vec![path.to_path_buf()]);
+        choices.push((t("read_again"), again));
         if explorer.tree().node(node).is_folder() {
             choices.push((t("do_not_count"), Message::DoNotCount(node)));
         }

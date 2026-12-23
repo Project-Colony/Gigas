@@ -126,7 +126,8 @@ impl Plan {
         let radius = ring::OUTERMOST * self.unit;
         let below = (self.circle.y - y).clamp(0.0, radius);
         let half = (radius * radius - below * below).sqrt();
-        (self.circle.x - half - self.actions.x - 10.0).max(60.0)
+        // The line to the explanation can go around the circle there.
+        (self.circle.x - half - self.actions.x - 10.0 - 12.0 * self.unit).max(60.0)
     }
 }
 
