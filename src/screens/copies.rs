@@ -85,7 +85,10 @@ pub fn on_key(app: &App, explorer: &Explorer, line: usize, key: Named) -> Option
     match (explorer.copies.page(), key) {
         (Page::Folders, Named::Space) => {
             let places = app.places_to_search(explorer);
-            let place = places.get(line).filter(|place| place.closed.is_none())?;
+            let place = places.get(line)?;
+            if explorer.closed_to_search(place.node).is_some() {
+                return None;
+            }
             Some(Ask::Folder(place.path.clone()))
         }
         (Page::Folders, Named::Enter) => Some(Ask::Search),
@@ -246,7 +249,8 @@ fn place<'a>(
     let room = width - look.px(32.0 + 26.0);
     let is_chosen = copies.looks_in(&place.path);
     let is_own = copies.folders.contains(&place.path);
-    let (sign, message): (Element<'a, Message>, _) = if place.closed.is_some() {
+    let closed = explorer.closed_to_search(place.node);
+    let (sign, message): (Element<'a, Message>, _) = if closed.is_some() {
         (lock(look), Message::SideLine(index))
     } else if is_chosen && !is_own {
         // It goes with the folder around it.
@@ -258,7 +262,7 @@ fn place<'a>(
         (tick(look, state, message.clone()).into(), message)
     };
     let path = short_path(app, &place.path);
-    let about = match place.closed {
+    let about = match closed {
         Some(reason) => t(reason).to_string(),
         None if is_chosen && !is_own => t("copies_place_inside").to_string(),
         None => path,
@@ -420,7 +424,7 @@ fn groups<'a>(
         .spacing(look.px(10.0))
         .into();
     }
-    let total = wording::size(results.doubled());
+    let total = wording::size(results.weight.doubled);
     let told = t_with("copies_take", &[("size", &total)]);
     let about = || words(&look, about_sharing(app, results), 12.0, look.muted);
     let told = || words(&look, format!("{told} {compared}"), 13.0, look.muted);
@@ -447,16 +451,15 @@ fn main_of_groups<'a>(results: &Results, look: &Look) -> Element<'a, Message> {
     if let Some(sharing) = &results.sharing {
         return progress_of(sharing, look);
     }
-    if results.gain(|_| true) == 0 {
+    if results.weight.to_share == 0 {
         return words(look, t("copies_open_one"), 13.0, look.heading).into();
     }
     let count = results.ticked.len();
-    let gain = results.gain(|group| results.ticked.contains(&group.number));
     let told = if count == 0 {
         t("nothing_ticked").to_string()
     } else {
         let count = wording::count("ticked", count as u64);
-        let size = wording::size(gain);
+        let size = wording::size(results.weight.ticked);
         t_with("ticked_at_most", &[("count", &count), ("size", &size)])
     };
     row![
@@ -470,15 +473,15 @@ fn main_of_groups<'a>(results: &Results, look: &Look) -> Element<'a, Message> {
 
 /// What sharing is, what it gave, or why it cannot be done.
 fn about_sharing(app: &App, results: &Results) -> String {
-    let twins = results.found.groups.iter().flat_map(|group| &group.twins);
-    let waiting = twins.filter(|twin| app.waiting.holding(&twin.path).is_some());
+    let waiting = app.waiting.items().iter();
+    let waiting = waiting.filter(|item| item.candidate.copy_of.is_some());
     let waiting = waiting.count() as u64;
     if waiting > 0 {
         wording::count("copies_wait", waiting)
     } else if results.returned > 0 {
         let size = wording::size(results.returned);
         t_with("share_returned", &[("size", &size)])
-    } else if results.gain(|_| true) > 0 {
+    } else if results.weight.to_share > 0 {
         t("share_how").to_string()
     } else {
         why_not_shared(results.found.groups.iter())
@@ -491,7 +494,7 @@ fn ways_of_groups<'a>(
     look: &Look,
     again: Element<'a, Message>,
 ) -> Element<'a, Message> {
-    let can_tick = results.sharing.is_none() && results.gain(|_| true) > 0;
+    let can_tick = results.sharing.is_none() && results.weight.to_share > 0;
     let all = can_tick.then(|| {
         let all = link(look, t("tick_all"), Some(ask(Ask::TickAllGroups)));
         all.into()
@@ -853,7 +856,7 @@ fn kept_sign<'a>(look: &Look) -> Element<'a, Message> {
 pub fn centre(explorer: &Explorer) -> Option<Centre> {
     let size = match explorer.copies.page() {
         Page::Folders | Page::Searching(_) => return None,
-        Page::Groups(results) => results.doubled(),
+        Page::Groups(results) => results.weight.doubled,
         Page::Group(_, group) => group.doubled(),
     };
     Some(Centre {

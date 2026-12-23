@@ -171,6 +171,8 @@ that has been large for years.
 
 ![What can go in a home folder: Rust builds, AUR packages and the shaders of Steam, with their sizes and what happens when they go. The circle puts stripes on them](assets/screenshots/what-can-go.png)
 
+![Seven files that are there several times: a line in the middle of the circle ties the folders that hold the first one, and the list on the right offers to share the space](assets/screenshots/copies.png)
+
 A small lock marks what never goes to the bin, and the text next to the circle
 says why. Some folders are locked with everything in them: the Colony folders,
 `~/.ssh`, `~/.gnupg`, the keyrings, the saved games of Steam and the browser profiles

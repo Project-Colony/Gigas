@@ -488,7 +488,10 @@ fn actions(app: &App, explorer: &Explorer, about: &About) -> Vec<(&'static str, 
     choices.retain(|(_, message)| {
         let is_elsewhere = matches!(
             message,
-            Message::DoNotCount(_) | Message::CountAgain(_) | Message::Uninstall(_)
+            Message::DoNotCount(_)
+                | Message::CountAgain(_)
+                | Message::Uninstall(_)
+                | Message::Copies(_)
         );
         !is_elsewhere
     });

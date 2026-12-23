@@ -108,8 +108,11 @@ fn the_folders_are_chosen_by_the_user_and_never_a_whole_disk() {
         // What nobody looks into has no box.
         let cache = node(&app, ".cache/uv");
         send(&mut app, Message::Press(cache));
-        let place = &app.places_to_search(view(&app))[line(&app)];
-        assert_eq!(place.closed, Some("copies_place_cache"));
+        assert_eq!(app.places_to_search(view(&app))[line(&app)].node, cache);
+        assert_eq!(
+            view(&app).closed_to_search(cache),
+            Some("copies_place_cache")
+        );
         named(&mut app, Named::Space);
         assert!(view(&app).copies.folders.is_empty());
 
@@ -462,5 +465,16 @@ fn a_large_result_does_not_stop_the_window() {
         assert_eq!(view(&app).copies.results().unwrap().ticked.len(), 19_999);
         let took = start.elapsed();
         assert!(took < Duration::from_secs(6), "{took:?}");
+        // One frame, and one with the thousands of files as folders to choose from.
+        for ask_for in [Ask::BackToResults, Ask::ChooseAgain] {
+            ask(&mut app, ask_for);
+            let mut live = Live::new(app);
+            let start = std::time::Instant::now();
+            live.draw();
+            let took = start.elapsed();
+            println!("a frame: {took:?}");
+            assert!(took < Duration::from_millis(500), "{took:?}");
+            app = live.app;
+        }
     });
 }

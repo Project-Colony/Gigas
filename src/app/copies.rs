@@ -108,6 +108,18 @@ pub struct Results {
     pub returned: u64,
     /// The files, and the folders around them.
     around: HashSet<NodeId>,
+    pub weight: Weight,
+}
+
+/// The sums over all the groups. Kept, because there can be thousands of them, and the
+/// window needs these for each frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Weight {
+    /// The space that the files take for nothing.
+    pub doubled: u64,
+    /// What sharing would give back, for all of them and for those that are ticked.
+    pub to_share: u64,
+    pub ticked: u64,
 }
 
 /// Files that are being made to use the same blocks.
@@ -147,15 +159,17 @@ impl Results {
         groups.find(|group| group.number == number)
     }
 
-    /// The space that the files take for nothing, all groups together.
-    pub fn doubled(&self) -> u64 {
-        self.found.groups.iter().map(Group::doubled).sum()
-    }
-
-    /// What sharing would give back for the groups that `chosen` accepts.
-    pub fn gain(&self, chosen: impl Fn(&Group) -> bool) -> u64 {
-        let groups = self.found.groups.iter().filter(|group| chosen(group));
-        groups.map(Group::gain_of_sharing).sum()
+    /// Adds the groups up again. To call after each change.
+    fn weigh(&mut self) {
+        self.weight = Weight::default();
+        for group in &self.found.groups {
+            let gain = group.gain_of_sharing();
+            self.weight.doubled += group.doubled();
+            self.weight.to_share += gain;
+            if self.ticked.contains(&group.number) {
+                self.weight.ticked += gain;
+            }
+        }
     }
 
     /// Whether `node` is one of the files, or holds one.
@@ -181,6 +195,7 @@ impl Results {
                 }
             }
         }
+        self.weigh();
     }
 
     /// Finds the files in a new tree. Those that it does not have are gone.
@@ -285,8 +300,6 @@ impl Copies {
 pub struct Place {
     pub path: PathBuf,
     pub node: NodeId,
-    /// The key of the sentence that says why nobody looks in there.
-    pub closed: Option<&'static str>,
 }
 
 impl App {
@@ -324,11 +337,7 @@ impl App {
             .filter(|node| seen.insert(*node))
             .map(|node| (node, tree.path(node)))
             .filter(|(_, path)| !self.is_too_much(path))
-            .map(|(node, path)| Place {
-                closed: explorer.closed_to_search(node),
-                node,
-                path,
-            })
+            .map(|(node, path)| Place { node, path })
             .collect()
     }
 
@@ -404,6 +413,9 @@ impl App {
                 {
                     results.ticked.insert(number);
                 }
+                if let Some(results) = self.results_mut() {
+                    results.weigh();
+                }
                 return self.point_at_line_of(number);
             }
             Ask::TickAllGroups => {
@@ -416,6 +428,7 @@ impl App {
                     } else {
                         all
                     };
+                    results.weigh();
                 }
             }
             Ask::Keep(path) => {
@@ -425,6 +438,7 @@ impl App {
                     if let Some(group) = open.and_then(|open| results.group_mut(open)) {
                         group.keep(&path);
                     }
+                    results.weigh();
                 }
             }
             Ask::Tick(path) => self.tick_copy(path),
@@ -827,6 +841,7 @@ impl Results {
             sharing.troubles += shared.troubles.len();
         }
         self.troubles.extend(shared.troubles);
+        self.weigh();
     }
 }
 
@@ -851,7 +866,7 @@ impl Explorer {
     }
 
     /// The key of the sentence that says why nobody looks for copies in a folder.
-    fn closed_to_search(&self, node: NodeId) -> Option<&'static str> {
+    pub fn closed_to_search(&self, node: NodeId) -> Option<&'static str> {
         let tree = self.tree();
         let path = tree.path(node);
         if self.is_kept_whole(node, &path) {
