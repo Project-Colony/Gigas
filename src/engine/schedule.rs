@@ -204,6 +204,15 @@ mod tests {
         );
         fs::write(&systemctl, text).unwrap();
         fs::set_permissions(&systemctl, fs::Permissions::from_mode(0o755)).unwrap();
+        // A program that another test starts meanwhile holds the file open for
+        // writing until it runs, and nothing can start the file before that.
+        let is_busy = || {
+            let answer = Command::new(&systemctl).status();
+            answer.is_err_and(|error| error.kind() == io::ErrorKind::ExecutableFileBusy)
+        };
+        while is_busy() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         Schedule {
             folder: root.join("units"),
             program: "/opt/My $Apps/100%/gigas".into(),
