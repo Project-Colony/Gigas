@@ -734,6 +734,43 @@ fn a_cache_must_still_prove_what_it_is_and_must_be_idle() {
 }
 
 #[test]
+fn a_part_of_a_build_folder_goes_when_nothing_builds() {
+    let home = Home::new("bin-cargo-part", &[]);
+    let target = home.path("app/target");
+    write(&target.join("debug/incremental/a"), 100_000);
+    write(&target.join("debug/deps/a"), 100_000);
+    fs::write(target.join("debug/.cargo-lock"), "").unwrap();
+    let tag = "Signature: 8a477f597d28d172789f06886806bc55\n# created by cargo\n";
+    fs::write(target.join("CACHEDIR.TAG"), tag).unwrap();
+    let incremental = home.pick("app/target/debug/incremental", Some(Rule::CargoIncremental));
+    let profile = home.pick("app/target/debug", Some(Rule::CargoProfile));
+    let deps = home.pick("app/target/debug/deps", Some(Rule::CargoProfile));
+    assert_eq!(
+        home.check(&deps),
+        Err(Refusal::NotACache),
+        "never a unit of it"
+    );
+    for part in [&incremental, &profile] {
+        assert_eq!(home.check(part), Ok(Review::default()));
+    }
+    // Its lock is next to the part, and not in it.
+    let build = fs::File::open(target.join("debug/.cargo-lock")).unwrap();
+    build.lock().unwrap();
+    for part in [&incremental, &profile] {
+        assert_eq!(home.check(part), Err(Refusal::InUse("cargo".into())));
+    }
+    drop(build);
+
+    // Somebody put it in git since the analysis.
+    let app = home.path("app");
+    git::tests::run(&app, &["init", "--quiet"]);
+    fs::write(app.join(".gitignore"), "/target\n").unwrap();
+    assert_eq!(home.check(&incremental), Ok(Review::default()));
+    git::tests::run(&app, &["add", "--force", "target/debug/incremental/a"]);
+    assert_eq!(home.check(&incremental), Err(Refusal::NotACache));
+}
+
+#[test]
 #[cfg(unix)]
 fn a_folder_that_cannot_be_read_or_left_is_refused() {
     use std::os::unix::fs::PermissionsExt;

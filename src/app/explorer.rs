@@ -498,7 +498,9 @@ impl Explorer {
     /// Takes in what became of those parts. Returns whether it is news.
     pub fn learn(&mut self, news: &News) -> bool {
         let tree = self.tree();
-        let is_known = |node: &NodeId| self.gone.contains_key(node);
+        // One that went to the bin during the look was taken out already.
+        let is_there = |node: &NodeId| tree.find(&tree.path(*node)) == Some(*node);
+        let is_known = |node: &NodeId| self.gone.contains_key(node) || !is_there(node);
         // What it held went with it.
         let gone: Vec<_> = news
             .gone
@@ -511,8 +513,9 @@ impl Explorer {
                     .any(|above| news.gone.contains(&above))
             })
             .collect();
+        let changed: Vec<_> = news.changed.iter().copied().filter(is_there).collect();
         let before = self.changed.len();
-        self.changed.extend(&news.changed);
+        self.changed.extend(changed);
         for node in &gone {
             self.lose(*node);
         }
@@ -898,20 +901,17 @@ impl Explorer {
         }
     }
 
-    /// Moves in the list on screen.
-    pub fn step_in_list(&mut self, step: Step) {
-        let last = self.lines().len().saturating_sub(1);
-        let chosen = self
-            .lines()
-            .iter()
-            .position(|node| Some(*node) == self.chosen);
+    /// Moves in the list on screen, which has these lines.
+    pub fn step_in_list(&mut self, lines: &[NodeId], step: Step) {
+        let last = lines.len().saturating_sub(1);
+        let chosen = lines.iter().position(|node| Some(*node) == self.chosen);
         let line = match (chosen, step) {
             (_, Step::Inwards) => last,
             (Some(line), Step::Next) => (line + 1).min(last),
             (Some(line), Step::Previous) => line.saturating_sub(1),
             _ => 0,
         };
-        self.choose(self.lines().get(line).copied());
+        self.choose(lines.get(line).copied());
     }
 
     /// Moves along a ring, or from one to the other.
@@ -941,9 +941,9 @@ impl Explorer {
         }
     }
 
-    /// Chooses the part of this rank in the folder, the largest being 0.
-    pub fn choose_rank(&mut self, rank: usize) {
-        if let Some(node) = self.lines().get(rank).copied() {
+    /// Chooses the part of this rank among `lines`, the largest being 0.
+    pub fn choose_rank(&mut self, lines: &[NodeId], rank: usize) {
+        if let Some(node) = lines.get(rank).copied() {
             self.choose(Some(node));
         }
     }

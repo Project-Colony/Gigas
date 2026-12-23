@@ -347,6 +347,7 @@ pub fn disk_report(used: u64, is_tight: bool) -> Report {
             metadata: 13 * GIB,
             metadata_used: if is_tight { 11 } else { 7 } * GIB,
         }),
+        found: report.scan.tree.node(report.scan.tree.root()).size,
     });
     report
 }

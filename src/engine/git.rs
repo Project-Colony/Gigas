@@ -243,14 +243,26 @@ pub fn leaves_alone(repository: &Path, item: &Path, home: &Path, cancelled: &Ato
     let Ok(inside) = item.strip_prefix(repository) else {
         return false;
     };
-    let ask = |start: &[&str]| {
-        let arguments = start.iter().map(OsStr::new);
-        git(repository, arguments.chain([inside.as_os_str()]), cancelled)
-    };
-    let is_ignored =
-        || home.starts_with(repository) || ask(&["check-ignore", "--quiet", "--"]).is_some();
-    ask(&["--work-tree=.", "ls-files", "-z", "--"]).is_some_and(|files| files.is_empty())
-        && is_ignored()
+    let follows = ["--work-tree=.", "ls-files", "-z", "--"].map(OsStr::new);
+    let followed = git(
+        repository,
+        follows.into_iter().chain([inside.as_os_str()]),
+        cancelled,
+    );
+    if followed.is_none_or(|files| !files.is_empty()) {
+        return false;
+    }
+    // This command refuses the option that takes names as they are, and only the
+    // start of one can mean something else.
+    let inside = Path::new(".").join(inside);
+    let ignores = ["--no-literal-pathspecs", "check-ignore", "--quiet", "--"].map(OsStr::new);
+    home.starts_with(repository)
+        || git(
+            repository,
+            ignores.into_iter().chain([inside.as_os_str()]),
+            cancelled,
+        )
+        .is_some()
 }
 
 /// What git ignores in `item`, which is `repository` or inside of it: no commit

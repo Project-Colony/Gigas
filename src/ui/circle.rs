@@ -6,7 +6,7 @@
 
 use super::fit::{fit, measure};
 use super::look::{Look, mix};
-use super::press::{DRAG_FROM, paint};
+use super::press::{DRAG_FROM, cover, paint};
 use super::ring::{self, Move, Slice};
 use colony_ui::effects_enabled;
 use iced::advanced::layout::{self, Layout};
@@ -1142,6 +1142,7 @@ where
     ) {
         let state = tree.state.downcast_ref::<State<What>>();
         paint(renderer, layout.bounds(), |frame| {
+            cover(frame);
             let at = state.centre();
             if self.searching && self.arcs.is_empty() {
                 self.draw_search(state, frame, at);

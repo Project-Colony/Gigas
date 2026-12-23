@@ -216,7 +216,8 @@ impl App {
             .iter()
             .position(|digit| Physical::Code(*digit) == physical);
         if let Some(rank) = digit.filter(|_| explorer.travel().is_none()) {
-            self.explore(|explorer| explorer.choose_rank(rank));
+            let lines = self.listed(explorer).to_vec();
+            self.explore(|explorer| explorer.choose_rank(&lines, rank));
             return self.follow_table();
         }
         let list = if explorer.stage == Stage::List {
@@ -327,10 +328,11 @@ impl App {
         };
         if let Some((step, times)) = step {
             let as_list = !in_circle;
+            let lines = self.listed(explorer).to_vec();
             self.explore(|explorer| {
                 for _ in 0..times {
                     if as_list {
-                        explorer.step_in_list(step);
+                        explorer.step_in_list(&lines, step);
                     } else {
                         explorer.step_in_circle(step);
                     }

@@ -218,6 +218,19 @@ fn a_late_look_is_about_nothing() {
     news(&mut app, 4);
     assert_eq!(view(&app).gone().len(), 1);
 
+    // One that went to the bin meanwhile was taken out once, and is not again.
+    let mut app = home();
+    let root = view(&app).tree().root();
+    let Screen::Ready(explorer) = &mut app.screen else {
+        panic!("an analysis is on screen");
+    };
+    explorer.remove(games);
+    let left = explorer.tree().node(root).size;
+    let number = app.look_number;
+    news(&mut app, number);
+    assert_eq!(view(&app).tree().node(root).size, left);
+    assert!(view(&app).gone().is_empty());
+
     // The folder on screen itself: the one around it is shown.
     let mut app = home();
     let documents = node(&app, "Documents");

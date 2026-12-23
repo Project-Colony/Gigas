@@ -62,7 +62,12 @@ fn read(
     let mut history = report.history.clone();
     history.replace_last(&scan.tree, Missing::of(&request, &scan));
     let past = (history, None);
-    Ok(Report::new(request, scan, guard, report.date, past))
+    let mut now = Report::new(request, scan, guard, report.date, past);
+    // What went to the bin since the analysis is still on the disk.
+    if let (Some(rest), Some(before)) = (&mut now.rest, &report.rest) {
+        rest.found = rest.found.max(before.found);
+    }
+    Ok(now)
 }
 
 fn scan_again(

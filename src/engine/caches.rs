@@ -552,6 +552,138 @@ mod tests {
         );
     }
 
+    /// The folders of `target` that can go on their own, as paths.
+    fn parts(home: &Path, target: &str) -> Vec<(Rule, String)> {
+        let scan = read(home);
+        let places = Places::below(home);
+        let caches = find(&scan, &places, &Protection::new(&places, &[]));
+        let target = home.join(target);
+        let cache = caches.iter().find(|cache| cache.path == target).unwrap();
+        let mut parts: Vec<_> = cache
+            .parts
+            .iter()
+            .map(|part| {
+                let path = scan.tree.path(part.node);
+                assert!(part.rule.is_proven(&path, &places), "{}", path.display());
+                let path = path.strip_prefix(&target).unwrap();
+                (part.rule, path.display().to_string())
+            })
+            .collect();
+        parts.sort_by(|a, b| a.1.cmp(&b.1));
+        parts
+    }
+
+    /// The one before 1.100, the one since, and one for another platform.
+    #[test]
+    fn both_layouts_of_cargo_can_go_whole_or_by_profile() {
+        let folder = Folder::new("caches-layouts");
+        let home = &folder.0;
+        let old = home.join("old/target");
+        text(&old.join("CACHEDIR.TAG"), CARGO_TAG);
+        text(&old.join(".rustc_info.json"), "{}");
+        text(&old.join("debug/.cargo-lock"), "");
+        for inner in [".fingerprint/a", "deps/a", "build/a", "incremental/a/b"] {
+            write(&old.join("debug").join(inner), 1_000);
+        }
+        text(&old.join("doc/index.html"), "x");
+        assert_eq!(
+            parts(home, "old/target"),
+            [
+                (Rule::CargoProfile, "debug".into()),
+                (Rule::CargoIncremental, "debug/incremental".into()),
+            ]
+        );
+
+        let new = home.join("new/target");
+        text(&new.join("CACHEDIR.TAG"), CARGO_TAG);
+        let platform = new.join("x86_64-pc-windows-msvc");
+        text(&platform.join("CACHEDIR.TAG"), CARGO_TAG);
+        for profile in [new.join("release"), platform.join("debug")] {
+            text(&profile.join(".cargo-build-lock"), "");
+            text(&profile.join(".cargo-artifact-lock"), "");
+            write(&profile.join("build/serde/0f/out/a"), 1_000);
+        }
+        write(&platform.join("debug/incremental/a"), 1_000);
+        // Without `.rustc_info.json`, which is where cargo builds.
+        assert_eq!(
+            parts(home, "new/target"),
+            [
+                (Rule::CargoProfile, "release".into()),
+                (Rule::CargoProfile, "x86_64-pc-windows-msvc/debug".into()),
+                (
+                    Rule::CargoIncremental,
+                    "x86_64-pc-windows-msvc/debug/incremental".into()
+                ),
+            ]
+        );
+        assert_eq!(found(home, &[]).len(), 2, "a platform is not one more");
+
+        // Names alone are nothing.
+        text(&home.join("photos/debug/incremental/a.jpg"), "x");
+        text(&home.join("photos/debug/.cargo-lock"), "");
+        let places = Places::below(home);
+        for (rule, path) in [
+            (Rule::CargoProfile, "photos/debug"),
+            (Rule::CargoIncremental, "photos/debug/incremental"),
+            (Rule::CargoProfile, "old/target/doc"),
+        ] {
+            assert!(!rule.is_proven(&home.join(path), &places), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_build_folder_that_git_follows_is_not_offered() {
+        let folder = Folder::new("caches-git");
+        let home = &folder.0.canonicalize().unwrap();
+        let target = |project: &str| {
+            let target = home.join(project).join("target");
+            text(&target.join("CACHEDIR.TAG"), CARGO_TAG);
+            text(&target.join(".rustc_info.json"), "{}");
+            text(&target.join("kept.txt"), "x");
+        };
+        for project in ["ignored", "forgotten", "followed", "followed below"] {
+            let path = home.join(project);
+            target(project);
+            git::tests::run(&path, &["init", "--quiet"]);
+            if project != "forgotten" {
+                fs::write(path.join(".gitignore"), "/target\n").unwrap();
+            }
+        }
+        for project in ["followed", "followed below"] {
+            git::tests::run(&home.join(project), &["add", "--force", "target/kept.txt"]);
+        }
+        target("alone");
+        let names = || -> Vec<_> { found(home, &[]).into_iter().map(|cache| cache.1).collect() };
+        assert_eq!(names(), ["alone/target", "ignored/target"]);
+
+        // A home folder that is a repository for settings minds nothing else.
+        git::tests::run(home, &["init", "--quiet"]);
+        assert_eq!(names(), ["alone/target", "ignored/target"]);
+        git::tests::run(home, &["add", "--force", "alone/target/kept.txt"]);
+        assert_eq!(names(), ["ignored/target"]);
+    }
+
+    #[test]
+    fn what_is_in_a_bin_is_not_offered_again() {
+        let folder = Folder::new("caches-bin");
+        let home = &folder.0.canonicalize().unwrap();
+        for bin in [".local/share/Trash/files", "disk/.Trash-1000/files"] {
+            let target = home.join(bin).join("target");
+            text(&target.join("CACHEDIR.TAG"), CARGO_TAG);
+            text(&target.join(".rustc_info.json"), "{}");
+        }
+        write(&home.join(".local/share/pnpm/store/v11/files/a"), 100_000);
+        write(&home.join(".cache/pip/http-v2/a"), 100_000);
+        assert_eq!(
+            found(home, &[]),
+            [
+                (Rule::Pip, ".cache/pip".into(), false),
+                (Rule::Pnpm, ".local/share/pnpm/store".into(), false),
+            ],
+            "neither as protected"
+        );
+    }
+
     /// Reading them would never end.
     #[test]
     fn a_pipe_or_a_link_in_the_place_of_the_tag_proves_nothing() {

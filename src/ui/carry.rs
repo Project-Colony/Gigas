@@ -5,7 +5,7 @@ use super::circle::draw_lock;
 use super::controls::draw_bin;
 use super::fit::{fit, measure};
 use super::look::{Look, mix};
-use super::press::paint;
+use super::press::{cover, paint};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Tree, Widget, tree};
 use iced::advanced::{Clipboard, Shell, mouse, renderer};
@@ -237,6 +237,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Carry<'_, Message> {
     ) {
         let state = tree.state.downcast_ref::<State>();
         paint(renderer, layout.bounds(), |frame| {
+            cover(frame);
             self.draw_target(frame, self.is_over(state));
         });
         if let Some(at) = state.at {

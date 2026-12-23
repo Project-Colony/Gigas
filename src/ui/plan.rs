@@ -122,12 +122,13 @@ impl Plan {
     }
 
     /// The width that is free between the border and the circle, above `y`.
-    pub fn left_of_circle(&self, y: f32) -> f32 {
+    /// `has_leader`: the line to the explanation can go around the circle there.
+    pub fn left_of_circle(&self, y: f32, has_leader: bool) -> f32 {
         let radius = ring::OUTERMOST * self.unit;
         let below = (self.circle.y - y).clamp(0.0, radius);
         let half = (radius * radius - below * below).sqrt();
-        // The line to the explanation can go around the circle there.
-        (self.circle.x - half - self.actions.x - 10.0 - 12.0 * self.unit).max(60.0)
+        let around = if has_leader { 12.0 * self.unit } else { 0.0 };
+        (self.circle.x - half - self.actions.x - 10.0 - around).max(60.0)
     }
 }
 

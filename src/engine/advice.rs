@@ -145,7 +145,6 @@ pub fn is_installed(program: &str, places: &Places) -> bool {
 mod tests {
     use super::*;
     use crate::engine::scan::tests::{read, write};
-    use crate::engine::tree::{Found, Kind};
     use crate::preferences::tests::Folder;
     use std::fs;
 
@@ -203,6 +202,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn the_folders_of_the_system_are_told_in_the_view_of_the_disk() {
+        use crate::engine::tree::{Found, Kind};
         let folder = |name: &'static str| Found {
             name: name.as_ref(),
             kind: Kind::Folder,

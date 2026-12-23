@@ -373,6 +373,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("rest_hidden", "Not in the files"),
     ("rest_more", "Files beyond that"),
     ("rest_used", "Used on the disk"),
+    ("rest_left", "{size} left the count"),
+    (
+        "rest_left_text",
+        "It went to the bin or is gone since the analysis. What is in the bin takes its space until the bin is emptied.",
+    ),
     ("rest_found", "Size of the files"),
     ("rest_compressed", "Compression"),
     (

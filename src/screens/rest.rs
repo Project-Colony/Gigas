@@ -70,6 +70,12 @@ fn causes<'a>(
         column![beside_links(look, texts)].push(more).into()
     };
     let mut causes = Vec::new();
+    let left = rest.found.saturating_sub(found);
+    if left > 0 {
+        let title = t_with("rest_left", &[("size", &wording::size(left))]);
+        let see = link(look, t("see_the_bin"), Some(Message::ShowContents));
+        causes.push(cause(&title, t("rest_left_text").into(), Some(see.into())));
+    }
     if rest.compressed {
         causes.push(cause(
             t("rest_compressed"),

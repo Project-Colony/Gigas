@@ -21,11 +21,11 @@ system's bin, and Gigas can put it back.
 > tests are started by hand. On Linux the program has also been run whole in a
 > sandbox, on a small invented home folder: the analysis, a drag to the bin, the
 > question, the move, and putting back, also what another program had thrown
-> away. There the processor drew the window; pictures of the screens were also
+> away, finding a name and reading a folder again. There the processor drew the window; pictures of the screens were also
 > drawn on an NVIDIA card. Not tried yet: a home folder in daily use, the daily
 > timer and its notification on a real session, the window that picks a folder,
-> opening the file manager or the system's bin, a removable disk, moving items on
-> NTFS or exFAT disks.
+> opening the file manager, Steam or the system's bin, a removable disk, moving
+> items on NTFS or exFAT disks.
 
 ![The circle of a home folder, with the .cache folder in orange](assets/screenshots/circle.png)
 
@@ -44,10 +44,28 @@ that has been large for years.
 
 ## What it does
 
-- Reads your home folder, a disk or a folder of your choice on several cores,
-  with live counts and a Cancel button. Symbolic links are never followed. Other
-  disks and btrfs subvolumes inside the folder are listed and read only when you
-  ask. A file with several names (hard links) counts once.
+- Reads your home folder, a disk or a folder of your choice on several cores. The
+  circle grows meanwhile. `Esc` stops: you can look at what was read so far, which
+  is marked as incomplete, cannot go to the bin and is not kept. Symbolic links are
+  never followed. Other disks and btrfs subvolumes inside the folder are listed and
+  read only when you ask. A file with several names (hard links) counts once.
+- Reads one folder again with `Ctrl+R` and leaves the rest of the analysis as it
+  was. When you come back to the window, it looks at the folders on screen: one that
+  is gone is struck through and leaves the totals, one that changed has a small
+  arrow and can be read again. This look sees what came, went or got another name
+  right in these folders, not further down.
+- Finds a name with `/` or `Ctrl+F`. The parts that hold it stay lit, the centre
+  tells how many there are and their size, and `Enter` goes from one to the next.
+  `*` and `?` work; capitals and accents do not matter. Files under 64 KiB are only
+  counted, so they have no name to find.
+- Goes up from an analysis to its disk, with the part that was not analysed, then to
+  all disks. `Alt+Left` and `Alt+Right`, or the side buttons of a mouse, go through
+  the places you have been.
+- Says for a whole disk why the files do not add up to the space that is used:
+  compression, folders that were not read, deleted files that a program keeps open,
+  with its name, and snapshots. For btrfs it gives the space that is not in a block
+  yet. When less than 2% is left and the metadata blocks are more than 80% full, it
+  explains why programs may get "no space left" early and shows a balance command.
 - Keeps the size of every folder of 100 MiB or more after each analysis, and goes
   on keeping it when the folder gets smaller: one analysis a day for 60 days, one
   a week for a year, then one a month.
@@ -78,10 +96,20 @@ that has been large for years.
   a day when it counted, if it held 100 MiB or more then. The same goes for a
   folder that could not be read on one of the two days.
 - Shows the same folder as a sorted list, and the large files by size and age.
-- Knows 14 kinds of caches: cargo builds and registry, `node_modules`, npm, uv,
-  Go, ccache, sccache, paru, yay, thumbnails, and the shaders of Mesa, NVIDIA and
-  Steam. Each one comes with what happens when it goes. Nothing is ticked in
-  advance. A cache you want to keep goes in your own list, below.
+- Knows 16 kinds of caches: cargo builds and registry, `node_modules`, npm, pnpm,
+  pip, uv, Go, ccache, sccache, paru, yay, thumbnails, and the shaders of Mesa,
+  NVIDIA and Steam. Each one comes with its size, its last change, what happens when
+  it goes and how it was recognised. Nothing is ticked in advance, and the circle
+  puts stripes on what can go. A cache you want to keep goes in your own list, below.
+- Offers a cargo build folder as a whole, by profile (`debug`, `release`) or its
+  `incremental` folders alone. In a Git repository, a build folder or a
+  `node_modules` is only offered when Git ignores it and follows no file in it.
+- Shows a command to copy where another program knows better: `uv cache prune`, the
+  Rust versions of rustup except the default one, and on the disk of the system the
+  pacman cache, the journal and the crash reports. Gigas runs none of them.
+- Gives the folders that Steam numbers the names of their games. A Windows prefix is
+  never offered, since it can hold saves, and an installed game has a button that
+  opens Steam's own removal.
 - Sets things aside before anything moves. Drag a part of the circle or a line of
   the list to the bin, or press `Delete`: the bin then shows how many items wait
   and how much they take. A click on it opens that list, where a cross takes an
@@ -116,7 +144,7 @@ that has been large for years.
 
 ![The same folder seven weeks before, with the handle of the chart on that day](assets/screenshots/past.png)
 
-![What can go from .cache: Rust builds, AUR packages and Python packages, with their sizes and what happens when they go](assets/screenshots/what-can-go.png)
+![What can go in a home folder: Rust builds, AUR packages and the shaders of Steam, with their sizes and what happens when they go. The circle puts stripes on them](assets/screenshots/what-can-go.png)
 
 A small lock marks what never goes to the bin, and the text next to the circle
 says why. Some folders are locked with everything in them: the Colony folders,
@@ -138,7 +166,8 @@ damaged, nothing goes to the bin until you confirm that list.
   and the space freed is given as "at most".
 - The window needs Vulkan, Metal or DirectX 12. Without one of them the processor
   draws it, never OpenGL, where iced cannot draw the circle. `WGPU_BACKEND`
-  replaces this choice.
+  replaces this choice. Preferences, General, Drawing always uses the processor,
+  for a graphics card that leaves the window empty.
 - On Windows, put items back from the Recycle Bin. Gigas can do it on Linux and
   macOS.
 - An item in a folder that is mounted at a second place (a bind mount) does not
@@ -146,6 +175,9 @@ damaged, nothing goes to the bin until you confirm that list.
 - Only Linux can tell which program uses a folder, and only for your own
   programs: those of root or of another user, such as Docker, are not seen.
   Elsewhere Gigas checks the locks of cargo.
+- Only the administrator can read the compressed size of a file on btrfs, or list
+  its snapshots. Gigas never asks for that password, so it names these causes
+  without their size.
 - What is below a path of more than 4,096 characters on Linux cannot be read. It
   is listed as left out and does not count.
 
@@ -164,6 +196,10 @@ damaged, nothing goes to the bin until you confirm that list.
 | `L`, `F`, `C`, `B` | list or circle, large files, what can go, the bin |
 | `T`, then the arrows | the handle of the chart: go back in time |
 | `F5` | analyse again |
+| `Ctrl+R` | read the chosen folder again, or the one on screen |
+| `/`, `Ctrl+F`, then `Enter`, `Down`, `Up` | find a name, and go from one to the next |
+| `Alt+Left`, `Alt+Right` | the place before, the place after |
+| `Right`, `Left` in the list of what can go | show or hide the parts of a cargo build |
 | `Ctrl+O` | open the chosen folder in the file manager |
 | `Ctrl+,` | Preferences |
 | `Esc` | close or cancel |
@@ -265,7 +301,8 @@ How releases are built, signed and published:
 
 Gigas sends no telemetry, no analytics and no crash reports. It has no
 network code and connects to no server. It asks the `git` of your computer about
-the repositories you want to move, with every download turned off.
+the repositories you want to move and about those with a build folder, with every
+download turned off. The names of games come from Steam's own files on your disk.
 
 | Data | Stored or sent | Where, and why |
 |---|---|---|

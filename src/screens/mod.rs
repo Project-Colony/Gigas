@@ -266,7 +266,8 @@ fn as_designed<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Messag
         let y = 25.0 * zoom + look.px(29.0);
         let mut state = State::new(app, explorer);
         let (state, left) = if explorer.stage == Stage::Circle && plan.circle_fits {
-            let lines = state.beside_circle(look, |bottom| plan.left_of_circle(y + bottom));
+            let lines =
+                state.beside_circle(look, |bottom| plan.left_of_circle(y + bottom, has_links));
             // The bottom line has room as long as the right side is narrow.
             (lines, if has_links { state.links } else { Vec::new() })
         } else {
@@ -275,7 +276,7 @@ fn as_designed<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Messag
             (line.into(), Vec::new())
         };
         layers = layers.push(pin(state).x(margin - link_side).y(y));
-        let actions = actions(app, explorer, look, plan, left);
+        let actions = actions(explorer, look, plan, left);
         // Lower than its place in the plan by the margin of the words.
         layers = layers.push(
             pin(actions)
@@ -310,7 +311,7 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
                 let field = field.map(|finder| find::in_the_centre(finder, look, plan));
                 let circle = stack![circle::of_folder(app, explorer, look, plan)].push(field);
                 let circle = circle.into();
-                let actions = actions(app, explorer, look, plan, Vec::new());
+                let actions = actions(explorer, look, plan, Vec::new());
                 let used = plan.box_height + 2.0 * NARROW_MARGIN + look.px(135.0);
                 let about = Size::new(width, plan.window.height - used);
                 page.push(aligned(boxed(circle).into(), 0.0))
@@ -330,7 +331,7 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
                 } else {
                     Vec::new()
                 };
-                let actions = actions(app, explorer, look, plan, more);
+                let actions = actions(explorer, look, plan, more);
                 let page = page
                     .push(aligned(table, link_side).height(Length::Fill))
                     .push(aligned(actions, link_side));
@@ -495,9 +496,17 @@ impl State {
             let outdated = explorer.outdated().len() as u64;
             if outdated > 0 {
                 let text = wording::count("read_changed", outdated);
-                links.push((text, true, Message::ReadChangedAgain));
+                links.push((text, false, Message::ReadChangedAgain));
             }
             links.push((t("analyse_again").to_string(), false, Message::AnalyseAgain));
+        }
+        if app.finder.is_some() {
+            links.push((t("find_close").to_string(), false, Message::CloseFinder));
+        } else if explorer.travel().is_none() {
+            links.push((t("find").to_string(), false, Message::OpenFinder));
+        }
+        if explorer.rest().is_some() {
+            links.push((t("rest_title").to_string(), false, Message::ShowRest));
         }
         let unread = not_read::count(explorer);
         if unread > 0 {
@@ -505,9 +514,6 @@ impl State {
             // What the user left out is not a problem.
             let is_closed = !explorer.report().scan.unreadable.is_empty();
             links.push((text, is_closed, Message::ShowNotRead));
-        }
-        if explorer.rest().is_some() {
-            links.push((t("rest_title").to_string(), false, Message::ShowRest));
         }
         let is_below = explorer.folder() != explorer.tree().root();
         Self {
@@ -633,7 +639,6 @@ fn folder_name(app: &App, path: &FilePath) -> String {
 
 /// The quiet line at the bottom left, with what had no room at the top.
 fn actions<'a>(
-    app: &App,
     explorer: &Explorer,
     look: &Look,
     plan: &Plan,
@@ -671,14 +676,8 @@ fn actions<'a>(
             link(look, t(key), Some(message)).into()
         }
     });
-    let find = if app.finder.is_some() {
-        (t("find_close"), Message::CloseFinder)
-    } else {
-        (t("find"), Message::OpenFinder)
-    };
-    let find = link(look, find.0, Some(find.1)).into();
     let more = more.into_iter().map(|one| state_link(look, one));
-    links(look, stages.chain([find]).chain(more))
+    links(look, stages.chain(more))
 }
 
 /// Whether the bin is drawn in the corner of the design. Large letters or a low
@@ -863,6 +862,7 @@ fn toast<'a>(look: &Look, notice: &Notice, width: f32) -> Element<'a, Message> {
         let shape = Path::rounded_rectangle(Point::new(1.0, 1.0), size, radius);
         frame.fill(&shape, mix(look.surface, look.accent, 0.1 * status.hover));
         let width = if status.focused { 3.0 } else { 1.5 };
+        crate::ui::press::cover(frame);
         frame.stroke(&shape, Stroke::default().with_color(edge).with_width(width));
     })
     .on_press(Message::DismissNotice)

@@ -220,7 +220,9 @@ impl App {
         let Screen::Ready(explorer) = &self.screen else {
             return Task::none();
         };
-        if self.again.is_some() || self.is_asking() || explorer.is_partial() {
+        // The past stays as it was, and the user stays in it.
+        let is_past = explorer.travel().is_some();
+        if self.again.is_some() || self.is_asking() || explorer.is_partial() || is_past {
             return Task::none();
         }
         self.look_number += 1;
@@ -238,7 +240,7 @@ impl App {
         let Screen::Ready(explorer) = &mut self.screen else {
             return Task::none();
         };
-        if explorer.learn(news) {
+        if explorer.travel().is_none() && explorer.learn(news) {
             self.menu = None;
             self.carried = None;
             return self.follow_waiting();

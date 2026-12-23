@@ -71,7 +71,9 @@ impl Report {
             },
             steam: Steam::of(&scan, places),
             kept: Kept::new(&scan, places),
-            rest: is_whole.then(|| Rest::of(&request)).flatten(),
+            rest: is_whole
+                .then(|| Rest::of(&request, scan.tree.node(scan.tree.root()).size))
+                .flatten(),
             history,
             history_problem,
             request,

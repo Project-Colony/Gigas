@@ -393,6 +393,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("rest_hidden", "Hors des fichiers"),
     ("rest_more", "Fichiers au-delà"),
     ("rest_used", "Utilisé sur le disque"),
+    ("rest_left", "{size} ne comptent plus"),
+    (
+        "rest_left_text",
+        "Mis à la corbeille ou disparus depuis l’analyse. Ce qui est dans la corbeille prend sa place jusqu’à ce qu’elle soit vidée.",
+    ),
     ("rest_found", "Taille des fichiers"),
     ("rest_compressed", "Compression"),
     (

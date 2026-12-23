@@ -279,7 +279,8 @@ fn shots_of_the_circle() {
 
         let mut left = main_screen();
         if let Screen::Ready(explorer) = &mut left.screen {
-            explorer.choose_rank(3);
+            let lines = explorer.lines().to_vec();
+            explorer.choose_rank(&lines, 3);
         }
         still(&left, "chosen-on-the-left");
         let mut inside = main_screen();

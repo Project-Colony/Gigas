@@ -2,7 +2,7 @@
 
 use super::fit::{fit, measure};
 use super::look::{Look, mix};
-use super::press::{Press, Status};
+use super::press::{Press, Status, cover};
 use colony_ui::contrast_on;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
@@ -61,6 +61,7 @@ pub fn whole_detail(look: &Look, sentences: [&str; 2], width: f32) -> String {
 /// The ring that shows where the keyboard is.
 pub fn draw_ring(frame: &mut Frame, look: &Look, background: Color, radius: f32) {
     let size = Size::new(frame.width() - 2.0, frame.height() - 2.0);
+    cover(frame);
     let outline = Path::rounded_rectangle(Point::new(1.0, 1.0), size, border::radius(radius));
     let line = Stroke::default()
         .with_color(look.ring(background))
@@ -155,6 +156,7 @@ pub fn outline<'a, Message: Clone + 'a>(
         let size = Size::new(frame.width() - 2.0, frame.height() - 2.0);
         let path = Path::rounded_rectangle(Point::new(1.0, 1.0), size, border::radius(radius));
         let width = if status.focused { 2.0 } else { 1.5 };
+        cover(frame);
         frame.stroke(&path, Stroke::default().with_color(edge).with_width(width));
     })
     .on_press_maybe(message)
@@ -432,6 +434,7 @@ pub fn bin<'a, Message: Clone + 'a>(
             draw_ring(frame, &look, look.ground, 10.0);
         } else if waiting.is_some() {
             let size = Size::new(frame.width() - 2.0, frame.height() - 2.0);
+            cover(frame);
             let shape = Path::rounded_rectangle(Point::new(1.0, 1.0), size, border::radius(10.0));
             let line = Stroke::default().with_color(look.accent).with_width(1.5);
             frame.stroke(&shape, line);

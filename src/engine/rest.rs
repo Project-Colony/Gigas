@@ -16,6 +16,8 @@ pub struct Rest {
     /// space comes back when it closes them.
     pub held: Vec<Held>,
     pub btrfs: Option<Allocation>,
+    /// The size of the files at the analysis.
+    pub found: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +28,7 @@ pub struct Held {
 
 impl Rest {
     /// `None` when the analysis is not about a whole disk.
-    pub fn of(request: &Request) -> Option<Self> {
+    pub fn of(request: &Request, found: u64) -> Option<Self> {
         let disk = disks::disks()
             .into_iter()
             .find(|disk| disk.root == request.root)?;
@@ -35,6 +37,7 @@ impl Rest {
             compressed: disk.compressed,
             held: held_open(&disk),
             btrfs: allocation(&disk),
+            found,
             root: disk.root,
         })
     }
@@ -137,7 +140,15 @@ mod tests {
         };
         let before = of_sleep();
         std::fs::remove_file(&path).unwrap();
-        let after = of_sleep();
+        // For a moment, what another test starts is a copy of this program with the
+        // same open files, and may be the first one to be seen.
+        let start = std::time::Instant::now();
+        let after = loop {
+            let found = of_sleep();
+            if found.is_some() || start.elapsed().as_secs() > 10 {
+                break found;
+            }
+        };
         program.kill().unwrap();
         program.wait().unwrap();
         assert_eq!(before, None, "it still has its name");
