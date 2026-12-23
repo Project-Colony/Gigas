@@ -28,8 +28,8 @@ use crate::engine::tree::NodeId;
 use crate::i18n::{t, t_with};
 use crate::ui::carry::Carry;
 use crate::ui::controls::{
-    self, LINK_SIDE, beside_links, bold, lines_of_links, link, link_height, link_in, links,
-    links_width, one_line, words,
+    self, LINK_GAP, LINK_SIDE, beside_links, bold, lines_of_links, link, link_height, link_in,
+    links, links_width, one_line, words,
 };
 use crate::ui::fit::{fit, measure};
 use crate::ui::look::mix;
@@ -336,39 +336,39 @@ fn below_circle<'a>(
     explorer: &Explorer,
     look: &Look,
     plan: &Plan,
-    mut rest: Vec<(String, bool, Message)>,
+    rest: Vec<(String, bool, Message)>,
 ) -> (Element<'a, Message>, f32) {
     let line = link_height(look);
     let last = link_line(look, plan.actions);
-    // The first ones wait the longest for a place, and they matter less.
+    let mut rest: Vec<_> = rest.into_iter().enumerate().collect();
+    // A warning first, then the longest: they need the last line.
+    rest.sort_by_key(|(_, (text, warns, _))| (!warns, std::cmp::Reverse(text.chars().count())));
     let mut lines = Vec::new();
     while !rest.is_empty() {
         let up = line * lines.len() as f32;
-        let room = plan.left_of_circle(last.start() - up..=last.end() - up, true);
-        let own = if lines.is_empty() {
-            views_width(look) + look.px(10.0)
-        } else {
-            0.0
-        };
-        let mut taken: Vec<(String, bool, Message)> = Vec::new();
-        while let Some(next) = rest.pop() {
-            let labels: Vec<_> = taken.iter().chain([&next]).map(|one| &*one.0).collect();
-            let fits = own + links_width(look, &labels) <= room;
-            if fits {
-                taken.insert(0, next);
-            } else if !lines.is_empty() && taken.is_empty() {
-                // Higher up there is even less.
-                let (text, warns, message) = next;
-                let size = look.px(12.0).round();
-                let room = room - 2.0 * look.px(LINK_SIDE);
-                let text = fit(&text, look.typo.regular, size, room, 1);
-                taken.push((text, warns, message));
-            } else {
-                rest.push(next);
-                break;
-            }
+        let mut room = plan.left_of_circle(last.start() - up..=last.end() - up, true);
+        if lines.is_empty() {
+            room -= views_width(look) + look.px(LINK_GAP);
         }
-        lines.push(taken);
+        let fits = |(_, (text, ..)): &mut (usize, (String, bool, Message))| {
+            let own = links_width(look, &[text]);
+            let has_room = own <= room;
+            if has_room {
+                room -= own + look.px(LINK_GAP);
+            }
+            has_room
+        };
+        let mut taken: Vec<_> = rest.extract_if(.., fits).collect();
+        if taken.is_empty() && !lines.is_empty() {
+            // Higher up there is even less.
+            let (rank, (text, warns, message)) = rest.remove(0);
+            let size = look.px(12.0).round();
+            let room = room - 2.0 * look.px(LINK_SIDE);
+            let text = fit(&text, look.typo.regular, size, room, 1);
+            taken.push((rank, (text, warns, message)));
+        }
+        taken.sort_by_key(|(rank, _)| *rank);
+        lines.push(taken.into_iter().map(|(_, link)| link).collect::<Vec<_>>());
     }
     let mut lines = lines.into_iter();
     let first = actions(explorer, look, plan, lines.next().unwrap_or_default());

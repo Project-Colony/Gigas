@@ -4,7 +4,7 @@
 use super::look::Look;
 use super::ring;
 use crate::i18n::t;
-use crate::ui::controls::{link_height, links_width};
+use crate::ui::controls::{LINK_GAP, link_height, links_width};
 use crate::wording;
 use iced::{Point, Rectangle, Size};
 use std::ops::RangeInclusive;
@@ -88,16 +88,18 @@ impl Plan {
         };
         let views = views_width(look);
         let lines = link_line(look, actions);
-        // The line above them is for a warning about the analysis.
+        // A warning about the analysis goes after them, or on a line above. Next to a
+        // list, there is none.
+        let warning = links_width(look, &[&wording::count("closed_folders", 1)]);
         let up = link_height(look);
-        let warning = links_width(look, &[&wording::count("closed_folders", 99)]);
         let above_them = lines.start() - up..=lines.end() - up;
         let has_room = |unit: f32| {
-            let radius = ring::OUTERMOST * unit;
-            let taken = margin + LEADER_GAP * unit;
+            let radius = (ring::OUTERMOST + LEADER_GAP) * unit;
             let room =
-                |lines: &RangeInclusive<f32>| left_of(circle(unit), radius, lines.clone()) - taken;
-            room(&lines) >= views && room(&above_them) >= warning
+                |lines: &RangeInclusive<f32>| left_of(circle(unit), radius, side_x, lines) - margin;
+            let both = views + look.px(LINK_GAP) + warning;
+            room(&lines) >= views
+                && (wide_side || room(&lines) >= both || room(&above_them) >= warning)
         };
         let mut unit = width.min(height) / (2.0 * ring::OUTERMOST);
         while unit >= LEAST_UNIT && !has_room(unit) {
@@ -148,21 +150,21 @@ impl Plan {
     }
 
     /// The width that is free between the border and the circle, in the whole height
-    /// of `lines`. `has_leader`: the line to the explanation can go around the circle
-    /// there.
+    /// of `lines`, or up to the right side below the circle. `has_leader`: the line to
+    /// the explanation can go around the circle there.
     pub fn left_of_circle(&self, lines: RangeInclusive<f32>, has_leader: bool) -> f32 {
-        let radius = ring::OUTERMOST * self.unit;
-        let around = if has_leader {
-            LEADER_GAP * self.unit
-        } else {
-            0.0
-        };
-        (left_of(self.circle, radius, lines) - self.actions.x - around).max(0.0)
+        let around = if has_leader { LEADER_GAP } else { 0.0 };
+        let radius = (ring::OUTERMOST + around) * self.unit;
+        (left_of(self.circle, radius, self.side.x, &lines) - self.actions.x).max(0.0)
     }
 }
 
-/// Where the circle begins, less a gap, in the whole height of `lines`.
-fn left_of(circle: Point, radius: f32, lines: RangeInclusive<f32>) -> f32 {
+/// Where the circle begins, less a gap, in the whole height of `lines`. Below it, that
+/// is where the right side begins.
+fn left_of(circle: Point, radius: f32, side_x: f32, lines: &RangeInclusive<f32>) -> f32 {
+    if *lines.start() >= circle.y + radius {
+        return side_x - 10.0;
+    }
     let far = circle.y.clamp(*lines.start(), *lines.end()) - circle.y;
     let half = (radius * radius - far * far).max(0.0).sqrt();
     circle.x - half - 10.0
@@ -198,6 +200,22 @@ mod tests {
             assert_eq!(plan.circle, Point::new(430.0, 290.0));
             assert_eq!(plan.unit, 1.0);
             assert_eq!(plan.side.x, 784.0);
+        });
+    }
+
+    /// The links below it take their room from the circle, and never all of it.
+    #[test]
+    fn the_circle_stays_with_the_largest_text() {
+        with_globals(|| {
+            set_font_size(FontSize::Large);
+            set_text_size(TextSize::XLarge);
+            for locale in [crate::i18n::Locale::Fr, crate::i18n::Locale::En] {
+                crate::i18n::set_locale(locale);
+                for wide_side in [false, true] {
+                    let plan = plan(1160.0, 560.0, wide_side);
+                    assert!(plan.unit > 0.8, "{locale:?} {wide_side}: {}", plan.unit);
+                }
+            }
         });
     }
 

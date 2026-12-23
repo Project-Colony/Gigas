@@ -622,7 +622,8 @@ pub fn lines_of_links(look: &Look, labels: &[&str], width: f32) -> u8 {
     lines
 }
 
-const LINK_GAP: f32 = 10.0;
+/// Between two links of a line.
+pub const LINK_GAP: f32 = 10.0;
 
 /// Links side by side, on a second line when they do not fit.
 pub fn links<'a, Message: 'a>(
