@@ -204,7 +204,15 @@ fn of_same_length(
     let mut seen = HashSet::new();
     let mut lengths: HashMap<u64, Vec<Seen>> = HashMap::new();
     let mut count = 0;
-    let folders = wanted.folders.iter().filter_map(|path| tree.find(path));
+    // One inside another would give the same file twice, as its own twin.
+    let all = &wanted.folders;
+    let is_alone = |path: &&PathBuf| {
+        let mut others = all.iter().filter(|other| other != path);
+        !others.any(|other| path.starts_with(other))
+    };
+    let folders = all.iter().filter(is_alone);
+    let folders: HashSet<_> = folders.filter_map(|path| tree.find(path)).collect();
+    let folders = folders.into_iter();
     for (index, node) in folders.flat_map(|folder| tree.below(folder)).enumerate() {
         if index.is_multiple_of(1024) {
             if stopped.load(Ordering::Relaxed) {

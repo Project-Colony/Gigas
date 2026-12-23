@@ -47,7 +47,9 @@ impl Original {
         let is_apart = copy
             .symlink_metadata()
             .is_ok_and(|data| data.is_file() && Stamp::of(&data).identity != self.identity());
-        if self.stamp.holds(&self.path) && (is_apart || !cfg!(unix)) {
+        // Windows gives no number to tell them apart.
+        let is_apart = copy != self.path && (is_apart || !cfg!(unix));
+        if is_apart && self.stamp.holds(&self.path) {
             Ok(())
         } else {
             Err(Refusal::NoOriginal(self.path.clone()))

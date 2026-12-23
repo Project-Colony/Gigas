@@ -1001,6 +1001,18 @@ fn a_copy_stays_when_the_other_file_is_not_the_same_any_more() {
     refused(Refusal::NoOriginal);
 }
 
+/// The worst mistake would be to throw the only file away as its own copy.
+#[test]
+fn a_file_is_no_copy_of_itself() {
+    let home = Home::new("bin-own-copy", &[]);
+    let copy = a_copy(&home);
+    let own = home.pick("Documents/film", None);
+    let own = own.in_place_of(copy.copy_of.unwrap());
+    let refused = Err(Refusal::NoOriginal(home.path("Documents/film")));
+    assert_eq!(home.put_in_bin(&own), refused);
+    assert!(home.path("Documents/film").exists());
+}
+
 /// The kept file, or the folder around it, waits next to the bin too.
 #[test]
 fn of_the_same_files_one_always_stays() {
