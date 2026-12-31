@@ -452,27 +452,39 @@ fn enter_starts_with_the_home_folder_and_a_dead_analysis_says_so() {
 #[test]
 fn the_window_answers_to_the_mouse() {
     with_globals(|| {
-        let mut app = demo();
+        let app = demo();
+        let look = Look::current(app.window);
+        let plan = Plan::new(app.window, &look);
+        let place = |app: &App, path: &str| screens::place_of(app, view(app), node(app, path));
         // Documents, in the first ring, then in it.
-        let documents = Point::new(441.0, 430.0);
+        let mut app = app;
+        let documents = place(&app, "Documents");
         click(&mut app, documents);
         assert_eq!(chosen_name(view(&app)), "Documents");
         click(&mut app, documents);
         assert_eq!(view(&app).folder(), node(&app, "Documents"));
-        click(&mut app, Point::new(430.0, 290.0));
+        click(&mut app, plan.circle);
         assert_eq!(view(&app).folder(), view(&app).tree().root());
 
-        // The button of the design, when its folder is chosen.
-        click(&mut app, Point::new(549.0, 220.0));
+        // The button of the page, when its folder is chosen.
+        let cache = place(&app, ".cache");
+        click(&mut app, cache);
         assert_eq!(chosen_name(view(&app)), ".cache");
-        click(&mut app, Point::new(909.0, 380.0));
+        let mut live = super::live::Live::new(app);
+        let button = super::layout_tests::texts(&mut live)
+            .into_iter()
+            .find(|(text, _)| text == t("see_what_can_go"))
+            .map(|(_, bounds)| bounds.center());
+        let mut app = live.app;
+        click(&mut app, button.expect("the button of the page"));
         assert!(matches!(app.side, Side::Caches(_)));
         send(&mut app, Message::CloseSide);
 
-        click(&mut app, Point::new(1030.0, 480.0));
+        let bin = Point::new(plan.corners.bin.x, plan.corners.bin.y + 85.0 * plan.corners.bin_size);
+        click(&mut app, bin);
         assert!(matches!(app.side, Side::Bin(_)));
         send(&mut app, Message::CloseSide);
-        click(&mut app, Point::new(60.0, 40.0));
+        click(&mut app, Point::new(plan.top.name.x + 20.0, plan.top.name.y));
         assert!(app.preferences_open);
     });
 }
@@ -679,9 +691,20 @@ mod by_hand {
     use iced::mouse::Button;
     use std::time::{Duration, Instant};
 
-    /// The bin in the corner of the design.
-    const BIN: Point = Point::new(1030.0, 480.0);
     const LONG_AGO: Duration = Duration::from_secs(2);
+
+    /// The middle of the bin in its corner.
+    fn bin(live: &Live) -> Point {
+        let look = Look::current(live.app.window);
+        let corners = Plan::new(screens::page_size(&live.app), &look).corners;
+        Point::new(corners.bin.x, corners.bin.y + 85.0 * corners.bin_size)
+    }
+
+    /// The centre of the circle.
+    fn centre(live: &Live) -> Point {
+        let look = Look::current(live.app.window);
+        Plan::new(screens::page_size(&live.app), &look).circle
+    }
 
     fn place(live: &Live, path: &str) -> Point {
         let node = node(&live.app, path);
@@ -734,13 +757,13 @@ mod by_hand {
             assert_eq!(live.app.carried, None);
             assert!(live.app.waiting.items().is_empty(), "away from the bin");
 
-            live.drag(games, BIN);
+            live.drag(games, bin(&live));
             live.key(Named::Escape, Modifiers::empty());
             assert_eq!(live.app.carried, None);
             live.release(Button::Left);
             assert!(live.app.waiting.items().is_empty(), "Escape takes it back");
 
-            live.drag(games, BIN);
+            live.drag(games, bin(&live));
             live.release(Button::Left);
             assert_eq!(waiting(&live.app), ["Jeux"]);
             assert_eq!(view(&live.app).folder(), node(&live.app, ""));
@@ -748,7 +771,7 @@ mod by_hand {
             assert_eq!(live.app.waiting.gain, size);
 
             // A click on the bin shows it, and the cross takes it out.
-            live.click(BIN);
+            live.click(bin(&live));
             assert!(matches!(live.app.side, Side::Waiting(0)));
             live.key(Named::Delete, Modifiers::empty());
             assert!(waiting(&live.app).is_empty());
@@ -761,7 +784,7 @@ mod by_hand {
         with_globals(|| {
             let mut live = Live::new(demo());
             let cache = place(&live, ".cache");
-            live.drag(cache, BIN);
+            live.drag(cache, bin(&live));
             let carried = live.app.carried.as_ref().unwrap();
             assert!(carried.refusal.is_some());
             live.release(Button::Left);
@@ -769,7 +792,7 @@ mod by_hand {
             let told = live.app.notice.as_ref().unwrap();
             assert_eq!(told.text, t("refusal_base"));
 
-            live.drag(Point::new(430.0, 290.0), BIN);
+            live.drag(centre(&live), bin(&live));
             assert_eq!(live.app.carried, None);
             live.release(Button::Left);
             let root = view(&live.app).tree().root();
@@ -800,14 +823,14 @@ mod by_hand {
                 at
             };
             let top = line(&live, "Documents/Repositories");
-            live.drag(top + iced::Vector::new(0.0, height), BIN);
+            live.drag(top + iced::Vector::new(0.0, height), bin(&live));
             assert_eq!(live.app.carried.as_ref().unwrap().nodes.len(), 2);
             live.release(Button::Left);
             assert_eq!(
                 waiting(&live.app),
                 ["Documents/Photos de famille", "Documents/Factures"]
             );
-            live.drag(top, BIN);
+            live.drag(top, bin(&live));
             live.release(Button::Left);
             assert_eq!(live.app.waiting.items().len(), 3);
         });

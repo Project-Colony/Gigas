@@ -122,7 +122,7 @@ pub fn of_folder<'a>(
         found.map_or(!finder.is_empty(), |found| !found.nodes.is_empty())
     });
     let has_leader =
-        popped.is_some() && matches!(app.side, Side::About) && !plan.narrow && has_name;
+        popped.is_some() && matches!(app.side, Side::About) && plan.page_beside() && has_name;
     let grown = explorer
         .chosen()
         .is_some_and(|chosen| explorer.has_grown(chosen));
@@ -189,10 +189,7 @@ pub fn of_folder<'a>(
 /// The line to the middle of the title and the sentence under it.
 pub fn leader(look: &Look, plan: &Plan, grown: bool) -> Leader {
     Leader {
-        to: Point::new(
-            plan.side.x - 14.0 * look.zoom.min(1.5),
-            plan.side.y + look.px(42.0),
-        ),
+        to: Point::new(plan.side.x - 4.0, plan.side.y + look.px(52.0)),
         grown,
     }
 }

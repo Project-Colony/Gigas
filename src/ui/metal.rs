@@ -538,13 +538,6 @@ pub fn picture(key: impl Hash, paint: impl FnOnce() -> Sheet) -> raster::Handle 
     handle
 }
 
-/// How many pictures were painted and are kept: for the tests of what is painted
-/// again.
-#[cfg(test)]
-pub fn kept_count() -> usize {
-    kept().lock().map_or(0, |kept| kept.pictures.len())
-}
-
 /// Draws a picture over `bounds`.
 pub fn show(renderer: &mut Renderer, handle: &raster::Handle, bounds: Rectangle, opacity: f32) {
     if opacity <= 0.0 {
@@ -559,6 +552,66 @@ pub fn show(renderer: &mut Renderer, handle: &raster::Handle, bounds: Rectangle,
         snap: true,
     };
     renderer.draw_image(image, bounds, bounds);
+}
+
+/// Pixels of the screen for one of the window, as the window last told it.
+static SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+/// The window's scale factor: pictures are painted for it, the ground excepted.
+pub fn set_scale(scale: f32) {
+    let scale = if scale.is_finite() { scale.clamp(0.5, 4.0) } else { 1.0 };
+    SCALE.store(scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn scale() -> f32 {
+    f32::from_bits(SCALE.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// A picture at a place of the window, as a widget that fills its parent.
+pub struct Shown {
+    pub handle: raster::Handle,
+    /// From the corner of the parent.
+    pub at: Rectangle,
+    pub opacity: f32,
+}
+
+impl<Message> iced::advanced::Widget<Message, iced::Theme, Renderer> for Shown {
+    fn size(&self) -> Size<iced::Length> {
+        Size::new(iced::Length::Fill, iced::Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut iced::advanced::widget::Tree,
+        _renderer: &Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        iced::advanced::layout::atomic(limits, iced::Length::Fill, iced::Length::Fill)
+    }
+
+    fn draw(
+        &self,
+        _tree: &iced::advanced::widget::Tree,
+        renderer: &mut Renderer,
+        _theme: &iced::Theme,
+        _style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        _cursor: iced::advanced::mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        let origin = layout.bounds().position();
+        let at = Rectangle::new(
+            Point::new(origin.x + self.at.x, origin.y + self.at.y),
+            self.at.size(),
+        );
+        show(renderer, &self.handle, at, self.opacity);
+    }
+}
+
+impl<'a, Message: 'a> From<Shown> for iced::Element<'a, Message> {
+    fn from(shown: Shown) -> Self {
+        Self::new(shown)
+    }
 }
 
 /// Lengths are kept to the quarter of a pixel in the keys of pictures.

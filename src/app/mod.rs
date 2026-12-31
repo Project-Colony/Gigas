@@ -8,6 +8,8 @@ pub mod basket;
 mod bin;
 #[cfg(test)]
 mod bin_tests;
+#[cfg(test)]
+mod cadran_tests;
 pub mod copies;
 #[cfg(test)]
 mod copies_tests;
@@ -76,6 +78,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use time::{Daily, TimerAnswer, TimerWork};
 use views::{View, Views};
+pub use views::PATH_FIELD;
 use waiting::Waiting;
 
 /// The names of the lists that the arrows scroll.
@@ -131,6 +134,10 @@ pub struct App {
     /// Tells the late answers of a look at the disk apart.
     look_number: u64,
     pub finder: Option<Finder>,
+    /// The path at the top while it is written in.
+    pub path_typed: Option<String>,
+    /// The choice of what to look at is open.
+    pub choosing: bool,
     pub side: Side,
     /// What the user put next to the bin. Nothing of it has moved.
     pub waiting: Waiting,
@@ -251,6 +258,8 @@ pub enum Message {
     ListIsComplete,
 
     Resized(Size),
+    /// Pixels of the screen for one of the window.
+    Rescaled(f32),
     Key(keyboard::Event),
     /// Escape, while a name was being written.
     EscapeFromField,
@@ -295,6 +304,14 @@ pub enum Message {
     GoDown,
     /// Back to the analysis of another place.
     GoToOther,
+    /// Up to the disk around the analysis, from any folder of it.
+    UpToDisk,
+    /// The path at the top becomes a field (Ctrl+L), is written in, and is gone to.
+    EditPath,
+    TypePath(String),
+    GoToPath,
+    /// Opens or closes the choice of what to look at: the home folder, a disk, a folder.
+    ChooseWhere(bool),
 
     OpenFinder,
     CloseFinder,
@@ -458,6 +475,9 @@ impl App {
                 Message::DisksListed,
             ),
             app.read_bin(),
+            window::latest()
+                .and_then(window::scale_factor)
+                .map(Message::Rescaled),
         ]);
         (app, start)
     }
@@ -491,6 +511,8 @@ impl App {
             again: None,
             look_number: 0,
             finder: None,
+            path_typed: None,
+            choosing: false,
             side: Side::About,
             waiting: Waiting::default(),
             bin: Contents::default(),
@@ -534,7 +556,7 @@ impl App {
     /// The parts that are drawn depend on the size of the circle.
     fn fit_circle(&mut self) {
         let look = Look::current(self.window);
-        let plan = Plan::new(self.window, &look, false);
+        let plan = Plan::new(self.window, &look);
         if let Screen::Ready(explorer) = &mut self.screen {
             explorer.draw_from(ring::thinnest(plan.unit));
         }
@@ -610,8 +632,12 @@ impl App {
                 // It would be somewhere else.
                 self.menu = None;
             }
+            Message::Rescaled(scale) => crate::ui::metal::set_scale(scale),
             Message::Key(event) => return self.key(event),
             Message::EscapeFromField => {
+                if self.path_typed.take().is_some() {
+                    return Task::none();
+                }
                 if self.finder.is_some() && !self.preferences_open {
                     self.close_finder();
                     return self.follow_table();
@@ -645,8 +671,20 @@ impl App {
                 return self.follow_table();
             }
             Message::GoToOther => {
+                self.choosing = false;
                 self.go_to_other();
                 return Task::batch([self.follow_table(), self.look_at_the_disk()]);
+            }
+            Message::UpToDisk => {
+                self.explore(|explorer| explorer.visit(explorer.tree().root()));
+                return self.go_up_from_the_top();
+            }
+            Message::EditPath => return self.edit_path(),
+            Message::TypePath(typed) => self.path_typed = Some(typed),
+            Message::GoToPath => return self.go_to_path(),
+            Message::ChooseWhere(open) => {
+                self.choosing = open && !self.is_asking();
+                self.menu = None;
             }
 
             Message::ReadAgain(folders) => return self.read_again(folders, Told::Difference),
@@ -667,14 +705,20 @@ impl App {
             Message::TypeToFind(typed) => return self.type_name_to_find(typed),
             Message::Found(number, found) => self.found(number, found),
             Message::FindNext(step) => return self.find_next(step),
-            Message::PickFolder => return pick_folder(Message::FolderPicked),
+            Message::PickFolder => {
+                self.choosing = false;
+                return pick_folder(Message::FolderPicked);
+            }
             Message::FolderPicked(Some(folder)) => {
                 let last = folder.clone();
                 self.edit(move |prefs| prefs.last_folder = Some(last.clone()));
                 return self.analyse(Request::folder(folder));
             }
             Message::FolderPicked(None) | Message::EntryPicked(None) => {}
-            Message::Analyse(request) => return self.analyse(request),
+            Message::Analyse(request) => {
+                self.choosing = false;
+                return self.analyse(request);
+            }
             Message::AnalyseAgain => {
                 let request = match &self.screen {
                     Screen::Ready(explorer) => explorer.report().request.clone(),
@@ -716,7 +760,8 @@ impl App {
                 return Task::batch([self.follow_table(), copies]);
             }
             Message::Enter(node) => {
-                self.explore(|explorer| explorer.enter(node));
+                // Down, or up from a crumb of the path.
+                self.explore(|explorer| explorer.visit(node));
                 return self.follow_table();
             }
             Message::Up => {
@@ -954,7 +999,7 @@ impl App {
         )
     }
 
-    fn fail(&mut self, text: String) {
+    pub(super) fn fail(&mut self, text: String) {
         self.number += 1;
         self.notice = Some(Notice {
             number: self.number,
@@ -1437,6 +1482,7 @@ fn heard(event: &Event, status: event::Status) -> Option<Message> {
         Event::Window(window::Event::Opened { size, .. } | window::Event::Resized(size)) => {
             Some(Message::Resized(*size))
         }
+        Event::Window(window::Event::Rescaled(scale)) => Some(Message::Rescaled(*scale)),
         Event::Window(window::Event::Unfocused) => Some(Message::Unfocused),
         Event::Window(window::Event::Focused) => Some(Message::Focused),
         _ => None,

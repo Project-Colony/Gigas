@@ -22,18 +22,21 @@ use iced::alignment::Vertical;
 use iced::widget::{column, container, rich_text, row, space, span, text};
 use iced::{Element, Length, Size};
 
+/// The explanation of the chosen part. `in_foot`: its commands go to the foot of the
+/// page, and come back with it.
 pub fn view<'a>(
     app: &'a App,
     explorer: &'a Explorer,
     look: &Look,
     size: Size,
-) -> Element<'a, Message> {
-    let content = match explorer.about() {
-        _ if let Some(finding) = find::instead(app, look) => beside_links(look, finding),
-        Some(about) => chosen(app, explorer, about, look, size),
-        None => empty(explorer, look),
+    in_foot: bool,
+) -> (Element<'a, Message>, Vec<(String, Message)>) {
+    let (content, foot) = match explorer.about() {
+        _ if let Some(finding) = find::instead(app, look) => (beside_links(look, finding), Vec::new()),
+        Some(about) => chosen(app, explorer, about, look, size, in_foot),
+        None => (empty(explorer, look), Vec::new()),
     };
-    scroll(look, content).height(Length::Fill).into()
+    (scroll(look, content).height(Length::Fill).into(), foot)
 }
 
 /// Nothing to choose: an empty folder, or no file for the filters.
@@ -86,7 +89,8 @@ fn chosen<'a>(
     about: &'a About,
     look: &Look,
     Size { width, height }: Size,
-) -> Element<'a, Message> {
+    in_foot: bool,
+) -> (Element<'a, Message>, Vec<(String, Message)>) {
     let is_past = explorer.travel().is_some();
     let now = today(app, explorer, about, look, width);
     let color = if about.grown && !is_past {
@@ -117,6 +121,11 @@ fn chosen<'a>(
             None => 0.0,
         };
         let labels: Vec<_> = texts.links.iter().map(|(label, _)| &**label).collect();
+        let link_lines = if in_foot {
+            0.0
+        } else {
+            27.0 * f32::from(lines_of_links(look, &labels, width))
+        };
         24.0 * paragraph
             + note
             + if texts.button.is_some() {
@@ -124,7 +133,7 @@ fn chosen<'a>(
             } else {
                 14.0
             }
-            + 27.0 * f32::from(lines_of_links(look, &labels, width))
+            + link_lines
     };
     let question_height = if is_asked {
         high(&why_every_day(app, explorer), 12.0, width) + 83.0
@@ -212,8 +221,12 @@ fn chosen<'a>(
         content = content.push(space().height(look.px(14.0)));
     }
 
-    let links_below = texts
-        .links
+    let (foot, inline) = if in_foot {
+        (texts.links, Vec::new())
+    } else {
+        (Vec::new(), texts.links)
+    };
+    let links_below = inline
         .into_iter()
         .map(|(label, message)| link(look, label, Some(message)).into());
     let head = column![
@@ -221,7 +234,7 @@ fn chosen<'a>(
         space().height(look.px(6.0)),
         words(look, texts.sentence, 16.0, color)
     ];
-    column![
+    let content = column![
         beside_links(look, head),
         behind,
         beside_links(look, content),
@@ -233,7 +246,8 @@ fn chosen<'a>(
         beside_links(look, question)
     }))
     .push(space().height(look.px(end)))
-    .into()
+    .into();
+    (content, foot)
 }
 
 /// The free lines between the parts of the call-out, in pixels of the design.

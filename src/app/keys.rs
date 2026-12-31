@@ -60,6 +60,7 @@ impl App {
             return match key.as_ref() {
                 Key::Character("o" | "O") => self.open_chosen(),
                 Key::Character("f" | "F") => self.act(Message::OpenFinder),
+                Key::Character("l" | "L") => self.act(Message::EditPath),
                 Key::Character("r" | "R") => self.act(Message::ReadPartAgain),
                 // A question is answered first, and a name is being written.
                 Key::Character("z" | "Z") if !self.is_asking() || self.basket_is_over() => {
@@ -110,6 +111,11 @@ impl App {
             Message::Drop(false)
         } else if self.menu.is_some() {
             Message::CloseMenu
+        } else if self.choosing {
+            Message::ChooseWhere(false)
+        } else if self.path_typed.is_some() {
+            self.path_typed = None;
+            return Task::none();
         } else if self.notice.is_some() {
             Message::DismissNotice
         } else if self.preferences_open {
@@ -179,7 +185,7 @@ impl App {
     /// has no room.
     pub(super) fn home_stage(&self) -> Stage {
         let look = Look::current(self.window);
-        if Plan::new(screens::page_size(self), &look, false).circle_fits {
+        if Plan::new(screens::page_size(self), &look).circle_fits {
             Stage::Circle
         } else {
             Stage::List
@@ -386,7 +392,7 @@ impl App {
         *line = next.min(last);
         let line = *line;
         let look = Look::current(self.window);
-        let width = Plan::new(screens::page_size(self), &look, true).side.width;
+        let width = screens::content_width(self);
         let heights = match (&self.side, &self.screen) {
             (Side::Caches(_), Screen::Ready(explorer)) => {
                 screens::caches::heights(self, explorer, &look, width)

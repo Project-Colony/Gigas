@@ -195,7 +195,9 @@ mod tests {
                 set_locale(locale);
                 for window in [Size::new(1160.0, 560.0), Size::new(400.0, 640.0)] {
                     let look = Look::current(window);
-                    let width = crate::ui::Plan::new(window, &look, true).side.width;
+                    let mut app_in = demo::app();
+                    app_in.window = window;
+                    let width = crate::screens::content_width(&app_in);
                     let line = |item, button: f32| {
                         about(&app, &look, item, width - look.px(12.0 + 14.0 + button))
                     };

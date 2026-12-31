@@ -69,6 +69,26 @@ impl Live {
         self.send_all(&[event])
     }
 
+    /// The messages of an event, without giving them to the program.
+    pub fn heard(&mut self, event: Event) -> Vec<super::Message> {
+        let mut interface = UserInterface::build(
+            self.app.view(),
+            self.app.window,
+            std::mem::take(&mut self.cache),
+            &mut self.renderer,
+        );
+        let mut messages = Vec::new();
+        let _ = interface.update(
+            &[event],
+            self.cursor,
+            &mut self.renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
+        self.cache = interface.into_cache();
+        messages
+    }
+
     /// The same for events that came together, as they do after a moment without an
     /// answer.
     pub fn send_all(&mut self, events: &[Event]) -> window::RedrawRequest {

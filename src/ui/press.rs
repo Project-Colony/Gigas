@@ -32,6 +32,24 @@ pub struct Status {
 
 type Paint<'a> = Box<dyn Fn(&mut Frame, Status) + 'a>;
 type AtPoint<'a, Message> = Box<dyn Fn(Point) -> Message + 'a>;
+/// Whether a point, from the corner of the control, is on it.
+type Shape<'a> = Box<dyn Fn(Point) -> bool + 'a>;
+/// Pictures drawn under the rest, in the window's coordinates.
+type Under<'a> = Box<dyn Fn(&mut Renderer, Rectangle, Status) + 'a>;
+
+/// How long the pointer stays over a control before its tip shows.
+const TIP_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The name of a control whose words are not shown, in a small card beside it.
+#[derive(Debug, Clone)]
+pub struct Tip {
+    pub text: String,
+    pub font: iced::Font,
+    pub size: f32,
+    pub ink: iced::Color,
+    pub card: iced::Color,
+    pub edge: iced::Color,
+}
 
 /// How far the pointer goes, button down, before a click becomes a drag.
 pub const DRAG_FROM: f32 = 8.0;
@@ -51,6 +69,9 @@ pub struct Press<'a, Message> {
     align_x: alignment::Horizontal,
     align_y: alignment::Vertical,
     tab_stop: bool,
+    shape: Option<Shape<'a>>,
+    tip: Option<Tip>,
+    under: Option<Under<'a>>,
 }
 
 impl<'a, Message> Press<'a, Message> {
@@ -72,6 +93,40 @@ impl<'a, Message> Press<'a, Message> {
             align_x: alignment::Horizontal::Center,
             align_y: alignment::Vertical::Center,
             tab_stop: true,
+            shape: None,
+            tip: None,
+            under: None,
+        }
+    }
+
+    /// Takes the pointer only where `shape` says, a point given from the corner of
+    /// the control: a tilted key never answers for its neighbour.
+    pub fn shape(mut self, shape: impl Fn(Point) -> bool + 'a) -> Self {
+        self.shape = Some(Box::new(shape));
+        self
+    }
+
+    /// Shows `tip` beside it when the pointer stays over it or the keyboard is on it.
+    pub fn tip(mut self, tip: Tip) -> Self {
+        self.tip = Some(tip);
+        self
+    }
+
+    /// Draws pictures under the drawing and the content, which then go in a layer
+    /// of their own: iced draws pictures after shapes in one layer.
+    pub fn under(mut self, under: impl Fn(&mut Renderer, Rectangle, Status) + 'a) -> Self {
+        self.under = Some(Box::new(under));
+        self
+    }
+
+    /// Whether the pointer is on it.
+    fn is_over(&self, cursor: mouse::Cursor, bounds: Rectangle) -> bool {
+        match cursor.position() {
+            Some(at) if bounds.contains(at) => self
+                .shape
+                .as_ref()
+                .is_none_or(|shape| shape(Point::new(at.x - bounds.x, at.y - bounds.y))),
+            _ => false,
         }
     }
 
@@ -147,6 +202,8 @@ struct State {
     pressed_at: Option<Point>,
     dragged: bool,
     hover: Animation<bool>,
+    /// Since when the pointer is over it.
+    over_since: Option<Instant>,
     now: Option<Instant>,
 }
 
@@ -158,6 +215,7 @@ impl Default for State {
             pressed_at: None,
             dragged: false,
             hover: Animation::new(false).duration(std::time::Duration::from_millis(120)),
+            over_since: None,
             now: None,
         }
     }
@@ -166,9 +224,20 @@ impl Default for State {
 impl State {
     fn set_hover<Message>(&mut self, over: bool, shell: &mut Shell<'_, Message>) {
         if self.hover.value() != over {
-            self.hover.go_mut(over, Instant::now());
+            let now = Instant::now();
+            self.hover.go_mut(over, now);
+            self.over_since = over.then_some(now);
             shell.request_redraw();
+            if over {
+                shell.request_redraw_at(now + TIP_AFTER);
+            }
         }
+    }
+
+    /// Whether the tip is shown.
+    fn shows_tip(&self) -> bool {
+        let long = |since: Instant| self.now.is_some_and(|now| now >= since + TIP_AFTER);
+        self.focus.shows_ring() || self.over_since.is_some_and(long)
     }
 
     fn hover_now(&self) -> f32 {
@@ -277,7 +346,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
             return;
         }
 
-        let over = cursor.is_over(layout.bounds());
+        let over = self.is_over(cursor, layout.bounds());
         match event {
             Event::Window(window::Event::RedrawRequested(now)) => {
                 state.now = Some(*now);
@@ -375,20 +444,31 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
         let state = tree.state.downcast_ref::<State>();
         let status = Status {
             hover: state.hover_now(),
-            pressed: state.pressed && cursor.is_over(bounds),
+            pressed: state.pressed && self.is_over(cursor, bounds),
             focused: state.focus.shows_ring(),
             disabled: self.on_press.is_none(),
         };
-        paint(renderer, bounds, |frame| (self.paint)(frame, status));
-        self.content.as_widget().draw(
-            &tree.children[0],
-            renderer,
-            theme,
-            style,
-            layout.child(0),
-            cursor,
-            viewport,
-        );
+        let rest = |renderer: &mut Renderer| {
+            paint(renderer, bounds, |frame| (self.paint)(frame, status));
+            self.content.as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                layout.child(0),
+                cursor,
+                viewport,
+            );
+        };
+        match &self.under {
+            Some(under) => {
+                under(renderer, bounds, status);
+                // The shadow of a plate goes beyond the control.
+                let around = bounds.expand(24.0);
+                renderer.with_layer(around, rest);
+            }
+            None => rest(renderer),
+        }
     }
 
     fn mouse_interaction(
@@ -399,7 +479,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
         _viewport: &Rectangle,
         _renderer: &Renderer,
     ) -> mouse::Interaction {
-        if self.on_press.is_some() && cursor.is_over(layout.bounds()) {
+        if self.on_press.is_some() && self.is_over(cursor, layout.bounds()) {
             mouse::Interaction::Pointer
         } else {
             mouse::Interaction::None
@@ -414,13 +494,84 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        self.content.as_widget_mut().overlay(
+        let shows = tree.state.downcast_ref::<State>().shows_tip();
+        let bounds = layout.bounds() + translation;
+        let content = self.content.as_widget_mut().overlay(
             &mut tree.children[0],
             layout.child(0),
             renderer,
             viewport,
             translation,
-        )
+        );
+        let tip = self
+            .tip
+            .as_ref()
+            .filter(|_| shows)
+            .map(|tip| overlay::Element::new(Box::new(Card { tip: tip.clone(), beside: bounds })));
+        match (content, tip) {
+            (Some(content), Some(tip)) => Some(overlay::Group::with_children(vec![content, tip]).overlay()),
+            (content, tip) => content.or(tip),
+        }
+    }
+}
+
+/// The card of a tip: beside the control, to its right when there is room.
+struct Card {
+    tip: Tip,
+    beside: Rectangle,
+}
+
+impl<Message> overlay::Overlay<Message, Theme, Renderer> for Card {
+    fn layout(&mut self, _renderer: &Renderer, bounds: Size) -> layout::Node {
+        let words = super::fit::measure(&self.tip.text, self.tip.font, self.tip.size, f32::MAX);
+        let pad = self.tip.size * 0.6;
+        let size = Size::new(words.width.ceil() + 2.0 * pad, words.height.ceil() + pad);
+        let gap = 10.0;
+        let right = self.beside.x + self.beside.width + gap;
+        let x = if right + size.width <= bounds.width {
+            right
+        } else {
+            (self.beside.x - gap - size.width).max(0.0)
+        };
+        let y = (self.beside.center_y() - size.height / 2.0)
+            .clamp(0.0, (bounds.height - size.height).max(0.0));
+        layout::Node::new(size).move_to(Point::new(x, y))
+    }
+
+    fn draw(
+        &self,
+        renderer: &mut Renderer,
+        _theme: &Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+    ) {
+        use iced::advanced::text::{self, Renderer as _};
+        let bounds = layout.bounds();
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds,
+                border: iced::border::rounded(8.0).color(self.tip.edge).width(1.5),
+                ..renderer::Quad::default()
+            },
+            self.tip.card,
+        );
+        renderer.fill_text(
+            text::Text {
+                content: self.tip.text.clone(),
+                bounds: bounds.size(),
+                size: iced::Pixels(self.tip.size),
+                line_height: text::LineHeight::default(),
+                font: self.tip.font,
+                align_x: text::Alignment::Center,
+                align_y: alignment::Vertical::Center,
+                shaping: text::Shaping::Advanced,
+                wrapping: text::Wrapping::None,
+            },
+            bounds.center(),
+            self.tip.ink,
+            bounds,
+        );
     }
 }
 

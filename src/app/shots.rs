@@ -119,7 +119,12 @@ impl<'a> Window<'a> {
     }
 
     /// Draws it, and saves it when the pictures were asked for.
-    fn save(mut self, name: &str) -> Vec<u8> {
+    fn save(self, name: &str) -> Vec<u8> {
+        self.save_at(name, SCALE)
+    }
+
+    /// The same at `scale` pixels for one, as the mock-ups were drawn at 1.
+    fn save_at(mut self, name: &str, scale: f32) -> Vec<u8> {
         self.settle();
         let theme = self.app.theme();
         let style = Style {
@@ -128,11 +133,11 @@ impl<'a> Window<'a> {
         self.interface
             .draw(&mut self.renderer, &theme, &style, self.cursor);
         let size = Size::new(
-            (self.app.window.width * SCALE) as u32,
-            (self.app.window.height * SCALE) as u32,
+            (self.app.window.width * scale) as u32,
+            (self.app.window.height * scale) as u32,
         );
         let ground = theme.palette().background;
-        let pixels = self.renderer.screenshot(size, SCALE, ground);
+        let pixels = self.renderer.screenshot(size, scale, ground);
         if let Some(folder) = std::env::var_os("GIGAS_SHOTS") {
             let file = File::create(PathBuf::from(folder).join(format!("{name}.png"))).unwrap();
             let mut picture = png::Encoder::new(file, size.width, size.height);
@@ -611,6 +616,67 @@ fn shots_of_the_way_to_the_bin_for_all_eyes() {
         still(&waiting(), "english-waiting");
         still(&careful_question(), "english-careful");
         still(&with(waiting(), [Message::ShowBin]), "english-waiting-list");
+    });
+}
+
+/// The window of the design with `.cache` chosen.
+fn cadran_at(width: f32, height: f32) -> App {
+    let mut app = sized(main_screen(), width, height);
+    let cache = node(&app, ".cache");
+    if explorer(&app).chosen() != Some(cache) {
+        drop(app.update(Message::Press(cache)));
+    }
+    app
+}
+
+fn at_one(app: &App, name: &str) -> Vec<u8> {
+    Window::new(app).save_at(name, 1.0)
+}
+
+/// The frames of the cadran at the sizes of its mock-ups, at one pixel for one, to
+/// put next to main.png, half.png and short.png.
+#[test]
+fn shots_of_the_cadran() {
+    with_globals(|| {
+        let main = at_one(&cadran_at(2540.0, 1400.0), "cadran-main");
+        let half = at_one(&cadran_at(1270.0, 1400.0), "cadran-half");
+        let short = at_one(&cadran_at(1270.0, 700.0), "cadran-short");
+        assert!(main != half && half != short);
+        let choosing = with(cadran_at(2540.0, 1400.0), [Message::ChooseWhere(true)]);
+        at_one(&choosing, "cadran-chooser");
+        let list = with(cadran_at(2540.0, 1400.0), [Message::Show(Stage::List)]);
+        at_one(&list, "cadran-list");
+        let mut typed = cadran_at(2540.0, 1400.0);
+        drop(typed.update(Message::EditPath));
+        at_one(&typed, "cadran-path");
+        let mut waits = cadran_at(2540.0, 1400.0);
+        let paru = node(&waits, ".cache/paru");
+        drop(waits.update(Message::SetAside(vec![paru])));
+        drop(waits.update(Message::CloseSide));
+        at_one(&waits, "cadran-waiting");
+        at_one(&sized(main_screen(), 900.0, 700.0), "cadran-narrow");
+        at_one(&sized(app(), 2540.0, 1400.0), "cadran-start");
+        for (family, variant, name) in [
+            ("parchment", "light", "cadran-light-parchment"),
+            ("nord", "dark", "cadran-cold-nord"),
+        ] {
+            let app = change(cadran_at(2540.0, 1400.0), [Change::Theme { family, variant }]);
+            at_one(&app, name);
+        }
+        crate::preferences::Prefs::default().standard.apply();
+        let strong = change(cadran_at(2540.0, 1400.0), [Change::HighContrast(true)]);
+        at_one(&strong, "cadran-high-contrast");
+        crate::preferences::Prefs::default().standard.apply();
+        let large = [
+            Change::FontSize(FontSize::Large),
+            Change::TextSize(TextSize::XLarge),
+        ];
+        at_one(&change(cadran_at(2540.0, 1400.0), large), "cadran-text-168");
+        at_one(&change(cadran_at(1270.0, 700.0), large), "cadran-short-text-168");
+        crate::preferences::Prefs::default().standard.apply();
+        let calm = change(cadran_at(2540.0, 1400.0), [Change::ReduceMotion(true)]);
+        at_one(&calm, "cadran-reduced-motion");
+        crate::preferences::Prefs::default().standard.apply();
     });
 }
 

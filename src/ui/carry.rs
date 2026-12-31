@@ -2,9 +2,9 @@
 //! take it.
 
 use super::circle::draw_lock;
-use super::controls::draw_bin;
 use super::fit::{fit, measure};
 use super::look::{Look, mix};
+use super::metal::{self, BinState};
 use super::press::paint;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Tree, Widget, tree};
@@ -24,8 +24,11 @@ pub struct Carry<'a, Message> {
     pub accept: &'a str,
     /// The bin does not take it.
     pub refuses: Option<&'a str>,
-    /// How full the bin is, from 0 to 1.
-    pub level: f32,
+    /// Where the picture of the bin goes, and its size (1 for 150 by 170 pixels).
+    pub picture: Rectangle,
+    pub bin_size: f32,
+    /// Its window says "empty".
+    pub empty: bool,
     pub on_drop: Box<dyn Fn(bool) -> Message + 'a>,
 }
 
@@ -65,21 +68,23 @@ impl<Message> Carry<'_, Message> {
         };
         frame.stroke(&shape, line);
 
-        let middle = self.bin.center_y();
-        let half = look.px(26.0);
-        let drawing = Point::new(
-            self.bin.x + self.bin.width - look.px(14.0) - half,
-            middle + look.px(4.0),
-        );
-        let lift = if is_over && takes { look.px(5.0) } else { 0.0 };
-        draw_bin(frame, look, drawing, (self.level, None), lift);
         let text = match (self.refuses, is_over) {
             (Some(refusal), _) => refusal,
             (None, true) => self.accept,
             (None, false) => self.invite,
         };
-        let room = self.bin.width - look.px(14.0 * 3.0) - 2.0 * half;
-        let high = self.bin.height - look.px(8.0);
+        // Beside the bin when it stands at the right of a band, under it in its corner.
+        let beside = self.picture.x + self.picture.width > self.bin.x + self.bin.width - 1.0;
+        let room = if beside {
+            self.picture.x - self.bin.x - look.px(14.0)
+        } else {
+            self.bin.width - look.px(16.0)
+        };
+        let high = if beside {
+            self.bin.height - look.px(8.0)
+        } else {
+            (self.bin.y + self.bin.height - (self.picture.y + 290.0 * self.bin_size)).max(look.px(30.0))
+        };
         // A long reason is written smaller rather than cut.
         let small = look.px(11.0).round();
         let size = [13.0, 12.0]
@@ -89,14 +94,25 @@ impl<Message> Carry<'_, Message> {
             .unwrap_or(small);
         let lines = (high / (size * 1.3)).floor().max(1.0) as u8;
         let text = fit(text, look.typo.regular, size, room, lines);
+        let (position, align_x) = if beside {
+            (
+                Point::new(self.picture.x - look.px(8.0), self.bin.center_y()),
+                iced::advanced::text::Alignment::Right,
+            )
+        } else {
+            (
+                Point::new(self.bin.center_x(), self.picture.y + 290.0 * self.bin_size + high / 2.0),
+                iced::advanced::text::Alignment::Center,
+            )
+        };
         frame.fill_text(canvas::Text {
             content: text,
-            position: Point::new(drawing.x - half - look.px(14.0), middle),
+            position,
             max_width: room,
             color: look.heading,
             size: size.into(),
             font: look.typo.regular,
-            align_x: iced::advanced::text::Alignment::Right,
+            align_x,
             align_y: alignment::Vertical::Center,
             shaping: iced::advanced::text::Shaping::Advanced,
             ..canvas::Text::default()
@@ -236,8 +252,23 @@ impl<Message> Widget<Message, Theme, Renderer> for Carry<'_, Message> {
         _viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_ref::<State>();
+        let is_over = self.is_over(state);
+        // Shapes before pictures in one layer: the picture of the bin is over the fill.
+        let open = if is_over && self.refuses.is_none() {
+            BinState::Open
+        } else {
+            BinState::Rest
+        };
+        let look = &self.look;
+        let picture = metal::bin(look.tones, look.strong, self.bin_size, open, self.empty, metal::scale());
+        let origin = layout.bounds().position();
+        let at = Rectangle::new(
+            Point::new(origin.x + self.picture.x, origin.y + self.picture.y),
+            self.picture.size(),
+        );
+        metal::show(renderer, &picture, at, 1.0);
         paint(renderer, layout.bounds(), |frame| {
-            self.draw_target(frame, self.is_over(state));
+            self.draw_target(frame, is_over);
         });
         if let Some(at) = state.at {
             use iced::advanced::Renderer as _;

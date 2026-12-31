@@ -72,6 +72,43 @@ pub fn draw(frame: &mut Frame, name: &str, at: Point, size: f32, width: f32, col
     });
 }
 
+/// An icon as a widget, `size` pixels square, in a row of words.
+pub fn view<'a, Message: 'a>(
+    name: &'static str,
+    size: f32,
+    width: f32,
+    color: Color,
+) -> iced::Element<'a, Message> {
+    iced::widget::Canvas::new(Drawn { name, width, color })
+        .width(size)
+        .height(size)
+        .into()
+}
+
+struct Drawn {
+    name: &'static str,
+    width: f32,
+    color: Color,
+}
+
+impl<Message> iced::widget::canvas::Program<Message> for Drawn {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &(),
+        renderer: &iced::Renderer,
+        _theme: &iced::Theme,
+        bounds: iced::Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> Vec<iced::widget::canvas::Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        let at = Point::new(bounds.width / 2.0, bounds.height / 2.0);
+        draw(&mut frame, self.name, at, bounds.width.min(bounds.height), self.width, self.color);
+        vec![frame.into_geometry()]
+    }
+}
+
 /// Whether there is an icon of that name.
 pub fn has(name: &str) -> bool {
     ICONS.iter().any(|(own, _)| *own == name)

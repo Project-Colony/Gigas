@@ -1262,6 +1262,24 @@ impl Explorer {
         })
     }
 
+    /// What can go in the whole analysis: the second line of the key "Can go".
+    pub fn can_go_in_all(&self) -> u64 {
+        let tree = self.tree();
+        let caches: Vec<NodeId> = self.caches_that_can_go().map(|cache| cache.node).collect();
+        let inside = |node: NodeId| {
+            caches
+                .iter()
+                .any(|cache| *cache == node || tree.ancestors(node).any(|above| above == *cache))
+        };
+        let advice = self.report.advice.iter().map(|advice| advice.node);
+        let advice: Vec<NodeId> = advice.filter(|node| !inside(*node)).collect();
+        caches
+            .iter()
+            .chain(&advice)
+            .map(|node| tree.node(*node).size)
+            .sum()
+    }
+
     /// The parts of the circle that hold what can go, and those that are made of it.
     pub fn what_can_go(&self) -> CanGo {
         let below = self.caches_below;

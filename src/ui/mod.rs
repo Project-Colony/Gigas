@@ -6,6 +6,7 @@ pub mod carry;
 pub mod chart;
 pub mod circle;
 pub mod controls;
+pub mod crown;
 pub mod fit;
 pub mod focus;
 pub mod hear;

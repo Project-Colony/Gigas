@@ -14,7 +14,7 @@ use std::sync::Mutex;
 type Text = (String, Rectangle);
 
 /// Every text of the window, where it is drawn.
-fn texts(live: &mut Live) -> Vec<Text> {
+pub(super) fn texts(live: &mut Live) -> Vec<Text> {
     #[derive(Clone)]
     struct Texts {
         all: Arc<Mutex<Vec<Text>>>,
@@ -86,10 +86,12 @@ fn deep_folder() -> App {
     app
 }
 
-const WIDTHS: [f32; 12] = [
-    806.0, 850.0, 950.0, 1000.0, 1100.0, 1160.0, 1266.0, 1400.0, 1700.0, 1900.0, 2560.0, 3440.0,
+/// With the three windows of the mock-ups: 2540 by 1400, 1270 by 1400, 1270 by 700.
+const WIDTHS: [f32; 14] = [
+    806.0, 850.0, 950.0, 1000.0, 1100.0, 1160.0, 1266.0, 1270.0, 1400.0, 1700.0, 1900.0, 2540.0,
+    2560.0, 3440.0,
 ];
-const HEIGHTS: [f32; 7] = [340.0, 420.0, 525.0, 560.0, 700.0, 1050.0, 1440.0];
+const HEIGHTS: [f32; 8] = [340.0, 420.0, 525.0, 560.0, 700.0, 1050.0, 1400.0, 1440.0];
 
 fn in_every_window(mut check: impl FnMut(&str, &mut Live)) {
     let large = [
@@ -130,13 +132,15 @@ fn nothing_is_written_on_the_circle() {
     in_every_window(|name, live| {
         send(&mut live.app, Message::Show(Stage::Circle));
         let look = Look::current(live.app.window);
-        let plan = Plan::new(live.app.window, &look, false);
+        let plan = Plan::new(live.app.window, &look);
         if plan.narrow || !plan.circle_fits {
             return;
         }
         let texts = texts(live);
-        let warning = wording::count("closed_folders", 1);
-        let warning = texts.iter().any(|(text, _)| *text == warning);
+        // In full, or short on the button of a short window.
+        let long = wording::count("closed_folders", 1);
+        let short = wording::count("unreadable_short", 1);
+        let warning = texts.iter().any(|(text, _)| *text == long || *text == short);
         assert!(warning, "{name}: the folder that was not read is told");
         assert_eq!(overlap(&texts), None, "{name}");
         let radius = ring::OUTERMOST * plan.unit;
@@ -165,14 +169,13 @@ fn nothing_is_written_over_the_list() {
             Some(Message::ShowNotRead),
         ] {
             let name = format!("{name} {side:?}");
-            let about = side.is_none();
             send(&mut live.app, Message::CloseSide);
             if let Some(side) = side {
                 send(&mut live.app, side);
             }
             let texts = texts(live);
             assert_eq!(overlap(&texts), None, "{name}");
-            let plan = Plan::new(live.app.window, &Look::current(live.app.window), !about);
+            let plan = Plan::new(live.app.window, &Look::current(live.app.window));
             if !plan.narrow {
                 let up = texts.iter().any(|(text, _)| text == t("go_up"));
                 assert!(up, "{name}: the list is there");

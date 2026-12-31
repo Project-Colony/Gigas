@@ -69,7 +69,7 @@ pub fn circle<'a>(
             }
         })
         .collect();
-    let has_leader = chosen.is_some() && !plan.narrow;
+    let has_leader = chosen.is_some() && plan.page_beside();
     let path = explorer.tree().path(explorer.folder());
     Circle {
         look: *look,

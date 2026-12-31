@@ -96,7 +96,10 @@ fn the_handle_goes_back_in_time_and_escape_returns() {
 
         // Nothing can be chosen there, whatever is pressed.
         let chosen = view(&live.app).chosen();
-        live.click(Point::new(300.0, 350.0));
+        let look = Look::current(live.app.window);
+        let plan = Plan::new(live.app.window, &look);
+        let on_a_part = Point::new(plan.circle.x - 0.5 * plan.radius, plan.circle.y + 0.2 * plan.radius);
+        live.click(on_a_part);
         live.key(Named::Delete, Modifiers::empty());
         live.key(Named::Enter, Modifiers::empty());
         letter(&mut live.app, "3", Code::Digit3);
@@ -115,7 +118,7 @@ fn the_handle_goes_back_in_time_and_escape_returns() {
         assert_eq!(column(&live.app), None);
         // The centre goes back too.
         live.click(at(0.1));
-        live.click(Point::new(430.0, 290.0));
+        live.click(plan.circle);
         assert_eq!(column(&live.app), None);
         assert!(matches!(live.app.screen, Screen::Ready(_)));
     });
@@ -198,8 +201,9 @@ fn the_handle_is_there_in_every_window() {
                     let explained = crate::screens::has_explanation(&app, view(&app));
                     let name = format!("{width}x{height} {changes:?} past: {travels}");
                     if !explained {
-                        // Only with the largest text, where a link is there.
-                        assert!(changes.len() > 1 && width < 1000, "{name}");
+                        // One column, without room for the explanation: a link is there.
+                        let look = Look::current(app.window);
+                        assert!(Plan::new(app.window, &look).narrow, "{name}");
                         let label = if travels {
                             "compare_with_day"
                         } else {
