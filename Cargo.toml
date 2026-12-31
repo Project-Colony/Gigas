@@ -9,7 +9,9 @@ repository = "https://github.com/Project-Colony/Gigas"
 
 [dependencies]
 # advanced and canvas: the circle, the chart and the controls of src/ui.
-iced = { version = "0.14.0", features = ["advanced", "canvas"] }
+# image-without-codecs: the metal of src/ui/metal.rs, painted on the processor
+# and shown as raster pictures by both renderers. No file format is read.
+iced = { version = "0.14.0", features = ["advanced", "canvas", "image-without-codecs"] }
 # Tells the files that have the same content. Called from
 # src/engine/copies/search.rs only.
 blake3 = "1.8.9"

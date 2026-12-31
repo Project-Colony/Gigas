@@ -9,12 +9,15 @@ pub mod controls;
 pub mod fit;
 pub mod focus;
 pub mod hear;
+pub mod icons;
 pub mod look;
+pub mod metal;
 pub mod plan;
 pub mod press;
 pub mod reach;
 pub mod ring;
 pub mod rows;
+pub mod tones;
 
 pub use look::Look;
 pub use plan::Plan;
