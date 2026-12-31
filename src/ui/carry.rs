@@ -83,7 +83,8 @@ impl<Message> Carry<'_, Message> {
         let high = if beside {
             self.bin.height - look.px(8.0)
         } else {
-            (self.bin.y + self.bin.height - (self.picture.y + 290.0 * self.bin_size)).max(look.px(30.0))
+            (self.bin.y + self.bin.height - (self.picture.y + 290.0 * self.bin_size))
+                .max(look.px(30.0))
         };
         // A long reason is written smaller rather than cut.
         let small = look.px(11.0).round();
@@ -101,7 +102,10 @@ impl<Message> Carry<'_, Message> {
             )
         } else {
             (
-                Point::new(self.bin.center_x(), self.picture.y + 290.0 * self.bin_size + high / 2.0),
+                Point::new(
+                    self.bin.center_x(),
+                    self.picture.y + 290.0 * self.bin_size + high / 2.0,
+                ),
                 iced::advanced::text::Alignment::Center,
             )
         };
@@ -260,7 +264,14 @@ impl<Message> Widget<Message, Theme, Renderer> for Carry<'_, Message> {
             BinState::Rest
         };
         let look = &self.look;
-        let picture = metal::bin(look.tones, look.strong, self.bin_size, open, self.empty, metal::scale());
+        let picture = metal::bin(
+            look.tones,
+            look.strong,
+            self.bin_size,
+            open,
+            self.empty,
+            metal::scale(),
+        );
         let origin = layout.bounds().position();
         let at = Rectangle::new(
             Point::new(origin.x + self.picture.x, origin.y + self.picture.y),

@@ -140,7 +140,9 @@ fn nothing_is_written_on_the_circle() {
         // In full, or short on the button of a short window.
         let long = wording::count("closed_folders", 1);
         let short = wording::count("unreadable_short", 1);
-        let warning = texts.iter().any(|(text, _)| *text == long || *text == short);
+        let warning = texts
+            .iter()
+            .any(|(text, _)| *text == long || *text == short);
         assert!(warning, "{name}: the folder that was not read is told");
         assert_eq!(overlap(&texts), None, "{name}");
         let radius = ring::OUTERMOST * plan.unit;

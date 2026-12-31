@@ -1620,7 +1620,10 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("set_aside_size", "{size} de côté"),
     ("see", "Voir"),
     ("where_title", "Choisir ce que vous regardez"),
-    ("where_any", "Ou n’importe quel dossier de l’un de ces disques."),
+    (
+        "where_any",
+        "Ou n’importe quel dossier de l’un de ces disques.",
+    ),
     ("unreadable_short_one", "{n} illisible"),
     ("unreadable_short_many", "{n} illisibles"),
     ("system_disk", "Disque système"),

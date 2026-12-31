@@ -153,21 +153,42 @@ fn crown<'a, Message: Clone + 'a>(
     let scale = metal::scale();
     let (start, end) = ring.ends();
     let e = if ring.small { 1.3 } else { 1.1 };
-    let housing = sector_box(ring.centre, ring.from, ring.edge, start - 2.0 * e, end + 2.0 * e);
+    let housing = sector_box(
+        ring.centre,
+        ring.from,
+        ring.edge,
+        start - 2.0 * e,
+        end + 2.0 * e,
+    );
     let margin = 62.0;
     let area = housing.expand(margin);
     let key = (
         metal::Kind::Housing,
         tones.key(),
         flat,
-        [ring.centre.x, ring.centre.y, ring.inner, ring.outer, ring.from, ring.edge, ring.key]
-            .map(metal::quarter),
+        [
+            ring.centre.x,
+            ring.centre.y,
+            ring.inner,
+            ring.outer,
+            ring.from,
+            ring.edge,
+            ring.key,
+        ]
+        .map(metal::quarter),
         metal::quarter(scale),
     );
     let handle = metal::picture(key, || {
         let mut sheet = Sheet::new(tones, flat, area, ring.centre, scale);
         let corner = ring.corner();
-        let case = Shape::sector(ring.from, ring.edge, start - 2.0 * e, end + 2.0 * e, 0.0, corner + 12.0);
+        let case = Shape::sector(
+            ring.from,
+            ring.edge,
+            start - 2.0 * e,
+            end + 2.0 * e,
+            0.0,
+            corner + 12.0,
+        );
         let case_paint = Paint {
             brush: 0.9,
             bevel: 1.2,
@@ -177,7 +198,14 @@ fn crown<'a, Message: Clone + 'a>(
             ..Paint::default()
         };
         sheet.paint(&case, tones.case, case_paint);
-        let hollow = Shape::sector(ring.from, ring.outer + ring.wall(), start - e, end + e, 0.0, corner + 6.0);
+        let hollow = Shape::sector(
+            ring.from,
+            ring.outer + ring.wall(),
+            start - e,
+            end + e,
+            0.0,
+            corner + 6.0,
+        );
         let hollow_paint = Paint {
             brush: 0.0,
             sunk: true,
@@ -220,7 +248,11 @@ fn words_of(look: &Look, word: &str, more: &str, small: bool) -> Words {
     } else {
         (28.8, 16.0, 12.0)
     };
-    let (icon, size, second) = (look.px(icon), look.px(size).round(), look.px(second).round());
+    let (icon, size, second) = (
+        look.px(icon),
+        look.px(size).round(),
+        look.px(second).round(),
+    );
     let lines: Vec<String> = if word.chars().count() > 11 {
         word.split_whitespace().map(str::to_string).collect()
     } else {
@@ -242,13 +274,21 @@ fn words_of(look: &Look, word: &str, more: &str, small: bool) -> Words {
         middles.push(y + height / 2.0);
         y += height + gaps.get(index).copied().unwrap_or(0.0);
     }
-    let measure = |text: &str, size: f32| super::fit::measure(text, look.typo.bold, size, f32::MAX).width;
+    let measure =
+        |text: &str, size: f32| super::fit::measure(text, look.typo.bold, size, f32::MAX).width;
     let mut halves = vec![(icon / 2.0, icon / 2.0)];
-    halves.extend(lines.iter().map(|line| (measure(line, size) / 2.0, size * 0.42)));
+    halves.extend(
+        lines
+            .iter()
+            .map(|line| (measure(line, size) / 2.0, size * 0.42)),
+    );
     if has_more {
         halves.push((measure(more, second) / 2.0, second * 0.42));
     }
-    let width = halves.iter().map(|(half, _)| 2.0 * half).fold(0.0, f32::max);
+    let width = halves
+        .iter()
+        .map(|(half, _)| 2.0 * half)
+        .fold(0.0, f32::max);
     Words {
         icon,
         word: size,
@@ -281,7 +321,14 @@ fn draw_words(
         icons::draw(frame, icon, at, words.icon, look.px(1.9), icon_color);
         return;
     }
-    icons::draw(frame, icon, Point::new(at.x, at.y + words.middles[0]), words.icon, look.px(1.9), icon_color);
+    icons::draw(
+        frame,
+        icon,
+        Point::new(at.x, at.y + words.middles[0]),
+        words.icon,
+        look.px(1.9),
+        icon_color,
+    );
     let font = if matches!(face, Face::View | Face::Page) {
         look.typo.bold
     } else {
@@ -337,7 +384,9 @@ fn settle(shape: &Shape, centre: Point, middle: Point, words: &Words, scale: f32
         for i in -15..=15 {
             let at = Point::new(middle.x + i as f32 * step, middle.y + j as f32 * step);
             let air = air_at(at);
-            let score = air.min(26.0 * scale) - 0.06 * (i as f32 * step).abs() - 0.10 * (j as f32 * step).abs();
+            let score = air.min(26.0 * scale)
+                - 0.06 * (i as f32 * step).abs()
+                - 0.10 * (j as f32 * step).abs();
             if score > best.2 {
                 best = (at, air, score);
             }
@@ -401,7 +450,11 @@ fn key_plates(
         };
         draw(renderer, state, 1.0);
         if matches!(state, Face::Rest | Face::Page) && status.hover > 0.0 {
-            draw(renderer, Face::Hover, status.hover * if state == Face::Page { 0.5 } else { 1.0 });
+            draw(
+                renderer,
+                Face::Hover,
+                status.hover * if state == Face::Page { 0.5 } else { 1.0 },
+            );
         }
     }
 }
@@ -426,12 +479,27 @@ fn crown_key<'a, Message: Clone + 'a>(
     let icon_only = room < air;
     let at = Point::new(middle.x - bounds.x, middle.y - bounds.y);
     let face = key.face;
-    let outline = sector_outline(ring.centre, ring.inner + 1.5, ring.outer - 1.5, a0, a1, Point::new(bounds.x, bounds.y));
+    let outline = sector_outline(
+        ring.centre,
+        ring.inner + 1.5,
+        ring.outer - 1.5,
+        a0,
+        a1,
+        Point::new(bounds.x, bounds.y),
+    );
     let lamp = (face == Face::View).then(|| {
-        let radius = ring.inner + if ring.small { 8.0 } else { 11.0 } * look.typo.scale / if ring.small { 1.0 } else { 1.25 };
+        let radius = ring.inner
+            + if ring.small { 8.0 } else { 11.0 } * look.typo.scale
+                / if ring.small { 1.0 } else { 1.25 };
         let from = a1 - (a1 - a0) * 0.78;
         let to = a1 - (a1 - a0) * 0.22;
-        arc_path(ring.centre, radius, from, to, Point::new(bounds.x, bounds.y))
+        arc_path(
+            ring.centre,
+            radius,
+            from,
+            to,
+            Point::new(bounds.x, bounds.y),
+        )
     });
     let (word, more, icon) = (key.word.clone(), key.more.clone(), key.icon);
     let centre = ring.centre;
@@ -440,14 +508,26 @@ fn crown_key<'a, Message: Clone + 'a>(
         draw_words(frame, &look, &words, at, face, &more, icon, icon_only);
         if let Some(lamp) = &lamp {
             let width = look.px(if ring.small { 3.2 } else { 4.0 });
-            frame.stroke(lamp, Stroke::default().with_color(look.tones.accent).with_width(width));
+            frame.stroke(
+                lamp,
+                Stroke::default()
+                    .with_color(look.tones.accent)
+                    .with_width(width),
+            );
         }
         if status.focused {
             let width = if look.strong { 3.5 } else { 3.0 };
-            frame.stroke(&outline, Stroke::default().with_color(look.tones.ink).with_width(width));
+            frame.stroke(
+                &outline,
+                Stroke::default()
+                    .with_color(look.tones.ink)
+                    .with_width(width),
+            );
         }
     })
-    .shape(move |point| hit.distance(centre.x, centre.y, point.x + bounds.x, point.y + bounds.y) <= 0.0)
+    .shape(move |point| {
+        hit.distance(centre.x, centre.y, point.x + bounds.x, point.y + bounds.y) <= 0.0
+    })
     .under(key_plates(&look, shape, ring.centre, area, face))
     .on_press_maybe(key.message)
     .width(bounds.width)
@@ -467,10 +547,18 @@ fn sector_outline(centre: Point, r0: f32, r1: f32, a0: f32, a1: f32, origin: Poi
         let (a0, a1) = (a0 + gap / r1.max(1.0) * 57.3, a1 - gap / r1.max(1.0) * 57.3);
         path.move_to(shift(polar(centre, r1, a0)));
         for step in 1..=steps {
-            path.line_to(shift(polar(centre, r1, a0 + (a1 - a0) * step as f32 / steps as f32)));
+            path.line_to(shift(polar(
+                centre,
+                r1,
+                a0 + (a1 - a0) * step as f32 / steps as f32,
+            )));
         }
         for step in (0..=steps).rev() {
-            path.line_to(shift(polar(centre, r0, a0 + (a1 - a0) * step as f32 / steps as f32)));
+            path.line_to(shift(polar(
+                centre,
+                r0,
+                a0 + (a1 - a0) * step as f32 / steps as f32,
+            )));
         }
         path.close();
     })
@@ -584,20 +672,27 @@ fn box_key<'a, Message: Clone + 'a>(
     let look = *look;
     let bounds = Rectangle::new(
         Point::new(bounds.x.round(), bounds.y.round()),
-        Size::new(bounds.width.round().max(1.0), bounds.height.round().max(1.0)),
+        Size::new(
+            bounds.width.round().max(1.0),
+            bounds.height.round().max(1.0),
+        ),
     );
     let shape = Shape::rounded(bounds, 7.0);
     let area = bounds.expand(34.0);
     let words = words_of(&look, &key.word, &key.more, false);
     let air = look.px(9.0) * 2.0;
-    let icon_only = !with_words || words.width + air > bounds.width || words.height + air > bounds.height;
+    let icon_only =
+        !with_words || words.width + air > bounds.width || words.height + air > bounds.height;
     let face = key.face;
     let (word, more, icon) = (key.word.clone(), key.more.clone(), key.icon);
     let icon_words = Words {
         icon: look.px(22.4),
         ..words_of(&look, "", "", false)
     };
-    let at = Point::new(bounds.width / 2.0 - if face == Face::View { 2.0 } else { 0.0 }, bounds.height / 2.0);
+    let at = Point::new(
+        bounds.width / 2.0 - if face == Face::View { 2.0 } else { 0.0 },
+        bounds.height / 2.0,
+    );
     let mut press = Press::new(Space::new(), move |frame: &mut Frame, status: Status| {
         let shown = if icon_only { &icon_words } else { &words };
         draw_words(frame, &look, shown, at, face, &more, icon, icon_only);
@@ -606,13 +701,24 @@ fn box_key<'a, Message: Clone + 'a>(
             let line = if upright {
                 let x = frame.width() - look.px(if icon_only { 7.0 } else { 9.0 });
                 let half = frame.height() * 0.27;
-                Path::line(Point::new(x, frame.height() / 2.0 - half), Point::new(x, frame.height() / 2.0 + half))
+                Path::line(
+                    Point::new(x, frame.height() / 2.0 - half),
+                    Point::new(x, frame.height() / 2.0 + half),
+                )
             } else {
                 let y = frame.height() - look.px(6.0);
                 let half = frame.width() * 0.27;
-                Path::line(Point::new(frame.width() / 2.0 - half, y), Point::new(frame.width() / 2.0 + half, y))
+                Path::line(
+                    Point::new(frame.width() / 2.0 - half, y),
+                    Point::new(frame.width() / 2.0 + half, y),
+                )
             };
-            frame.stroke(&line, Stroke::default().with_color(look.tones.accent).with_width(thick));
+            frame.stroke(
+                &line,
+                Stroke::default()
+                    .with_color(look.tones.accent)
+                    .with_width(thick),
+            );
         }
         if status.focused {
             plate_ring(frame, &look, 7.0);
@@ -664,10 +770,20 @@ mod tests {
     fn a_tilted_key_never_takes_the_point_of_its_neighbour() {
         let ring = ring();
         let keys = ring.keys();
-        let shapes: Vec<_> = keys.iter().enumerate().map(|(index, angles)| ring.shape(index, *angles)).collect();
-        let on = |index: usize, point: Point| shapes[index].distance(ring.centre.x, ring.centre.y, point.x, point.y) <= 0.0;
+        let shapes: Vec<_> = keys
+            .iter()
+            .enumerate()
+            .map(|(index, angles)| ring.shape(index, *angles))
+            .collect();
+        let on = |index: usize, point: Point| {
+            shapes[index].distance(ring.centre.x, ring.centre.y, point.x, point.y) <= 0.0
+        };
         for (index, (a0, a1)) in keys.iter().enumerate() {
-            let middle = polar(ring.centre, (ring.inner + ring.outer) / 2.0, (a0 + a1) / 2.0);
+            let middle = polar(
+                ring.centre,
+                (ring.inner + ring.outer) / 2.0,
+                (a0 + a1) / 2.0,
+            );
             assert!(on(index, middle), "key {index}");
             for other in (0..8).filter(|other| *other != index) {
                 assert!(!on(other, middle), "{other} takes the middle of {index}");
@@ -675,7 +791,11 @@ mod tests {
             // Next to the joint with the key below, on this side.
             if index < 7 {
                 let near = polar(ring.centre, (ring.inner + ring.outer) / 2.0, a0 + 0.6);
-                assert!(!on(index + 1, near), "{} takes a point of {index}", index + 1);
+                assert!(
+                    !on(index + 1, near),
+                    "{} takes a point of {index}",
+                    index + 1
+                );
             }
         }
         // The boxes of neighbours overlap: that is why the shape is asked.

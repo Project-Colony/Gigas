@@ -51,7 +51,10 @@ pub fn lines(app: &App, explorer: &Explorer) -> Lines {
     } else {
         let outdated = explorer.outdated().len() as u64;
         if outdated > 0 {
-            top.push((wording::count("read_changed", outdated), Message::ReadChangedAgain));
+            top.push((
+                wording::count("read_changed", outdated),
+                Message::ReadChangedAgain,
+            ));
         }
     }
     if let Some(other) = app.other() {
@@ -60,10 +63,23 @@ pub fn lines(app: &App, explorer: &Explorer) -> Lines {
     }
     let closed = report.scan.unreadable.len() as u64;
     let (unread, unread_count) = if closed > 0 {
-        (Some((wording::count("closed_folders", closed), true, Message::ShowNotRead)), closed)
+        (
+            Some((
+                wording::count("closed_folders", closed),
+                true,
+                Message::ShowNotRead,
+            )),
+            closed,
+        )
     } else {
         let left = not_read::count(explorer) as u64;
-        let line = (left > 0).then(|| (wording::count("not_read", left), false, Message::ShowNotRead));
+        let line = (left > 0).then(|| {
+            (
+                wording::count("not_read", left),
+                false,
+                Message::ShowNotRead,
+            )
+        });
         (line, left)
     };
     Lines {
@@ -160,9 +176,14 @@ pub fn lines_for_the_page<'a>(app: &App, look: &Look, plan: &Plan) -> Option<Ele
 }
 
 fn top_left<'a>(look: &Look, plan: &Plan, lines: &Lines) -> Element<'a, Message> {
-    let width = corner_width(look, plan).min(plan.corners.zone.width - plan.corners.disk_key.width - look.px(16.0));
+    let width = corner_width(look, plan)
+        .min(plan.corners.zone.width - plan.corners.disk_key.width - look.px(16.0));
     let lines = &Lines {
-        top: if plan.form == Form::Wide { lines.top.clone() } else { Vec::new() },
+        top: if plan.form == Form::Wide {
+            lines.top.clone()
+        } else {
+            Vec::new()
+        },
         when: lines.when.clone(),
         rest: None,
         unread: None,
@@ -174,7 +195,14 @@ fn top_left<'a>(look: &Look, plan: &Plan, lines: &Lines) -> Element<'a, Message>
     let look_copy = *look;
     let clock = Press::new(Space::new(), move |frame: &mut Frame, _| {
         let at = Point::new(icon / 2.0, look_copy.px(size) * 0.7);
-        icons::draw(frame, "later", at, icon, look_copy.px(1.5), look_copy.tones.soft);
+        icons::draw(
+            frame,
+            "later",
+            at,
+            icon,
+            look_copy.px(1.5),
+            look_copy.tones.soft,
+        );
     })
     .tab_stop(false)
     .width(gap)
@@ -182,7 +210,12 @@ fn top_left<'a>(look: &Look, plan: &Plan, lines: &Lines) -> Element<'a, Message>
     let when = words(look, lines.when.clone(), size, look.tones.soft).width(width - gap);
     let mut block = column![row![clock, when]].spacing(look.px(4.0));
     for (words_of, message) in &lines.top {
-        let link = link_in(look, words_of.clone(), look.tones.ink, Some(message.clone()));
+        let link = link_in(
+            look,
+            words_of.clone(),
+            look.tones.ink,
+            Some(message.clone()),
+        );
         block = block.push(row![Space::new().width(gap - look.px(3.0)), link]);
     }
     pin(container(block).width(width + look.px(8.0)))
@@ -195,7 +228,8 @@ fn bottom_left<'a>(look: &Look, plan: &Plan, lines: Lines) -> Element<'a, Messag
     let zone = plan.corners.zone;
     let small = plan.corners.small;
     let s = look.typo.scale;
-    let width = corner_width(look, plan).min(zone.width - plan.corners.disk_key.width - look.px(16.0));
+    let width =
+        corner_width(look, plan).min(zone.width - plan.corners.disk_key.width - look.px(16.0));
     let mut block = column![].spacing(look.px(6.0));
     if let Some((words_of, message)) = lines.rest {
         block = block.push(link_in(look, words_of, look.tones.soft, Some(message)));
@@ -207,8 +241,15 @@ fn bottom_left<'a>(look: &Look, plan: &Plan, lines: Lines) -> Element<'a, Messag
             } else {
                 words_of
             };
-            let press = button(look, Some(if warns { "warn" } else { "count" }), label, 12.0, Plate::Second, Some(message))
-                .height(36.0 * s);
+            let press = button(
+                look,
+                Some(if warns { "warn" } else { "count" }),
+                label,
+                12.0,
+                Plate::Second,
+                Some(message),
+            )
+            .height(36.0 * s);
             block = block.push(press);
         } else {
             let size = if small { 12.0 } else { 14.4 };
@@ -217,17 +258,45 @@ fn bottom_left<'a>(look: &Look, plan: &Plan, lines: Lines) -> Element<'a, Messag
             let look_copy = *look;
             let sign = Press::new(Space::new(), move |frame: &mut Frame, _| {
                 let at = Point::new(icon / 2.0, look_copy.px(size) * 0.7);
-                let color = if warns { look_copy.tones.growth } else { look_copy.tones.soft };
-                icons::draw(frame, if warns { "warn" } else { "uncount" }, at, icon, look_copy.px(1.5), color);
+                let color = if warns {
+                    look_copy.tones.growth
+                } else {
+                    look_copy.tones.soft
+                };
+                icons::draw(
+                    frame,
+                    if warns { "warn" } else { "uncount" },
+                    at,
+                    icon,
+                    look_copy.px(1.5),
+                    color,
+                );
             })
             .tab_stop(false)
             .width(gap)
             .height(icon * 1.4);
-            let color = if warns { look.tones.ink } else { look.tones.soft };
-            let font = if warns { look.typo.bold } else { look.typo.regular };
-            let told = words(look, words_of, size, color).font(font).width(width * 0.82 - gap);
-            let see = button(look, Some("right"), t("see"), size * 0.95, Plate::Second, Some(message))
-                .height(look.px(if small { 36.0 } else { 38.4 }));
+            let color = if warns {
+                look.tones.ink
+            } else {
+                look.tones.soft
+            };
+            let font = if warns {
+                look.typo.bold
+            } else {
+                look.typo.regular
+            };
+            let told = words(look, words_of, size, color)
+                .font(font)
+                .width(width * 0.82 - gap);
+            let see = button(
+                look,
+                Some("right"),
+                t("see"),
+                size * 0.95,
+                Plate::Second,
+                Some(message),
+            )
+            .height(look.px(if small { 36.0 } else { 38.4 }));
             block = block.push(row![sign, told]).push(see);
         }
     }
@@ -344,7 +413,10 @@ fn bin<'a>(app: &App, look: &Look, corners: &Corners) -> Element<'a, Message> {
         );
     }
     let look = *look;
-    let window_at = Point::new(corners.bin.x - bounds.x, corners.bin.y + 91.0 * k - bounds.y);
+    let window_at = Point::new(
+        corners.bin.x - bounds.x,
+        corners.bin.y + 91.0 * k - bounds.y,
+    );
     let size = if k > 0.8 { 21.0 * k / 0.97 } else { 26.8 * k };
     let press = Press::new(labels, move |frame: &mut Frame, status: Status| {
         let t = &look.tones;
@@ -389,7 +461,10 @@ fn waiting_key<'a>(app: &App, look: &Look, at: Rectangle, small: bool) -> Elemen
         look,
         "later",
         wording::count("waiting_short", count),
-        t_with("set_aside_size", &[("size", &wording::size(app.waiting.gain))]),
+        t_with(
+            "set_aside_size",
+            &[("size", &wording::size(app.waiting.gain))],
+        ),
         "right",
         at.size(),
         small,
@@ -402,5 +477,11 @@ fn waiting_key<'a>(app: &App, look: &Look, at: Rectangle, small: bool) -> Elemen
 /// for it (the short form).
 pub fn waiting_in_foot(app: &App) -> Option<(String, Option<&'static str>, Message)> {
     let count = app.waiting.items().len() as u64;
-    (count > 0).then(|| (wording::count("waiting_short", count), Some("later"), Message::ShowBin))
+    (count > 0).then(|| {
+        (
+            wording::count("waiting_short", count),
+            Some("later"),
+            Message::ShowBin,
+        )
+    })
 }

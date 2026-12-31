@@ -165,8 +165,16 @@ impl Tones {
         };
         // High contrast: every piece keeps ink at 7 to 1 on it.
         let (warm, low, fed, lit, here, rest) = if strong {
-            let calm = |color: Color| for_text(color, if dark { ground } else { w }, extreme(dark, ink));
-            (calm(warm), calm(low), calm(fed), calm(lit), calm(here), calm(rest))
+            let calm =
+                |color: Color| for_text(color, if dark { ground } else { w }, extreme(dark, ink));
+            (
+                calm(warm),
+                calm(low),
+                calm(fed),
+                calm(lit),
+                calm(here),
+                calm(rest),
+            )
         } else {
             (warm, low, fed, lit, here, rest)
         };
@@ -231,7 +239,11 @@ impl Tones {
         };
         let kin = mix(from, self.growth, part - 0.13 * k);
         if self.strong {
-            for_text(kin, if self.dark { self.ground } else { WHITE }, extreme(self.dark, self.ink))
+            for_text(
+                kin,
+                if self.dark { self.ground } else { WHITE },
+                extreme(self.dark, self.ink),
+            )
         } else {
             kin
         }
@@ -270,7 +282,11 @@ impl Tones {
             Face::Off => mix(self.raised, self.well, 0.62),
         };
         if self.strong && state != Face::Off {
-            for_text(face, if self.dark { self.ground } else { WHITE }, extreme(self.dark, self.ink))
+            for_text(
+                face,
+                if self.dark { self.ground } else { WHITE },
+                extreme(self.dark, self.ink),
+            )
         } else {
             face
         }
@@ -282,7 +298,12 @@ impl Tones {
         if state == Face::Off {
             readable(mix(self.ink, face, 0.55), face, self.ink, 3.0)
         } else {
-            readable(self.ink, face, self.on(face), if self.strong { 7.0 } else { 4.5 })
+            readable(
+                self.ink,
+                face,
+                self.on(face),
+                if self.strong { 7.0 } else { 4.5 },
+            )
         }
     }
 
@@ -298,7 +319,12 @@ impl Tones {
 
     /// Sand on a fill other than the page.
     pub fn soft_on(&self, fill: Color) -> Color {
-        readable(self.soft, fill, self.on(fill), if self.strong { 7.0 } else { 4.5 })
+        readable(
+            self.soft,
+            fill,
+            self.on(fill),
+            if self.strong { 7.0 } else { 4.5 },
+        )
     }
 
     /// A number that changes when any colour changes: the key of what is painted.
@@ -438,7 +464,10 @@ mod tests {
 
     #[test]
     fn there_are_59_themes() {
-        let count: usize = THEME_FAMILIES.iter().map(|family| family.variants.len()).sum();
+        let count: usize = THEME_FAMILIES
+            .iter()
+            .map(|family| family.variants.len())
+            .sum();
         assert_eq!(count, 59);
     }
 
@@ -480,14 +509,22 @@ mod tests {
             let key = ratio(t.face(Face::Rest), t.ground);
             assert!(key >= if t.dark { 1.4 } else { 1.15 }, "{name}: key {key}");
             if t.strong {
-                let edge = relief(&t, Face::Rest).line.map(|line| ratio(line, t.ground));
+                let edge = relief(&t, Face::Rest)
+                    .line
+                    .map(|line| ratio(line, t.ground));
                 assert!(edge.is_some_and(|edge| edge >= 3.0), "{name}: key edge");
             }
             let button = ratio(t.on_accent, t.accent);
             assert!(button >= text, "{name}: main button {button}");
             let grown = ratio(t.grown_text, t.surface);
             assert!(grown >= text, "{name}: growth text {grown}");
-            for state in [Face::Rest, Face::Hover, Face::Pressed, Face::View, Face::Page] {
+            for state in [
+                Face::Rest,
+                Face::Hover,
+                Face::Pressed,
+                Face::View,
+                Face::Page,
+            ] {
                 let words = ratio(t.words_on(state), t.face(state));
                 assert!(words >= text, "{name}: words {words} on {state:?}");
             }

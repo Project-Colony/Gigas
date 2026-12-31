@@ -81,7 +81,6 @@ pub fn page_size(app: &App) -> Size {
     Size::new(app.window.width, (app.window.height - taken).max(0.0))
 }
 
-
 pub fn view(app: &App) -> Element<'_, Message> {
     let look = Look::current(app.window);
     let room = page_size(app);
@@ -165,14 +164,20 @@ fn carried<'a>(app: &'a App, look: &Look, plan: &Plan) -> Option<Element<'a, Mes
         let k = plan.corners.bin_size;
         let width = (230.0 * k).max(look.px(140.0));
         let bin = Rectangle::new(
-            Point::new(plan.corners.bin.x - width / 2.0, plan.corners.bin.y - 20.0 * k),
+            Point::new(
+                plan.corners.bin.x - width / 2.0,
+                plan.corners.bin.y - 20.0 * k,
+            ),
             Size::new(width, 250.0 * k),
         );
         (bin, picture, k)
     };
     // An error pushes the page down.
     let above = app.window.height - plan.window.height;
-    let down = |r: Rectangle| Rectangle { y: r.y + above, ..r };
+    let down = |r: Rectangle| Rectangle {
+        y: r.y + above,
+        ..r
+    };
     let carry = Carry {
         look: *look,
         bin: down(bin),
@@ -204,7 +209,10 @@ pub fn place_of(app: &App, explorer: &Explorer, node: NodeId) -> Point {
         } else {
             (0.0, 0.0)
         };
-        return Point::new(plan.circle.x + dx + x * far, above + plan.circle.y + dy + y * far);
+        return Point::new(
+            plan.circle.x + dx + x * far,
+            above + plan.circle.y + dy + y * far,
+        );
     }
     let line = app.chosen_line(explorer).unwrap_or(0) as f32;
     let height = list::line_height(app, &look, explorer.stage);
@@ -230,7 +238,12 @@ fn shows_dial(app: &App, plan: &Plan) -> bool {
 /// The window of the design: the ground, the keys, the dial or a list, the corners,
 /// the bar at the top, the page, and the choice of what to look at.
 fn cadran<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message> {
-    let ground = metal::ground(look.tones, plan.window, plan.circle, plan.radius + 356.0 * look.typo.scale / 1.25);
+    let ground = metal::ground(
+        look.tones,
+        plan.window,
+        plan.circle,
+        plan.radius + 356.0 * look.typo.scale / 1.25,
+    );
     let mut layers = stack![metal::Shown {
         handle: ground,
         at: Rectangle::with_size(plan.window),
@@ -241,7 +254,13 @@ fn cadran<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message> {
     layers = layers.push(top::view(app, look, plan));
     let dial = shows_dial(app, plan);
     let keys = if dial { plan.keys } else { plan.list_keys };
-    layers = layers.push(crown::view(look, plan.circle, plan.radius, keys, key_list(app, plan)));
+    layers = layers.push(crown::view(
+        look,
+        plan.circle,
+        plan.radius,
+        keys,
+        key_list(app, plan),
+    ));
     match &app.screen {
         Screen::Ready(explorer) if dial => {
             layers = layers.push(dial_box(look, plan));
@@ -306,7 +325,11 @@ fn dial_box<'a>(look: &Look, plan: &Plan) -> Element<'a, Message> {
             drop: 2.0,
             ..Paint::default()
         };
-        sheet.paint(&Shape::sector(570.0 * k, 610.0 * k, 0.0, 360.0, 0.0, 1.0), tones.free, hollow);
+        sheet.paint(
+            &Shape::sector(570.0 * k, 610.0 * k, 0.0, 360.0, 0.0, 1.0),
+            tones.free,
+            hollow,
+        );
         let plate = Paint {
             brush: 0.7,
             bevel: 0.8,
@@ -335,7 +358,11 @@ fn key_list(app: &App, plan: &Plan) -> Vec<Key<Message>> {
         icon,
         word: word.to_string(),
         more,
-        face: if message.is_none() && face == Face::Rest { Face::Off } else { face },
+        face: if message.is_none() && face == Face::Rest {
+            Face::Off
+        } else {
+            face
+        },
         message,
     };
     let analyse = match &app.screen {
@@ -354,16 +381,24 @@ fn key_list(app: &App, plan: &Plan) -> Vec<Key<Message>> {
     let list_instead = !plan.circle_fits;
     let view = |shown: bool| if shown { Face::View } else { Face::Rest };
     let can_go = explorer.map_or(0, Explorer::can_go_in_all);
-    let copies_open = explorer.is_some_and(|explorer| explorer.travel().is_none() && !explorer.is_partial());
+    let copies_open =
+        explorer.is_some_and(|explorer| explorer.travel().is_none() && !explorer.is_partial());
     let page = |open: bool| if open { Face::Page } else { Face::Rest };
     vec![
-        key("again", t("key_analyse"), analyse_more, Face::Rest, analyse.filter(|_| !asking)),
+        key(
+            "again",
+            t("key_analyse"),
+            analyse_more,
+            Face::Rest,
+            analyse.filter(|_| !asking),
+        ),
         key(
             "open",
             t("key_open"),
             t("key_open_more").to_string(),
             page(app.choosing),
-            (!asking && !matches!(app.screen, Screen::Reading(_))).then_some(Message::ChooseWhere(!app.choosing)),
+            (!asking && !matches!(app.screen, Screen::Reading(_)))
+                .then_some(Message::ChooseWhere(!app.choosing)),
         ),
         key(
             "circle",
@@ -391,7 +426,9 @@ fn key_list(app: &App, plan: &Plan) -> Vec<Key<Message>> {
             t("key_copies"),
             // How far a search is, or what it found.
             explorer
-                .filter(|explorer| explorer.copies.search().is_some() || explorer.copies.results().is_some())
+                .filter(|explorer| {
+                    explorer.copies.search().is_some() || explorer.copies.results().is_some()
+                })
                 .map_or_else(|| t("key_copies_more").to_string(), copies::link_text),
             page(matches!(app.side, Side::Copies(_))),
             (ready && copies_open).then_some(Message::Copies(Ask::Open)),
@@ -399,11 +436,21 @@ fn key_list(app: &App, plan: &Plan) -> Vec<Key<Message>> {
         key(
             "go",
             t("key_go"),
-            if can_go > 0 { wording::size(can_go) } else { String::new() },
+            if can_go > 0 {
+                wording::size(can_go)
+            } else {
+                String::new()
+            },
             page(matches!(app.side, Side::Caches(_))),
             ready.then_some(Message::ShowAllCaches),
         ),
-        key("prefs", t("key_preferences"), String::new(), page(app.preferences_open), Some(Message::TogglePreferences)),
+        key(
+            "prefs",
+            t("key_preferences"),
+            String::new(),
+            page(app.preferences_open),
+            Some(Message::TogglePreferences),
+        ),
     ]
 }
 
@@ -527,7 +574,6 @@ fn rule<'a>(look: &Look) -> Element<'a, Message> {
         .into()
 }
 
-
 /// What the page holds, and the commands of its foot when `in_foot`.
 fn side<'a>(
     app: &'a App,
@@ -577,7 +623,8 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
             let state = state_view(app, explorer, look);
             let page = column![aligned(state, link_side)].spacing(gap);
             if plan.circle_fits && explorer.stage == Stage::Circle {
-                let circle: Element<'a, Message> = stack![circle::of_folder(app, explorer, look, plan)].into();
+                let circle: Element<'a, Message> =
+                    stack![circle::of_folder(app, explorer, look, plan)].into();
                 let used = plan.box_height + 2.0 * NARROW_MARGIN + look.px(135.0) + plan.side.y;
                 let about = Size::new(width, plan.window.height - used);
                 page.push(aligned(boxed(circle).into(), 0.0))
@@ -620,7 +667,12 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
         }
         _ => aligned(about_of(Size::new(width, plan.side.height)), 0.0).into(),
     };
-    let ground = metal::ground(look.tones, plan.window, Point::new(plan.window.width / 2.0, plan.side.y + plan.box_height / 2.0), plan.window.width.max(plan.window.height));
+    let ground = metal::ground(
+        look.tones,
+        plan.window,
+        Point::new(plan.window.width / 2.0, plan.side.y + plan.box_height / 2.0),
+        plan.window.width.max(plan.window.height),
+    );
     let row_height = match plan.keys {
         Keys::Row { at } => at.height,
         _ => 0.0,
@@ -640,7 +692,13 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
         },
         top::view(app, look, plan),
         column,
-        crown::view(look, plan.circle, plan.radius, plan.keys, key_list(app, plan)),
+        crown::view(
+            look,
+            plan.circle,
+            plan.radius,
+            plan.keys,
+            key_list(app, plan)
+        ),
     ]
     .push(where_to::view(app, look, plan))
     .into()
@@ -736,7 +794,6 @@ fn folder_name(app: &App, path: &FilePath) -> String {
     }
 }
 
-
 /// The bin as a few words, where the drawing has no room: what waits, or what it
 /// holds if that fits in `width`.
 fn bin_link<'a>(app: &App, look: &Look, width: f32) -> Element<'a, Message> {
@@ -763,8 +820,6 @@ fn bin_link<'a>(app: &App, look: &Look, width: f32) -> Element<'a, Message> {
 fn bin_size(app: &App) -> u64 {
     app.bin.size()
 }
-
-
 
 /// The title of a list on the right, with the way back.
 fn side_title<'a>(look: &Look, title: &str, width: f32) -> Element<'a, Message> {
@@ -851,4 +906,3 @@ fn toast<'a>(look: &Look, notice: &Notice, width: f32) -> Element<'a, Message> {
     .padding(Padding::from([look.px(12.0), look.px(18.0)]))
     .into()
 }
-

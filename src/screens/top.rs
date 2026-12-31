@@ -3,10 +3,10 @@
 
 use super::start_name;
 use crate::NAME;
+use crate::app::PATH_FIELD;
 use crate::app::explorer::Step;
 use crate::app::finder::FIELD;
 use crate::app::{App, Message, Screen};
-use crate::app::PATH_FIELD;
 use crate::engine::tree::NodeId;
 use crate::i18n::t;
 use crate::ui::controls::{Plate, plate_ring, plate_under};
@@ -54,7 +54,11 @@ fn name<'a>(app: &App, look: &Look, top: &Top) -> Element<'a, Message> {
         .color(look.text_in(look.accent));
     let open = app.preferences_open;
     let press = Press::new(label, move |frame: &mut Frame, status: Status| {
-        let shown = if open || status.focused { 1.0 } else { status.hover };
+        let shown = if open || status.focused {
+            1.0
+        } else {
+            status.hover
+        };
         if shown > 0.0 {
             let fill = mix(look.ground, look.accent, 0.1 * shown);
             let shape = Path::rounded_rectangle(Point::ORIGIN, frame.size(), border::radius(8.0));
@@ -81,27 +85,56 @@ fn ways<'a>(app: &App, look: &Look, top: &Top) -> Element<'a, Message> {
     let has_analysis = matches!(app.screen, Screen::Ready(_)) || app.analysis_at_hand().is_some();
     let can_go_up = matches!(app.screen, Screen::Ready(_)) && !app.is_asking();
     let buttons = [
-        ("back", t("way_back"), app.can_walk(false).then_some(Message::Back)),
-        ("forward", t("way_forward"), app.can_walk(true).then_some(Message::Forward)),
-        ("up", t("way_up"), (can_go_up || has_analysis && !matches!(app.screen, Screen::Reading(_))).then_some(Message::Up)),
+        (
+            "back",
+            t("way_back"),
+            app.can_walk(false).then_some(Message::Back),
+        ),
+        (
+            "forward",
+            t("way_forward"),
+            app.can_walk(true).then_some(Message::Forward),
+        ),
+        (
+            "up",
+            t("way_up"),
+            (can_go_up || has_analysis && !matches!(app.screen, Screen::Reading(_)))
+                .then_some(Message::Up),
+        ),
     ];
     let third = at.width / 3.0;
     let look_copy = *look;
     // The plate is one picture under the three.
-    let mut layers = stack![Press::new(Space::new(), move |frame: &mut Frame, _status| {
-        let t = &look_copy.tones;
-        for index in 1..3 {
-            let x = third * index as f32;
-            let engraved = Path::line(Point::new(x - 1.0, 3.0), Point::new(x - 1.0, frame.height() - 3.0));
-            frame.stroke(&engraved, Stroke::default().with_color(t.well).with_width(2.0));
-            let lit = Path::line(Point::new(x + 1.0, 3.0), Point::new(x + 1.0, frame.height() - 3.0));
-            frame.stroke(&lit, Stroke::default().with_color(mix(t.raised, t.ink, 0.12)).with_width(1.0));
-        }
-    })
-    .under(plate)
-    .tab_stop(false)
-    .width(at.width)
-    .height(at.height)];
+    let mut layers = stack![
+        Press::new(Space::new(), move |frame: &mut Frame, _status| {
+            let t = &look_copy.tones;
+            for index in 1..3 {
+                let x = third * index as f32;
+                let engraved = Path::line(
+                    Point::new(x - 1.0, 3.0),
+                    Point::new(x - 1.0, frame.height() - 3.0),
+                );
+                frame.stroke(
+                    &engraved,
+                    Stroke::default().with_color(t.well).with_width(2.0),
+                );
+                let lit = Path::line(
+                    Point::new(x + 1.0, 3.0),
+                    Point::new(x + 1.0, frame.height() - 3.0),
+                );
+                frame.stroke(
+                    &lit,
+                    Stroke::default()
+                        .with_color(mix(t.raised, t.ink, 0.12))
+                        .with_width(1.0),
+                );
+            }
+        })
+        .under(plate)
+        .tab_stop(false)
+        .width(at.width)
+        .height(at.height)
+    ];
     for (index, (icon, tip, message)) in buttons.into_iter().enumerate() {
         let look = *look;
         let off = message.is_none();
@@ -110,10 +143,18 @@ fn ways<'a>(app: &App, look: &Look, top: &Top) -> Element<'a, Message> {
             if status.hover > 0.0 || status.pressed {
                 let shade = if status.pressed { t.well } else { t.ink };
                 let fill = iced::Color {
-                    a: if status.pressed { 0.35 } else { 0.10 * status.hover },
+                    a: if status.pressed {
+                        0.35
+                    } else {
+                        0.10 * status.hover
+                    },
                     ..shade
                 };
-                let shape = Path::rounded_rectangle(Point::new(2.0, 2.0), Size::new(frame.width() - 4.0, frame.height() - 4.0), border::radius(7.0));
+                let shape = Path::rounded_rectangle(
+                    Point::new(2.0, 2.0),
+                    Size::new(frame.width() - 4.0, frame.height() - 4.0),
+                    border::radius(7.0),
+                );
                 frame.fill(&shape, fill);
             }
             let color = if off {
@@ -156,7 +197,8 @@ fn hollow(look: &Look, focused: bool) -> impl Fn(&mut Frame, Status) + use<> {
     move |frame: &mut Frame, status: Status| {
         let t = &look.tones;
         let size = Size::new(frame.width() - 1.5, frame.height() - 1.5);
-        let shape = Path::rounded_rectangle(Point::new(0.75, 0.75), size, border::radius(look.px(9.6)));
+        let shape =
+            Path::rounded_rectangle(Point::new(0.75, 0.75), size, border::radius(look.px(9.6)));
         frame.fill(&shape, t.field);
         let edge = if focused || status.focused {
             t.accent
@@ -168,7 +210,10 @@ fn hollow(look: &Look, focused: bool) -> impl Fn(&mut Frame, Status) + use<> {
         let width = if focused || status.focused { 2.5 } else { 1.5 };
         frame.stroke(&shape, Stroke::default().with_color(edge).with_width(width));
         let shade = if t.dark { iced::Color::BLACK } else { t.matter };
-        let line = Path::line(Point::new(look.px(9.6), 2.2), Point::new(frame.width() - look.px(9.6), 2.2));
+        let line = Path::line(
+            Point::new(look.px(9.6), 2.2),
+            Point::new(frame.width() - look.px(9.6), 2.2),
+        );
         let shade = iced::Color {
             a: if t.dark { 0.55 } else { 0.30 },
             ..shade
@@ -187,7 +232,14 @@ fn hint<'a>(look: &Look, words: &'static str) -> Element<'a, Message> {
     container(label)
         .padding(Padding::from([look.px(3.0), look.px(7.0)]))
         .style(move |_| container::Style {
-            background: Some(if look.tones.dark { look.tones.surface } else { look.tones.ground }.into()),
+            background: Some(
+                if look.tones.dark {
+                    look.tones.surface
+                } else {
+                    look.tones.ground
+                }
+                .into(),
+            ),
             border: border::rounded(5.0),
             ..container::Style::default()
         })
@@ -267,16 +319,26 @@ fn path_field<'a>(app: &'a App, look: &Look, top: &Top, at: Rectangle) -> Elemen
         let room = at.width - look.px(14.0 + 27.0 + 70.0);
         crumbs_row(app, look, top, room)
     };
-    let field = row![Space::new().width(look.px(14.0) + icon + look.px(13.0)), container(inside).width(Length::Fill)]
-        .push(hint(look, "Ctrl L"))
-        .push(Space::new().width(look.px(9.6)))
-        .align_y(Vertical::Center);
+    let field = row![
+        Space::new().width(look.px(14.0) + icon + look.px(13.0)),
+        container(inside).width(Length::Fill)
+    ]
+    .push(hint(look, "Ctrl L"))
+    .push(Space::new().width(look.px(9.6)))
+    .align_y(Vertical::Center);
     let editing = app.path_typed.is_some();
     let look = *look;
     let press = Press::new(field, move |frame: &mut Frame, status: Status| {
         hollow(&look, editing)(frame, status);
         let at = Point::new(look.px(14.0) + icon / 2.0, frame.height() / 2.0);
-        icons::draw(frame, "drive", at, icon, look.px(1.5), look.tones.soft_on(look.tones.field));
+        icons::draw(
+            frame,
+            "drive",
+            at,
+            icon,
+            look.px(1.5),
+            look.tones.soft_on(look.tones.field),
+        );
     })
     .on_press_maybe((!editing).then_some(Message::EditPath))
     .align(Horizontal::Left, Vertical::Center)
@@ -313,18 +375,39 @@ fn crumbs_row<'a>(app: &App, look: &Look, top: &Top, room: f32) -> Element<'a, M
         let is_last = index == last;
         let t = &look.tones;
         let color = if is_last { t.ink } else { t.soft_on(t.field) };
-        let font = if is_last { look.typo.bold } else { look.typo.regular };
-        let words = fit(&crumb.words, font, size, room * if is_last { 0.6 } else { 0.3 }, 1);
-        let label = text(words).size(size).font(font).color(color).wrapping(text::Wrapping::None);
+        let font = if is_last {
+            look.typo.bold
+        } else {
+            look.typo.regular
+        };
+        let words = fit(
+            &crumb.words,
+            font,
+            size,
+            room * if is_last { 0.6 } else { 0.3 },
+            1,
+        );
+        let label = text(words)
+            .size(size)
+            .font(font)
+            .color(color)
+            .wrapping(text::Wrapping::None);
         let element: Element<'a, Message> = match crumb.to {
             Some(to) => {
                 let look = *look;
                 Press::new(label, move |frame: &mut Frame, status: Status| {
                     if status.hover > 0.0 {
                         let y = frame.height() - 3.0;
-                        let underline = Path::line(Point::new(0.0, y), Point::new(frame.width(), y));
-                        let color = iced::Color { a: status.hover, ..look.tones.accent };
-                        frame.stroke(&underline, Stroke::default().with_color(color).with_width(1.5));
+                        let underline =
+                            Path::line(Point::new(0.0, y), Point::new(frame.width(), y));
+                        let color = iced::Color {
+                            a: status.hover,
+                            ..look.tones.accent
+                        };
+                        frame.stroke(
+                            &underline,
+                            Stroke::default().with_color(color).with_width(1.5),
+                        );
                     }
                     if status.focused {
                         plate_ring(frame, &look, 4.0);
@@ -341,7 +424,14 @@ fn crumbs_row<'a>(app: &App, look: &Look, top: &Top, room: f32) -> Element<'a, M
             let look = *look;
             let sign = Press::new(Space::new(), move |frame: &mut Frame, _| {
                 let at = Point::new(frame.width() / 2.0, frame.height() / 2.0);
-                icons::draw(frame, "right", at, look.px(14.4), look.px(1.5), look.tones.soft_on(look.tones.field));
+                icons::draw(
+                    frame,
+                    "right",
+                    at,
+                    look.px(14.4),
+                    look.px(1.5),
+                    look.tones.soft_on(look.tones.field),
+                );
             })
             .tab_stop(false)
             .width(chevron)
@@ -370,7 +460,10 @@ fn search<'a>(app: &'a App, look: &Look, top: &Top) -> Element<'a, Message> {
     let size = look.px(word_size(top)).round();
     let icon = look.px(18.4);
     let is_ready = matches!(app.screen, Screen::Ready(_)) && !app.is_asking();
-    let typed = app.finder.as_ref().map_or("", |finder| finder.typed.as_str());
+    let typed = app
+        .finder
+        .as_ref()
+        .map_or("", |finder| finder.typed.as_str());
     let field = text_input(t("find_a_name"), typed)
         .id(FIELD)
         .on_input_maybe(is_ready.then_some(Message::TypeToFind))
@@ -379,7 +472,11 @@ fn search<'a>(app: &'a App, look: &Look, top: &Top) -> Element<'a, Message> {
         .font(look.typo.regular)
         .padding(0)
         .style(move |_theme, _status| clear_field(&look_copy));
-    let end: Element<'a, Message> = match app.finder.as_ref().and_then(|finder| finder.found.as_ref().filter(|_| !finder.is_empty())) {
+    let end: Element<'a, Message> = match app
+        .finder
+        .as_ref()
+        .and_then(|finder| finder.found.as_ref().filter(|_| !finder.is_empty()))
+    {
         Some(found) => {
             let count = wording::count("found", found.nodes.len() as u64);
             let told = text(format!("{count}, {}", wording::size(found.size)))
@@ -430,10 +527,23 @@ fn close_search<'a>(look: &Look) -> Element<'a, Message> {
         let t = &look.tones;
         if status.hover > 0.0 {
             let shape = Path::rounded_rectangle(Point::ORIGIN, frame.size(), border::radius(6.0));
-            frame.fill(&shape, iced::Color { a: 0.12 * status.hover, ..t.ink });
+            frame.fill(
+                &shape,
+                iced::Color {
+                    a: 0.12 * status.hover,
+                    ..t.ink
+                },
+            );
         }
         let at = Point::new(frame.width() / 2.0, frame.height() / 2.0);
-        icons::draw(frame, "cross", at, look.px(15.2), look.px(1.6), t.icon_on(crate::ui::tones::Face::Rest));
+        icons::draw(
+            frame,
+            "cross",
+            at,
+            look.px(15.2),
+            look.px(1.6),
+            t.icon_on(crate::ui::tones::Face::Rest),
+        );
         if status.focused {
             plate_ring(frame, &look, 6.0);
         }

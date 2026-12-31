@@ -65,7 +65,11 @@ pub fn view<'a>(
     // A short window keeps room for two rows, so that the page above keeps its height
     // between a day of the past and today.
     let short = margins.foot_row < 60.0 * look.typo.scale;
-    let count = if short && !rows.is_empty() { 2 } else { rows.len() };
+    let count = if short && !rows.is_empty() {
+        2
+    } else {
+        rows.len()
+    };
     let foot_height = if count == 0 {
         0.0
     } else {
@@ -82,11 +86,24 @@ pub fn view<'a>(
         let mut buttons = row![].spacing(look.px(10.0));
         for (label, icon, message) in line {
             // Each takes room for its words, and the rest is shared.
-            let words = measure(&label, look.typo.medium, look.px(margins.words).round(), f32::MAX).width;
+            let words = measure(
+                &label,
+                look.typo.medium,
+                look.px(margins.words).round(),
+                f32::MAX,
+            )
+            .width;
             let share = (words + look.px(margins.words) * 4.0).round().max(1.0) as u16;
-            let press = button(look, icon, label, margins.words, Plate::Second, Some(message))
-                .width(Length::FillPortion(share))
-                .height(margins.button);
+            let press = button(
+                look,
+                icon,
+                label,
+                margins.words,
+                Plate::Second,
+                Some(message),
+            )
+            .width(Length::FillPortion(share))
+            .height(margins.button);
             buttons = buttons.push(press);
         }
         shelf = shelf.push(buttons);
@@ -97,7 +114,11 @@ pub fn view<'a>(
         .width(at.width);
     let body = column![
         container(content)
-            .padding(Padding::new(margins.side).top(margins.top).bottom(margins.top * 0.5))
+            .padding(
+                Padding::new(margins.side)
+                    .top(margins.top)
+                    .bottom(margins.top * 0.5)
+            )
             .width(at.width)
             .height(Length::Fill),
     ]
@@ -124,7 +145,9 @@ fn foot_rows(
     let need = |items: &[(String, Option<&'static str>, Message)]| {
         items
             .iter()
-            .map(|(label, _, _)| measure(label, look.typo.medium, size, f32::MAX).width + size * 4.0)
+            .map(|(label, _, _)| {
+                measure(label, look.typo.medium, size, f32::MAX).width + size * 4.0
+            })
             .sum::<f32>()
             + look.px(10.0) * items.len().saturating_sub(1) as f32
     };
@@ -184,7 +207,13 @@ impl<Message> Program<Message> for Surface {
                     (20.0 + e * 0.3).into(),
                 );
                 let alpha = if t.dark { o } else { o * 0.5 };
-                frame.fill(&shadow, Color { a: alpha, ..dark_shade });
+                frame.fill(
+                    &shadow,
+                    Color {
+                        a: alpha,
+                        ..dark_shade
+                    },
+                );
             }
         }
         let face = Path::rounded_rectangle(at, Size::new(w, h), 18.0.into());
@@ -216,12 +245,26 @@ impl<Message> Program<Message> for Surface {
                 );
                 path.close();
             });
-            frame.fill(&shelf, mix(t.surface, dark_shade, if t.dark { 0.24 } else { 0.13 }));
+            frame.fill(
+                &shelf,
+                mix(t.surface, dark_shade, if t.dark { 0.24 } else { 0.13 }),
+            );
             let line = Path::rectangle(Point::new(at.x + 1.5, y), Size::new(w - 3.0, 1.5));
-            frame.fill(&line, mix(t.surface, dark_shade, if t.dark { 0.5 } else { 0.4 }));
+            frame.fill(
+                &line,
+                mix(t.surface, dark_shade, if t.dark { 0.5 } else { 0.4 }),
+            );
         }
-        let lit = if t.dark { mix(t.surface, t.ink, 0.36) } else { Color::WHITE };
-        let edge = if t.dark { mix(t.surface, t.line, 0.6) } else { t.line };
+        let lit = if t.dark {
+            mix(t.surface, t.ink, 0.36)
+        } else {
+            Color::WHITE
+        };
+        let edge = if t.dark {
+            mix(t.surface, t.line, 0.6)
+        } else {
+            t.line
+        };
         let edge = if self.look.strong { t.ink } else { edge };
         let stroke = Gradient::Linear(
             gradient::Linear::new(at, Point::new(at.x, at.y + h))

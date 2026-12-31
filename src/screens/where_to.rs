@@ -96,7 +96,10 @@ fn place(look: &Look, plan: &Plan, rows: usize) -> Rectangle {
     let width = zone.width.min(970.0 * s);
     let x = zone.x + zone.width - width;
     let bottom = plan.window.height - 12.0;
-    Rectangle::new(Point::new(x, top), Size::new(width, height.min(bottom - top)))
+    Rectangle::new(
+        Point::new(x, top),
+        Size::new(width, height.min(bottom - top)),
+    )
 }
 
 pub fn view<'a>(app: &App, look: &Look, plan: &Plan) -> Option<Element<'a, Message>> {
@@ -108,8 +111,15 @@ pub fn view<'a>(app: &App, look: &Look, plan: &Plan) -> Option<Element<'a, Messa
     let rows = all.len().div_ceil(per_row);
     let at = place(look, plan, rows);
     let room = page::inner(look, plan, at, false).width;
-    let close = button(look, Some("cross"), t("close"), 13.6, Plate::Second, Some(Message::ChooseWhere(false)))
-        .height(look.px(35.2));
+    let close = button(
+        look,
+        Some("cross"),
+        t("close"),
+        13.6,
+        Plate::Second,
+        Some(Message::ChooseWhere(false)),
+    )
+    .height(look.px(35.2));
     let head = row![
         words(look, t("where_title"), 20.0, look.tones.ink).font(look.typo.bold),
         Space::new().width(Length::Fill),
@@ -129,8 +139,15 @@ pub fn view<'a>(app: &App, look: &Look, plan: &Plan) -> Option<Element<'a, Messa
         }
         grid = grid.push(line);
     }
-    let pick = button(look, Some("open"), t("choose_folder"), 14.4, Plate::Second, Some(Message::PickFolder))
-        .height(look.px(40.0));
+    let pick = button(
+        look,
+        Some("open"),
+        t("choose_folder"),
+        14.4,
+        Plate::Second,
+        Some(Message::PickFolder),
+    )
+    .height(look.px(40.0));
     let foot = row![
         words(look, t("where_any"), 14.4, look.tones.soft).width(Length::Fill),
         pick,
@@ -157,8 +174,10 @@ fn card_view<'a>(look: &Look, card: Card, width: f32) -> Element<'a, Message> {
         one_line(&look, &card.name, 15.2, t.ink, text_room, true),
         one_line(&look, &card.place, 12.8, t.soft, text_room, false),
     ];
-    let mut content = column![row![Space::new().width(icon_size + look.px(14.0)), names].align_y(Vertical::Center)]
-        .spacing(look.px(10.0));
+    let mut content = column![
+        row![Space::new().width(icon_size + look.px(14.0)), names].align_y(Vertical::Center)
+    ]
+    .spacing(look.px(10.0));
     if let Some((part, used, free)) = &card.space {
         let part = *part;
         let bar = Press::new(Space::new(), move |frame: &mut Frame, _| {
@@ -166,7 +185,10 @@ fn card_view<'a>(look: &Look, card: Card, width: f32) -> Element<'a, Message> {
             let whole = Path::rounded_rectangle(Point::ORIGIN, frame.size(), border::radius(3.2));
             frame.fill(&whole, t.well);
             let used = Size::new(frame.width() * part, frame.height());
-            frame.fill(&Path::rounded_rectangle(Point::ORIGIN, used, border::radius(3.2)), t.here);
+            frame.fill(
+                &Path::rounded_rectangle(Point::ORIGIN, used, border::radius(3.2)),
+                t.here,
+            );
         })
         .tab_stop(false)
         .width(Length::Fill)
@@ -182,16 +204,40 @@ fn card_view<'a>(look: &Look, card: Card, width: f32) -> Element<'a, Message> {
     let current = card.is_current;
     Press::new(content, move |frame: &mut Frame, status: Status| {
         let t = &look.tones;
-        let shape = Path::rounded_rectangle(Point::new(1.0, 1.0), Size::new(frame.width() - 2.0, frame.height() - 2.0), border::radius(look.px(9.6)));
+        let shape = Path::rounded_rectangle(
+            Point::new(1.0, 1.0),
+            Size::new(frame.width() - 2.0, frame.height() - 2.0),
+            border::radius(look.px(9.6)),
+        );
         if current {
             frame.fill(&shape, mix(t.surface, mix(t.accent, t.growth, 0.4), 0.15));
-            frame.stroke(&shape, Stroke::default().with_color(t.accent).with_width(2.0));
+            frame.stroke(
+                &shape,
+                Stroke::default().with_color(t.accent).with_width(2.0),
+            );
         } else if status.hover > 0.0 || status.pressed {
             let fill = if status.pressed { t.well } else { t.raised };
-            frame.fill(&shape, iced::Color { a: if status.pressed { 0.6 } else { 0.7 * status.hover }, ..fill });
+            frame.fill(
+                &shape,
+                iced::Color {
+                    a: if status.pressed {
+                        0.6
+                    } else {
+                        0.7 * status.hover
+                    },
+                    ..fill
+                },
+            );
         }
-        let color = if current { t.accent } else { mix(t.warm, t.ink, 0.3) };
-        let at = Point::new(look.px(12.0) + icon_size / 2.0, look.px(12.0) + look.px(18.0));
+        let color = if current {
+            t.accent
+        } else {
+            mix(t.warm, t.ink, 0.3)
+        };
+        let at = Point::new(
+            look.px(12.0) + icon_size / 2.0,
+            look.px(12.0) + look.px(18.0),
+        );
         icons::draw(frame, icon, at, icon_size, look.px(1.6), color);
         if status.focused {
             plate_ring(frame, &look, look.px(9.6));

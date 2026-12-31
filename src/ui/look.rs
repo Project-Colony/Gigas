@@ -69,11 +69,7 @@ impl Look {
         let floor = |normal: f32, high: f32| if strong { high } else { normal };
         let accent = tones.accent;
         let grown = tones.growth;
-        let lighter = if light {
-            grown
-        } else {
-            vivid(palette.warning)
-        };
+        let lighter = if light { grown } else { vivid(palette.warning) };
         let tint = if far_apart(accent, grown) {
             accent
         } else {

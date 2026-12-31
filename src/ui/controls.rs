@@ -660,7 +660,14 @@ fn plate_of(look: &Look, kind: Plate, state: Face, height: f32) -> (Color, Paint
         (Plate::Main, _) => t.accent,
         (Plate::Second, state) => t.face(state),
     };
-    let mut paint = relief(t, if state == Face::Focus { Face::Rest } else { state });
+    let mut paint = relief(
+        t,
+        if state == Face::Focus {
+            Face::Rest
+        } else {
+            state
+        },
+    );
     paint.drop = if height < 50.0 { 3.0 } else { 4.0 };
     if paint.shadow > 0.0 {
         paint.shadow = 0.6;
@@ -738,7 +745,12 @@ pub fn plate_ring(frame: &mut Frame, look: &Look, corner: f32) {
     let size = Size::new(frame.width() - 3.0, frame.height() - 3.0);
     let outline = Path::rounded_rectangle(Point::new(1.5, 1.5), size, border::radius(corner));
     let width = if look.strong { 3.5 } else { 3.0 };
-    frame.stroke(&outline, Stroke::default().with_color(look.tones.ink).with_width(width));
+    frame.stroke(
+        &outline,
+        Stroke::default()
+            .with_color(look.tones.ink)
+            .with_width(width),
+    );
 }
 
 /// A button of the cadran: a plate, an icon and words. `size` is the size of the
@@ -800,8 +812,22 @@ pub fn double_key<'a, Message: Clone + 'a>(
     let left = look.px(if small { 35.2 } else { 41.6 });
     let room = (size.width - left - look.px(26.0)).max(20.0);
     let texts = column![
-        one_line(&look, &title, z, plate_words(&look, Plate::Second, off), room, true),
-        one_line(&look, &detail, 12.0, look.tones.soft_on(look.tones.raised), room, false),
+        one_line(
+            &look,
+            &title,
+            z,
+            plate_words(&look, Plate::Second, off),
+            room,
+            true
+        ),
+        one_line(
+            &look,
+            &detail,
+            12.0,
+            look.tones.soft_on(look.tones.raised),
+            room,
+            false
+        ),
     ];
     let corner = look.px(10.0);
     Press::new(
@@ -810,7 +836,14 @@ pub fn double_key<'a, Message: Clone + 'a>(
             let middle = frame.height() / 2.0;
             let color = plate_icon(&look, Plate::Second, off);
             let x = look.px(if small { 19.2 } else { 22.4 });
-            super::icons::draw(frame, icon, Point::new(x, middle), icon_size, look.px(1.6), color);
+            super::icons::draw(
+                frame,
+                icon,
+                Point::new(x, middle),
+                icon_size,
+                look.px(1.6),
+                color,
+            );
             let end_at = Point::new(frame.width() - look.px(15.2), middle);
             super::icons::draw(frame, end, end_at, look.px(16.0), look.px(1.8), color);
             if status.focused {

@@ -660,7 +660,10 @@ fn shots_of_the_cadran() {
             ("parchment", "light", "cadran-light-parchment"),
             ("nord", "dark", "cadran-cold-nord"),
         ] {
-            let app = change(cadran_at(2540.0, 1400.0), [Change::Theme { family, variant }]);
+            let app = change(
+                cadran_at(2540.0, 1400.0),
+                [Change::Theme { family, variant }],
+            );
             at_one(&app, name);
         }
         crate::preferences::Prefs::default().standard.apply();
@@ -672,7 +675,10 @@ fn shots_of_the_cadran() {
             Change::TextSize(TextSize::XLarge),
         ];
         at_one(&change(cadran_at(2540.0, 1400.0), large), "cadran-text-168");
-        at_one(&change(cadran_at(1270.0, 700.0), large), "cadran-short-text-168");
+        at_one(
+            &change(cadran_at(1270.0, 700.0), large),
+            "cadran-short-text-168",
+        );
         crate::preferences::Prefs::default().standard.apply();
         let calm = change(cadran_at(2540.0, 1400.0), [Change::ReduceMotion(true)]);
         at_one(&calm, "cadran-reduced-motion");

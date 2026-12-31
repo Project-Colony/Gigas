@@ -196,8 +196,22 @@ impl Plan {
             unit: unit_of(radius),
             box_height: 0.0,
             side: page,
-            table: between(rail_end(&list_keys) + 24.0 * q, top, page.x - gap, bottom - 290.0 * q),
-            top: Self::bar(window, q, 28.0 * q, 56.0 * q, margin, page.x - gap, page, false),
+            table: between(
+                rail_end(&list_keys) + 24.0 * q,
+                top,
+                page.x - gap,
+                bottom - 290.0 * q,
+            ),
+            top: Self::bar(
+                window,
+                q,
+                28.0 * q,
+                56.0 * q,
+                margin,
+                page.x - gap,
+                page,
+                false,
+            ),
             keys,
             list_keys,
             corners: Corners {
@@ -239,7 +253,10 @@ impl Plan {
         let page_height = least_page + (spare - 40.0 * q).clamp(0.0, 240.0 * q);
         let bottom = h - margin - page_height - gap;
         let shift = (wide_radius - radius).max(0.0);
-        let centre = Point::new(margin + inset + reach + radius + shift, (top + bottom) / 2.0);
+        let centre = Point::new(
+            margin + inset + reach + radius + shift,
+            (top + bottom) / 2.0,
+        );
         let page = Rectangle::new(
             Point::new(margin, h - margin - page_height),
             Size::new(w - 2.0 * margin, page_height),
@@ -264,7 +281,12 @@ impl Plan {
             unit: unit_of(radius),
             box_height: 0.0,
             side: page,
-            table: between(rail_end(&list_keys) + 18.0 * q, top, corner_right - 208.0 * q, bottom - 150.0 * q),
+            table: between(
+                rail_end(&list_keys) + 18.0 * q,
+                top,
+                corner_right - 208.0 * q,
+                bottom - 150.0 * q,
+            ),
             top: Self::bar(
                 window,
                 q,
@@ -349,8 +371,22 @@ impl Plan {
             unit: unit_of(radius),
             box_height: 0.0,
             side: page,
-            table: between(rail.x + rail.width + 18.0 * q, top, page.x - 16.0 * q, bottom - 150.0 * q),
-            top: Self::bar(window, q, edge, 48.0 * q, margin, page.x - 16.0 * q, page, true),
+            table: between(
+                rail.x + rail.width + 18.0 * q,
+                top,
+                page.x - 16.0 * q,
+                bottom - 150.0 * q,
+            ),
+            top: Self::bar(
+                window,
+                q,
+                edge,
+                48.0 * q,
+                margin,
+                page.x - 16.0 * q,
+                page,
+                true,
+            ),
             keys,
             list_keys: keys,
             corners: Corners {
@@ -538,9 +574,27 @@ mod tests {
     fn the_mock_ups_give_their_places() {
         with_globals(|| {
             for (size, form, centre, radius, page) in [
-                ((2540.0, 1400.0), Form::Wide, (852.0, 740.0), 624.0, (1604.0, 116.0, 900.0, 1248.0)),
-                ((1270.0, 1400.0), Form::Stacked, (608.0, 520.0), 430.0, (24.0, 972.0, 1222.0, 404.0)),
-                ((1270.0, 700.0), Form::Short, (402.0, 390.0), 286.0, (742.0, 80.0, 504.0, 604.0)),
+                (
+                    (2540.0, 1400.0),
+                    Form::Wide,
+                    (852.0, 740.0),
+                    624.0,
+                    (1604.0, 116.0, 900.0, 1248.0),
+                ),
+                (
+                    (1270.0, 1400.0),
+                    Form::Stacked,
+                    (608.0, 520.0),
+                    430.0,
+                    (24.0, 972.0, 1222.0, 404.0),
+                ),
+                (
+                    (1270.0, 700.0),
+                    Form::Short,
+                    (402.0, 390.0),
+                    286.0,
+                    (742.0, 80.0, 504.0, 604.0),
+                ),
             ] {
                 let plan = plan(size.0, size.1);
                 let name = format!("{size:?}");
@@ -548,7 +602,11 @@ mod tests {
                 assert_eq!(plan.circle, Point::new(centre.0, centre.1), "{name}");
                 assert_eq!(plan.radius, radius, "{name}");
                 let (x, y, width, height) = page;
-                assert_eq!(plan.side, Rectangle::new(Point::new(x, y), Size::new(width, height)), "{name}");
+                assert_eq!(
+                    plan.side,
+                    Rectangle::new(Point::new(x, y), Size::new(width, height)),
+                    "{name}"
+                );
             }
         });
     }
@@ -560,10 +618,25 @@ mod tests {
         with_globals(|| {
             let plan = plan(2540.0, 1400.0);
             assert_eq!(plan.top.ways.x, 156.0);
-            assert_eq!(plan.top.path.map(|path| (path.x, path.x + path.width)), Some((346.0, 1572.0)));
-            assert_eq!((plan.top.search.x, plan.top.search.x + plan.top.search.width), (1604.0, 2504.0));
-            assert_eq!(plan.corners.disk_key, Rectangle::new(Point::new(1332.0, 116.0), Size::new(240.0, 64.0)));
-            assert_eq!(plan.corners.waiting_key, Some(Rectangle::new(Point::new(1332.0, 1308.0), Size::new(240.0, 56.0))));
+            assert_eq!(
+                plan.top.path.map(|path| (path.x, path.x + path.width)),
+                Some((346.0, 1572.0))
+            );
+            assert_eq!(
+                (plan.top.search.x, plan.top.search.x + plan.top.search.width),
+                (1604.0, 2504.0)
+            );
+            assert_eq!(
+                plan.corners.disk_key,
+                Rectangle::new(Point::new(1332.0, 116.0), Size::new(240.0, 64.0))
+            );
+            assert_eq!(
+                plan.corners.waiting_key,
+                Some(Rectangle::new(
+                    Point::new(1332.0, 1308.0),
+                    Size::new(240.0, 56.0)
+                ))
+            );
             assert_eq!(plan.corners.bin, Point::new(1452.0, 1074.0));
             let Keys::Crown { inner, outer, .. } = plan.keys else {
                 panic!("a crown");
@@ -587,7 +660,10 @@ mod tests {
                         let name = format!("{width}x{height} {text:?} {:?}", plan.form);
                         let inside = |r: Rectangle, what: &str| {
                             assert!(r.x >= 0.0 && r.y >= 0.0, "{name}: {what} {r:?}");
-                            assert!(r.x + r.width <= w + 0.5 && r.y + r.height <= h + 0.5, "{name}: {what} {r:?}");
+                            assert!(
+                                r.x + r.width <= w + 0.5 && r.y + r.height <= h + 0.5,
+                                "{name}: {what} {r:?}"
+                            );
                         };
                         inside(plan.top.search, "search");
                         if plan.narrow {
@@ -604,7 +680,11 @@ mod tests {
                         );
                         inside(dial, "dial");
                         inside(plan.side, "page");
-                        assert!(plan.keys_edge() >= -1.0, "{name}: keys {}", plan.keys_edge());
+                        assert!(
+                            plan.keys_edge() >= -1.0,
+                            "{name}: keys {}",
+                            plan.keys_edge()
+                        );
                         let page = plan.side;
                         if plan.page_beside() {
                             assert!(dial.x + dial.width < page.x, "{name}: dial and page");
@@ -616,18 +696,33 @@ mod tests {
                             .chain(plan.corners.waiting_key.map(|key| (key, "waiting")))
                         {
                             inside(key, what);
-                            assert!(key.intersection(&page).is_none(), "{name}: {what} on the page");
-                            assert!(key.y >= plan.top.search.y + plan.top.search.height, "{name}: {what} under the bar");
+                            assert!(
+                                key.intersection(&page).is_none(),
+                                "{name}: {what} on the page"
+                            );
+                            assert!(
+                                key.y >= plan.top.search.y + plan.top.search.height,
+                                "{name}: {what} under the bar"
+                            );
                         }
                         let bar = plan.top.search.y + plan.top.search.height;
                         assert!(dial.y >= bar, "{name}: dial under the bar");
                         assert!(page.y >= bar, "{name}: page under the bar");
                         if let Some(path) = plan.top.path {
-                            assert!(path.x + path.width <= plan.top.search.x, "{name}: path and search");
-                            assert!(plan.top.ways.x + plan.top.ways.width <= path.x, "{name}: ways and path");
+                            assert!(
+                                path.x + path.width <= plan.top.search.x,
+                                "{name}: path and search"
+                            );
+                            assert!(
+                                plan.top.ways.x + plan.top.ways.width <= path.x,
+                                "{name}: ways and path"
+                            );
                         }
                         inside(plan.table, "list");
-                        assert!(plan.table.intersection(&page).is_none(), "{name}: list on the page");
+                        assert!(
+                            plan.table.intersection(&page).is_none(),
+                            "{name}: list on the page"
+                        );
                     }
                 }
             }

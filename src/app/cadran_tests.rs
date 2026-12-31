@@ -14,7 +14,10 @@ use std::collections::BTreeSet;
 /// The name of a message, without what it carries.
 fn name_of(message: &Message) -> String {
     let all = format!("{message:?}");
-    all.split(['(', ' ', '{']).next().unwrap_or_default().to_string()
+    all.split(['(', ' ', '{'])
+        .next()
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// An analysis with something waiting, a place to go back to, folders that could not
@@ -49,7 +52,10 @@ fn what_tab_and_enter_do(app: App) -> Vec<String> {
         });
         let heard: Vec<_> = live.heard(enter).iter().map(name_of).collect();
         // Enter also reaches the window when no control takes it.
-        let pressed = heard.into_iter().find(|name| name != "Key").unwrap_or_default();
+        let pressed = heard
+            .into_iter()
+            .find(|name| name != "Key")
+            .unwrap_or_default();
         all.push(pressed);
     }
     all
@@ -60,7 +66,12 @@ fn what_tab_and_enter_do(app: App) -> Vec<String> {
 #[test]
 fn every_control_of_the_cadran_is_reached_by_tab_and_pressed_by_enter() {
     with_globals(|| {
-        for (width, height) in [(2540.0, 1400.0), (1270.0, 1400.0), (1270.0, 700.0), (900.0, 700.0)] {
+        for (width, height) in [
+            (2540.0, 1400.0),
+            (1270.0, 1400.0),
+            (1270.0, 700.0),
+            (900.0, 700.0),
+        ] {
             let app = busy(width, height);
             let narrow = Plan::new(app.window, &Look::current(app.window)).narrow;
             let pressed = what_tab_and_enter_do(app);
@@ -98,7 +109,14 @@ fn a_tilted_key_never_takes_a_click_meant_for_its_neighbour() {
     with_globals(|| {
         let app = busy(2540.0, 1400.0);
         let plan = Plan::new(app.window, &Look::current(app.window));
-        let Keys::Crown { inner, outer, key, gap, .. } = plan.keys else {
+        let Keys::Crown {
+            inner,
+            outer,
+            key,
+            gap,
+            ..
+        } = plan.keys
+        else {
             panic!("a crown in the window of the design");
         };
         let expected = [
@@ -121,9 +139,13 @@ fn a_tilted_key_never_takes_a_click_meant_for_its_neighbour() {
                 for angle in [(a0 + a1) / 2.0, a0 + 0.9, a1 - 0.9] {
                     let at = crown::polar(plan.circle, (inner + outer) / 2.0, angle);
                     live.point_at(at);
-                    let pressed = live.heard(iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)));
+                    let pressed = live.heard(iced::Event::Mouse(mouse::Event::ButtonPressed(
+                        mouse::Button::Left,
+                    )));
                     assert!(pressed.is_empty(), "nothing before the button goes up");
-                    let heard = live.heard(iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)));
+                    let heard = live.heard(iced::Event::Mouse(mouse::Event::ButtonReleased(
+                        mouse::Button::Left,
+                    )));
                     let heard: Vec<_> = heard.iter().map(name_of).collect();
                     assert_eq!(heard, vec![expected[index]], "key {index} at {angle}");
                 }
@@ -150,10 +172,21 @@ fn the_path_is_written_and_gone_to() {
         assert_eq!(view(&app).folder(), node(&app, ".cache/paru"));
 
         send(&mut app, Message::EditPath);
-        send(&mut app, Message::TypePath("/nowhere/that/is/not/there".to_string()));
+        send(
+            &mut app,
+            Message::TypePath("/nowhere/that/is/not/there".to_string()),
+        );
         send(&mut app, Message::GoToPath);
-        assert!(app.notice.as_ref().is_some_and(|notice| notice.is_error), "{:?}", app.notice);
-        assert_eq!(view(&app).folder(), node(&app, ".cache/paru"), "it stays where it was");
+        assert!(
+            app.notice.as_ref().is_some_and(|notice| notice.is_error),
+            "{:?}",
+            app.notice
+        );
+        assert_eq!(
+            view(&app).folder(),
+            node(&app, ".cache/paru"),
+            "it stays where it was"
+        );
 
         send(&mut app, Message::EditPath);
         send(&mut app, Message::EscapeFromField);
@@ -168,7 +201,10 @@ fn writing_in_the_search_field_opens_the_search() {
         let mut app = app_with(report(true));
         assert!(app.finder.is_none());
         send(&mut app, Message::TypeToFind("paru".to_string()));
-        assert_eq!(app.finder.as_ref().map(|finder| finder.typed.as_str()), Some("paru"));
+        assert_eq!(
+            app.finder.as_ref().map(|finder| finder.typed.as_str()),
+            Some("paru")
+        );
         // Before an analysis there is nothing to look in.
         let mut start = demo::app();
         send(&mut start, Message::TypeToFind("paru".to_string()));

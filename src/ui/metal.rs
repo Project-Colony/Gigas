@@ -126,9 +126,9 @@ impl Shape {
                 qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner
             }
             Self::Disc { radius } => (x - cx).hypot(y - cy) - radius,
-            Self::Meet(ref one, ref two) => one
-                .distance(cx, cy, x, y)
-                .max(two.distance(cx, cy, x, y)),
+            Self::Meet(ref one, ref two) => {
+                one.distance(cx, cy, x, y).max(two.distance(cx, cy, x, y))
+            }
         }
     }
 
@@ -512,7 +512,9 @@ pub fn picture(key: impl Hash, paint: impl FnOnce() -> Sheet) -> raster::Handle 
     key.hash(&mut hasher);
     let key = hasher.finish();
     {
-        let mut kept = kept().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut kept = kept()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         kept.tick += 1;
         let tick = kept.tick;
         if let Some((handle, used)) = kept.pictures.get_mut(&key) {
@@ -524,7 +526,9 @@ pub fn picture(key: impl Hash, paint: impl FnOnce() -> Sheet) -> raster::Handle 
     let sheet = paint();
     let (width, height) = sheet.size();
     let handle = raster::Handle::from_rgba(width as u32, height as u32, sheet.bytes());
-    let mut kept = kept().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut kept = kept()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let tick = kept.tick;
     if kept.pictures.len() >= KEPT
         && let Some(oldest) = kept
@@ -560,7 +564,11 @@ static SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0
 
 /// The window's scale factor: pictures are painted for it, the ground excepted.
 pub fn set_scale(scale: f32) {
-    let scale = if scale.is_finite() { scale.clamp(0.5, 4.0) } else { 1.0 };
+    let scale = if scale.is_finite() {
+        scale.clamp(0.5, 4.0)
+    } else {
+        1.0
+    };
     SCALE.store(scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -636,8 +644,16 @@ pub fn ground(tones: Tones, window: Size, centre: Point, radius: f32) -> raster:
         let area = Rectangle::with_size(window);
         let mut sheet = Sheet::new(tones, false, area, centre, 1.0);
         let stops = [
-            mix(tones.ground, tones.growth, if tones.strong { 0.0 } else { 0.035 }),
-            mix(tones.ground, tones.growth, if tones.strong { 0.0 } else { 0.022 }),
+            mix(
+                tones.ground,
+                tones.growth,
+                if tones.strong { 0.0 } else { 0.035 },
+            ),
+            mix(
+                tones.ground,
+                tones.growth,
+                if tones.strong { 0.0 } else { 0.022 },
+            ),
             tones.ground,
         ];
         let width = sheet.width;
@@ -904,7 +920,8 @@ pub fn bin_pixels(
         if flat {
             0.62
         } else {
-            deep + 0.10 + 0.78 * (-((q + 0.46) / 0.20).powi(2)).exp()
+            deep + 0.10
+                + 0.78 * (-((q + 0.46) / 0.20).powi(2)).exp()
                 + 0.26 * (-((q - 0.58) / 0.15).powi(2)).exp()
                 + 0.16 * (1.0 - q * q)
                 - 0.20 * ((q.abs() - 0.82).clamp(0.0, 1.0) / 0.18)
@@ -958,7 +975,10 @@ pub fn bin_pixels(
         }
         let e = ell(x, y, 0.0, 5.0, 15.0, 3.8);
         if e <= 1.0 {
-            put = Some(scaled(base, if t.dark { 1.18 } else { 1.15 } * lift - 0.25 * e));
+            put = Some(scaled(
+                base,
+                if t.dark { 1.18 } else { 1.15 } * lift - 0.25 * e,
+            ));
         }
         put
     };
@@ -1007,7 +1027,10 @@ pub fn bin_pixels(
                 || top_ring;
             if lip {
                 let tone = turned(q, 3.0) * 1.18;
-                put = Some(scaled(base, tone * lift * if top_ring { 1.12 } else { 0.82 }));
+                put = Some(scaled(
+                    base,
+                    tone * lift * if top_ring { 1.12 } else { 0.82 },
+                ));
             }
             if open && ell(x, y, 0.0, 26.0, 59.0, 10.5) <= 1.0 {
                 let glow = ((y - 24.0) / 14.0).clamp(0.0, 1.0) * if empty { 0.0 } else { 0.30 };
@@ -1015,7 +1038,10 @@ pub fn bin_pixels(
             }
             // The window.
             let (ww, wh, wy) = (47.0, 17.0, 91.0);
-            let bx = (x.abs() - ww + 8.0).max(0.0).hypot(((y - wy).abs() - wh + 8.0).max(0.0)) - 8.0;
+            let bx = (x.abs() - ww + 8.0)
+                .max(0.0)
+                .hypot(((y - wy).abs() - wh + 8.0).max(0.0))
+                - 8.0;
             if bx <= 3.2 {
                 let f = if y - wy + x * 0.3 < 0.0 {
                     if t.dark { 0.34 } else { 0.66 }
@@ -1033,7 +1059,12 @@ pub fn bin_pixels(
                 Some(color) => [color[0], color[1], color[2], 1.0],
                 None => {
                     let shadow = (1.0 - ell(x, y, 6.0, 164.0, 88.0, 15.0)).clamp(0.0, 1.0);
-                    [shade[0], shade[1], shade[2], shadow * if t.dark { 0.75 } else { 0.30 }]
+                    [
+                        shade[0],
+                        shade[1],
+                        shade[2],
+                        shadow * if t.dark { 0.75 } else { 0.30 },
+                    ]
                 }
             };
         }
@@ -1244,7 +1275,11 @@ mod tests {
             drop: 4.0,
             ..Paint::default()
         };
-        sheet.paint(&Shape::sector(640.0, 806.0, 264.8, 275.2, 1.0, 7.0), tones.raised, key);
+        sheet.paint(
+            &Shape::sector(640.0, 806.0, 264.8, 275.2, 1.0, 7.0),
+            tones.raised,
+            key,
+        );
         let hollow = Paint {
             brush: 0.0,
             sunk: true,
@@ -1292,7 +1327,11 @@ mod tests {
             glow: Some((t.lit, 0.26, 15.0)),
             ..Paint::default()
         };
-        sheet.paint(&Shape::sector(40.0, 90.0, 30.0, 150.0, 2.75, 8.0), t.fed, chosen);
+        sheet.paint(
+            &Shape::sector(40.0, 90.0, 30.0, 150.0, 2.75, 8.0),
+            t.fed,
+            chosen,
+        );
         let hatched = Paint {
             brush: 0.3,
             hatch: Some((t.well, 9.0, 0.75)),
@@ -1301,11 +1340,19 @@ mod tests {
             ..Paint::default()
         };
         let fill = mix(t.accent, t.ground, 0.62);
-        sheet.paint(&Shape::sector(40.0, 90.0, 200.0, 330.0, 2.75, 8.0), fill, hatched);
+        sheet.paint(
+            &Shape::sector(40.0, 90.0, 200.0, 330.0, 2.75, 8.0),
+            fill,
+            hatched,
+        );
         sheet
     }
 
-    fn compare(name: &str, got: impl Fn(usize, usize) -> [u8; 4], want: &[(usize, usize, [u8; 4])]) {
+    fn compare(
+        name: &str,
+        got: impl Fn(usize, usize) -> [u8; 4],
+        want: &[(usize, usize, [u8; 4])],
+    ) {
         for (x, y, want) in want {
             let got = got(*x, *y);
             let gap = (0..4).map(|k| got[k].abs_diff(want[k])).max().unwrap_or(0);
@@ -1371,13 +1418,25 @@ mod tests {
         for _ in 0..3 {
             let _ = picture(("test", 41), || {
                 painted += 1;
-                Sheet::new(tones, false, Rectangle::with_size(Size::new(4.0, 4.0)), Point::ORIGIN, 1.0)
+                Sheet::new(
+                    tones,
+                    false,
+                    Rectangle::with_size(Size::new(4.0, 4.0)),
+                    Point::ORIGIN,
+                    1.0,
+                )
             });
         }
         assert_eq!(painted, 1);
         let _ = picture(("test", 42), || {
             painted += 1;
-            Sheet::new(tones, false, Rectangle::with_size(Size::new(4.0, 4.0)), Point::ORIGIN, 1.0)
+            Sheet::new(
+                tones,
+                false,
+                Rectangle::with_size(Size::new(4.0, 4.0)),
+                Point::ORIGIN,
+                1.0,
+            )
         });
         assert_eq!(painted, 2);
     }

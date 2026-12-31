@@ -480,11 +480,17 @@ fn the_window_answers_to_the_mouse() {
         assert!(matches!(app.side, Side::Caches(_)));
         send(&mut app, Message::CloseSide);
 
-        let bin = Point::new(plan.corners.bin.x, plan.corners.bin.y + 85.0 * plan.corners.bin_size);
+        let bin = Point::new(
+            plan.corners.bin.x,
+            plan.corners.bin.y + 85.0 * plan.corners.bin_size,
+        );
         click(&mut app, bin);
         assert!(matches!(app.side, Side::Bin(_)));
         send(&mut app, Message::CloseSide);
-        click(&mut app, Point::new(plan.top.name.x + 20.0, plan.top.name.y));
+        click(
+            &mut app,
+            Point::new(plan.top.name.x + 20.0, plan.top.name.y),
+        );
         assert!(app.preferences_open);
     });
 }

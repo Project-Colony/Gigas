@@ -98,7 +98,10 @@ fn the_handle_goes_back_in_time_and_escape_returns() {
         let chosen = view(&live.app).chosen();
         let look = Look::current(live.app.window);
         let plan = Plan::new(live.app.window, &look);
-        let on_a_part = Point::new(plan.circle.x - 0.5 * plan.radius, plan.circle.y + 0.2 * plan.radius);
+        let on_a_part = Point::new(
+            plan.circle.x - 0.5 * plan.radius,
+            plan.circle.y + 0.2 * plan.radius,
+        );
         live.click(on_a_part);
         live.key(Named::Delete, Modifiers::empty());
         live.key(Named::Enter, Modifiers::empty());

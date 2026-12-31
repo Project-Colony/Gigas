@@ -77,8 +77,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use time::{Daily, TimerAnswer, TimerWork};
-use views::{View, Views};
 pub use views::PATH_FIELD;
+use views::{View, Views};
 use waiting::Waiting;
 
 /// The names of the lists that the arrows scroll.

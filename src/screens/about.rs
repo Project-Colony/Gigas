@@ -32,7 +32,9 @@ pub fn view<'a>(
     in_foot: bool,
 ) -> (Element<'a, Message>, Vec<(String, Message)>) {
     let (content, foot) = match explorer.about() {
-        _ if let Some(finding) = find::instead(app, look) => (beside_links(look, finding), Vec::new()),
+        _ if let Some(finding) = find::instead(app, look) => {
+            (beside_links(look, finding), Vec::new())
+        }
         Some(about) => chosen(app, explorer, about, look, size, in_foot),
         None => (empty(explorer, look), Vec::new()),
     };

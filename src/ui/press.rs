@@ -503,13 +503,16 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
             viewport,
             translation,
         );
-        let tip = self
-            .tip
-            .as_ref()
-            .filter(|_| shows)
-            .map(|tip| overlay::Element::new(Box::new(Card { tip: tip.clone(), beside: bounds })));
+        let tip = self.tip.as_ref().filter(|_| shows).map(|tip| {
+            overlay::Element::new(Box::new(Card {
+                tip: tip.clone(),
+                beside: bounds,
+            }))
+        });
         match (content, tip) {
-            (Some(content), Some(tip)) => Some(overlay::Group::with_children(vec![content, tip]).overlay()),
+            (Some(content), Some(tip)) => {
+                Some(overlay::Group::with_children(vec![content, tip]).overlay())
+            }
             (content, tip) => content.or(tip),
         }
     }
