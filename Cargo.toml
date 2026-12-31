@@ -29,6 +29,9 @@ dua-trash = "0.1.0"
 jiff = "1.1.1"
 # Opens a folder in the user's file manager. Called from src/desktop.rs only.
 open = "5.4.5"
+# Reads the icon of the window and saves the pictures of the tests. The version
+# iced_test uses.
+png = "0.18.1"
 # The window that picks a folder, through the desktop portal on Linux.
 rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -62,8 +65,12 @@ sysinfo = { version = "0.40.5", default-features = false, features = ["disk"] }
 [dev-dependencies]
 # Draws the window without a display, and clicks in it.
 iced_test = "0.14.0"
-# Saves the pictures of the window. The version iced_test uses.
-png = "0.18.1"
+
+# The icon and the version of gigas.exe, written by build.rs. Not only for
+# Windows: a build dependency runs on the computer that builds. No default
+# features: they read a table of this file that build.rs does not use.
+[build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
 
 # The pictures of the tests take minutes without it.
 [profile.dev.package.tiny-skia]
