@@ -12,9 +12,8 @@ confirm to the system's bin. It never deletes a file for good. In scope:
 
 ## Supported versions
 
-There is no release yet: report against the `main` branch. Once releases
-exist, only the **latest release** receives security fixes. The fix for a
-vulnerability is the next release, not a patch to an older one.
+Only the **latest release** receives security fixes. The fix for a vulnerability is
+the next release, not a patch to an older one.
 
 ## Reporting a vulnerability
 
@@ -22,6 +21,6 @@ Please report vulnerabilities **privately** via
 [GitHub Security Advisories](https://github.com/Project-Colony/Gigas/security/advisories/new)
 ("Report a vulnerability"). Do not open a public issue for exploitable bugs.
 
-Include the version (`gigas --version`) or the commit, the platform, and the
+Include the version (`gigas --version`) or the commit, the platform and the
 steps or the file that reproduce it. The report stays private until a fix is
 out.

@@ -17,6 +17,14 @@ use std::process::ExitCode;
 /// folder its files live in.
 pub const NAME: &str = "Gigas";
 
+/// The icon of the program, for its window and its notifications.
+pub const ICON: &[u8] = include_bytes!("../assets/icons/icon.png");
+
+/// The name of the entry that Colony writes in the menu of the desktop. On Wayland a
+/// window brings no icon: the desktop takes the one of the entry of this name.
+#[cfg(target_os = "linux")]
+const DESKTOP_ENTRY: &str = "colony-gigas";
+
 fn main() -> ExitCode {
     // The system's language until the preferences are read: --help uses it.
     i18n::set_locale(i18n::system_locale());
@@ -57,10 +65,10 @@ fn main() -> ExitCode {
         .window(iced::window::Settings {
             size: ui::look::DRAWN_FOR,
             min_size: Some(iced::Size::new(360.0, 320.0)),
-            // What ties the window to its icon and to the user's window rules.
+            icon: window_icon(),
             #[cfg(target_os = "linux")]
             platform_specific: iced::window::settings::PlatformSpecific {
-                application_id: env!("CARGO_PKG_NAME").to_string(),
+                application_id: DESKTOP_ENTRY.to_string(),
                 ..Default::default()
             },
             ..iced::window::Settings::default()
@@ -74,6 +82,16 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// What Windows and X11 show for the window. It opens without one all the same.
+fn window_icon() -> Option<iced::window::Icon> {
+    let mut image = png::Decoder::new(std::io::Cursor::new(ICON))
+        .read_info()
+        .ok()?;
+    let mut pixels = vec![0; image.output_buffer_size()?];
+    let size = image.next_frame(&mut pixels).ok()?;
+    iced::window::icon::from_rgba(pixels, size.width, size.height).ok()
 }
 
 /// Whether a Wayland or X11 session is there, by the names its programs read.
@@ -103,5 +121,19 @@ fn choose_renderer() {
         if is_free(RENDERER) && is_software() {
             std::env::set_var(RENDERER, "tiny-skia");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The file has to be one that [`window_icon`] can read, with four colours of 8 bits.
+    #[test]
+    fn the_window_has_the_icon_of_the_program() {
+        let (pixels, size) = window_icon().unwrap().into_raw();
+        assert_eq!((size.width, size.height), (512, 512));
+        assert!(pixels.chunks(4).any(|pixel| pixel[3] == 255));
+        assert_eq!(pixels[3], 0, "nothing in the corner");
     }
 }

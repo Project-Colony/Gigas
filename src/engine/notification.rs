@@ -1,11 +1,12 @@
 //! Shows a warning, whose button works as long as the measure waits for it. The
 //! only caller of `notify-rust`.
 
+use super::storage::create_private;
 use super::warning::Warning;
 use crate::NAME;
 use crate::i18n::t;
 use notify_rust::{Notification, Timeout};
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -30,6 +31,9 @@ pub fn show(warning: &Warning, can_open: bool, on_shown: &mut dyn FnMut()) -> Re
         .summary(&warning.title)
         .body(&warning.body)
         .timeout(Timeout::Never);
+    if let Some(icon) = icon_file() {
+        notification.icon(&icon);
+    }
     let plain = notification.clone();
     if can_open {
         // Under these names, a click on the text counts too.
@@ -72,6 +76,14 @@ pub fn show(warning: &Warning, can_open: bool, on_shown: &mut dyn FnMut()) -> Re
             Ok(())
         }
     }
+}
+
+/// The icon, which a service reads from a file. The notification comes without one when
+/// it cannot be written.
+fn icon_file() -> Option<String> {
+    let file = colony_ui::paths::data_dir(NAME).ok()?.join("icon.png");
+    create_private(&file).ok()?.write_all(crate::ICON).ok()?;
+    file.into_os_string().into_string().ok()
 }
 
 /// Opens the window outside of the service of the measure: systemd ends what is

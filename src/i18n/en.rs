@@ -9,7 +9,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
          \x20      {bin} growth [FOLDER] [--since 7d] [--json]\n\
          \x20      {bin} status [--json]\n\n\
          With no argument, {name} opens its window. With a folder, it analyses\n\
-         that folder at once, and --show goes to a folder inside it.\n\n\
+         that folder at once. --show goes to a folder inside it.\n\n\
          Commands:\n\
          \x20 scan      Read a folder and print what it holds\n\
          \x20 growth    Print what took space, from the analyses that are kept.\n\
@@ -28,7 +28,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("unknown_argument", "Unknown argument: {arg}"),
     (
         "no_display",
-        "{name} opens a window, and there is no display here. Start it from your desktop.",
+        "{name} opens a window, but there is no display here. Start it from your desktop.",
     ),
     ("option_needs_value", "{option} needs a value."),
     (
@@ -215,7 +215,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("partial_fact", "The analysis was stopped before the end."),
     (
         "partial_after",
-        "You can look around. Nothing can go to the bin, and nothing is kept for the comparisons.",
+        "You can look around. Nothing can go to the bin and nothing is kept for the comparisons.",
     ),
     ("prefix_fact", "The Windows folders of one Steam game."),
     (
@@ -529,7 +529,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "copies_none_goes_yet",
-        "None of the other copies can go to the bin. Keep one that has the lock, and this one is free to go.",
+        "None of the other copies can go to the bin. Keep one that has the lock, then this one is free to go.",
     ),
     ("copies_oldest", "It is the oldest."),
     ("copies_kept", "To keep"),
@@ -580,7 +580,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("rest_compressed", "Compression"),
     (
         "rest_compressed_text",
-        "This disk compresses files. They take less than the size that Gigas shows, and Linux tells the real one to the administrator only.",
+        "This disk compresses files. They take less than the size that Gigas shows. Linux tells the real one to the administrator only.",
     ),
     ("rest_see_one", "See it"),
     ("rest_see_many", "See them"),
@@ -615,11 +615,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("rest_btrfs", "Space set aside by btrfs"),
     (
         "rest_btrfs_fine",
-        "Nothing to do here. btrfs sets space aside in blocks before it writes: it has {left} left to set aside, and the index of your files takes {percent}% of its share.",
+        "Nothing to do here. btrfs sets space aside in blocks before it writes: it has {left} left to set aside. The index of your files takes {percent}% of its share.",
     ),
     (
         "rest_btrfs_tight",
-        "This disk may soon say that it is full although {free} are free. btrfs sets space aside in blocks before it writes: only {left} are left to set aside, and the index of your files already takes {percent}% of its share. This command frees half empty blocks:",
+        "This disk may soon say that it is full although {free} are free. btrfs sets space aside in blocks before it writes: only {left} are left to set aside. The index of your files already takes {percent}% of its share. This command frees half empty blocks:",
     ),
     ("rest_unknown", "The disk itself"),
     (
@@ -709,7 +709,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("caution_saves", "There are saved Steam games in {path}."),
     (
         "caution_large",
-        "This is more than 50 GiB or 100,000 files, and Gigas does not know what it is.",
+        "This is more than 50 GiB or 100,000 files. Gigas does not know what it is.",
     ),
     (
         "ignored_by_git",
@@ -982,11 +982,11 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "history_restarted",
-        "The past sizes could not be read. The old file is now {path}, and a new history starts with this analysis.",
+        "The past sizes could not be read. The old file is now {path}. A new history starts with this analysis.",
     ),
     (
         "history_newer",
-        "A later version of Gigas wrote the past sizes. They stay as they are, and this analysis is not added.",
+        "A later version of Gigas wrote the past sizes. They stay as they are and this analysis is not added.",
     ),
     ("daily_on", "The daily measure is on."),
     ("daily_off", "The daily measure is off."),
@@ -1199,7 +1199,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "refusal_both_gone",
-        "The copy to keep, {path}, disappeared during the move. This one is in the bin, and you can put it back.",
+        "The copy to keep, {path}, disappeared during the move. This one is in the bin. You can put it back.",
     ),
     (
         "refusal_kept_for",
@@ -1272,7 +1272,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("protection_desc", "Folders that never go to the bin."),
     (
         "protection_always",
-        "Always protected: your home folder and the folders in it that programs expect, your own folders such as Documents (what they hold can go), Colony folders, keys and keyrings, browser profiles, Steam saves, the notes and settings of coding assistants, Lilypad vaults, restic backups, and Git repositories with work that is only on this computer.",
+        "Always protected: your home folder and the folders in it that programs expect, your own folders such as Documents (what they hold can go), Colony folders, keys and keyrings, browser profiles, Steam saves, the notes and settings of coding assistants, Lilypad vaults, restic backups and Git repositories with work that is only on this computer.",
     ),
     (
         "protection_example",
@@ -1289,14 +1289,14 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "protection_lost",
-        "Your preferences were damaged, and your list of protected folders went with them. Nothing goes to the bin until you confirm the list in Preferences, Protection.",
+        "Your preferences were damaged. Your list of protected folders went with them. Nothing goes to the bin until you confirm the list in Preferences, Protection.",
     ),
     ("protection_lost_file", "The old file is kept here: {path}"),
     ("protection_complete", "My list is complete"),
     ("preferences_cat_time", "Over time"),
     (
         "time_desc",
-        "What counts as growth, the daily measure, and the folders left out.",
+        "What counts as growth, the daily measure and the folders left out.",
     ),
     ("growth_title", "What has grown"),
     ("growth_size", "Orange from"),
@@ -1337,7 +1337,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "left_out_lost",
-        "Your list of folders left out was damaged, and a part of it is missing. Gigas reads those folders again. Complete the list, then confirm it in Preferences, Over time.",
+        "Your list of folders left out was damaged. A part of it is missing. Gigas reads those folders again. Complete the list, then confirm it in Preferences, Over time.",
     ),
     ("left_out_entry", "{path} ({size})"),
     ("preferences_section_shortcuts", "Keyboard shortcuts"),
@@ -1441,7 +1441,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("preferences_language_fr", "Français"),
     (
         "preferences_about_desc",
-        "Shows what fills a disk, and what grew.",
+        "Shows what fills a disk and what grew.",
     ),
     ("preferences_about_version", "Version {version}"),
     ("preferences_about_license", "License: GPL-3.0-or-later"),
