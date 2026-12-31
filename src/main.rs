@@ -61,7 +61,6 @@ fn main() -> ExitCode {
         )
         .title(NAME)
         .theme(app::App::theme)
-        .subscription(app::App::subscription)
         .default_font(colony_ui::ui_font())
         .window(iced::window::Settings {
             size: ui::look::DRAWN_FOR,

@@ -696,6 +696,25 @@ mod by_hand {
             .collect()
     }
 
+    /// A fast mouse moves a thousand times a second, and all of it comes at once after
+    /// a moment without an answer. The key behind it was lost.
+    #[test]
+    fn a_key_behind_thousands_of_moves_is_heard() {
+        with_globals(|| {
+            let mut live = Live::new(demo());
+            let moved = |step: u16| {
+                let position = Point::new(f32::from(step % 600), 200.0);
+                Event::Mouse(mouse::Event::CursorMoved { position })
+            };
+            let mut events: Vec<_> = (0..3000).map(moved).collect();
+            events.extend(iced_test::simulator::typewrite("l"));
+            live.send_all(&events);
+            assert_eq!(view(&live.app).stage, Stage::List);
+            live.press(Button::Back);
+            assert_eq!(view(&live.app).stage, Stage::Circle, "the side buttons too");
+        });
+    }
+
     #[test]
     fn a_part_is_carried_to_the_bin_and_nothing_moves() {
         with_globals(|| {

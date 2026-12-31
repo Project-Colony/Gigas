@@ -22,6 +22,8 @@ mod layout_tests;
 #[cfg(test)]
 mod live;
 #[cfg(test)]
+mod redraw_tests;
+#[cfg(test)]
 mod shots;
 #[cfg(test)]
 mod tests;
@@ -52,6 +54,7 @@ use crate::engine::scan::{Progress, Request};
 use crate::engine::tree::NodeId;
 use crate::i18n::{self, t, t_with};
 use crate::preferences::{self, Edit, Growth, Language, Prefs};
+use crate::ui::hear::Hear;
 use crate::ui::rows;
 use crate::ui::rows::Heights;
 use crate::ui::{Look, Plan, ring};
@@ -65,7 +68,7 @@ use explorer::{Explorer, Filter, Stage, Step};
 use finder::Finder;
 use hand::{Carried, Menu};
 use iced::keyboard;
-use iced::{Element, Event, Point, Size, Subscription, Task, Theme, mouse, window};
+use iced::{Element, Event, Point, Size, Task, Theme, event, mouse, window};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1395,32 +1398,6 @@ impl App {
         lines.position(|node| *node == chosen)
     }
 
-    pub fn subscription(&self) -> Subscription<Message> {
-        Subscription::batch([
-            keyboard::listen().map(Message::Key),
-            iced::event::listen_with(|event, status, _window| match event {
-                // A field takes this key for itself, and only lets go of the
-                // keyboard.
-                Event::Keyboard(keyboard::Event::KeyPressed {
-                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
-                    ..
-                }) if status == iced::event::Status::Captured => Some(Message::EscapeFromField),
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Back)) => {
-                    Some(Message::Back)
-                }
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Forward)) => {
-                    Some(Message::Forward)
-                }
-                Event::Window(
-                    window::Event::Opened { size, .. } | window::Event::Resized(size),
-                ) => Some(Message::Resized(size)),
-                Event::Window(window::Event::Unfocused) => Some(Message::Unfocused),
-                Event::Window(window::Event::Focused) => Some(Message::Focused),
-                _ => None,
-            }),
-        ])
-    }
-
     /// The iced theme built from the active palette, so the widgets colony-ui
     /// does not draw (scrollbars, the drop-down list) match the rest.
     pub fn theme(&self) -> Theme {
@@ -1439,7 +1416,30 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        screens::view(self)
+        Hear::new(screens::view(self), heard).into()
+    }
+}
+
+/// What the window is told by an event, which a control may have captured.
+fn heard(event: &Event, status: event::Status) -> Option<Message> {
+    let is_free = status == event::Status::Ignored;
+    match event {
+        Event::Keyboard(key @ keyboard::Event::KeyPressed { .. }) if is_free => {
+            Some(Message::Key(key.clone()))
+        }
+        // A field takes this key for itself, and only lets go of the keyboard.
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Escape),
+            ..
+        }) => Some(Message::EscapeFromField),
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Back)) => Some(Message::Back),
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Forward)) => Some(Message::Forward),
+        Event::Window(window::Event::Opened { size, .. } | window::Event::Resized(size)) => {
+            Some(Message::Resized(*size))
+        }
+        Event::Window(window::Event::Unfocused) => Some(Message::Unfocused),
+        Event::Window(window::Event::Focused) => Some(Message::Focused),
+        _ => None,
     }
 }
 

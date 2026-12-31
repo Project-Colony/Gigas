@@ -63,6 +63,9 @@ percent-encoding = "2.3.2"
 sysinfo = { version = "0.40.5", default-features = false, features = ["disk"] }
 
 [dev-dependencies]
+# What the processor draws again between two views. The versions iced uses.
+iced_tiny_skia = "0.14.1"
+tiny-skia = { version = "0.11.4", default-features = false }
 # Draws the window without a display, and clicks in it.
 iced_test = "0.14.0"
 

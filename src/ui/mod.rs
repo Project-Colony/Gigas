@@ -8,6 +8,7 @@ pub mod circle;
 pub mod controls;
 pub mod fit;
 pub mod focus;
+pub mod hear;
 pub mod look;
 pub mod plan;
 pub mod press;

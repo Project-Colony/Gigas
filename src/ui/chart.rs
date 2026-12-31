@@ -4,7 +4,7 @@
 use super::fit::measure;
 use super::focus::Focus;
 use super::look::{Look, mix};
-use super::press::{cover, paint};
+use super::press::paint;
 use crate::engine::history::Point as Mark;
 use crate::i18n::{t, t_with};
 use crate::wording;
@@ -337,7 +337,6 @@ impl<Message> Widget<Message, Theme, Renderer> for Chart<'_, Message> {
         let (width, height) = (bounds.width, look.px(self.height));
         let points = self.points(width, height);
         paint(renderer, bounds, |frame| {
-            cover(frame);
             self.draw_curve(frame, &points, height);
             if let Some(compared) = self.compared.and_then(|index| points.get(index)) {
                 // Whole at both ends of the time.

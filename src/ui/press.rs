@@ -13,9 +13,9 @@ use iced::animation::Animation;
 use iced::keyboard::{self, Key, key::Named};
 use iced::time::Instant;
 use iced::widget::Id;
-use iced::widget::canvas::{Frame, Path};
+use iced::widget::canvas::Frame;
 use iced::{
-    Color, Element, Event, Length, Padding, Point, Rectangle, Renderer, Size, Theme, Vector, touch,
+    Element, Event, Length, Padding, Point, Rectangle, Renderer, Size, Theme, Vector, touch,
 };
 use iced::{alignment, window};
 
@@ -428,22 +428,6 @@ impl<'a, Message: Clone + 'a> From<Press<'a, Message>> for Element<'a, Message> 
     fn from(press: Press<'a, Message>) -> Self {
         Self::new(press)
     }
-}
-
-/// Marks the whole of a drawing as its place. The software renderer of iced erases a
-/// line as if it had no width, and would leave its edges when it goes: two points in
-/// the corners, which nobody sees, make it erase everything.
-pub fn cover(frame: &mut Frame) {
-    let size = frame.size();
-    let points = Path::new(|path| {
-        for corner in [
-            Point::ORIGIN,
-            Point::new(size.width - 1.0, size.height - 1.0),
-        ] {
-            path.rectangle(corner, Size::new(1.0, 1.0));
-        }
-    });
-    frame.fill(&points, Color::TRANSPARENT);
 }
 
 /// Draws paths inside `bounds`.
