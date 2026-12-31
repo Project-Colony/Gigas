@@ -9,7 +9,6 @@ use crate::ui::crown::{self, GROUPS};
 use crate::ui::plan::Keys;
 use iced::keyboard::Modifiers;
 use iced::keyboard::key::Named;
-use std::collections::BTreeSet;
 
 /// The name of a message, without what it carries.
 fn name_of(message: &Message) -> String {
@@ -35,11 +34,12 @@ fn busy(width: f32, height: f32) -> App {
     app
 }
 
-/// What Enter does on each control that Tab stops at, in their order, once around.
+/// What Enter does on each control that Tab stops at, in their order, once around. A
+/// message that carries a stage keeps it: the three views are told apart.
 fn what_tab_and_enter_do(app: App) -> Vec<String> {
     let mut live = Live::new(app);
     let mut all = Vec::new();
-    for _ in 0..90 {
+    for _ in 0..130 {
         live.tab(1);
         let enter = iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
             key: iced::keyboard::Key::Named(Named::Enter),
@@ -50,13 +50,16 @@ fn what_tab_and_enter_do(app: App) -> Vec<String> {
             text: None,
             repeat: false,
         });
-        let heard: Vec<_> = live.heard(enter).iter().map(name_of).collect();
+        let heard = live.heard(enter);
         // Enter also reaches the window when no control takes it.
         let pressed = heard
-            .into_iter()
-            .find(|name| name != "Key")
-            .unwrap_or_default();
-        all.push(pressed);
+            .iter()
+            .find(|message| !matches!(message, Message::Key(_)));
+        all.push(match pressed {
+            Some(Message::Show(stage)) => format!("Show({stage:?})"),
+            Some(message) => name_of(message),
+            None => String::new(),
+        });
     }
     all
 }
@@ -73,31 +76,47 @@ fn every_control_of_the_cadran_is_reached_by_tab_and_pressed_by_enter() {
             (900.0, 700.0),
         ] {
             let app = busy(width, height);
-            let narrow = Plan::new(app.window, &Look::current(app.window)).narrow;
+            let plan = Plan::new(app.window, &Look::current(app.window));
             let pressed = what_tab_and_enter_do(app);
-            let seen: BTreeSet<&str> = pressed.iter().map(String::as_str).collect();
-            let name = format!("{width}x{height}: {pressed:?}");
+            // Once around: the shortest length after which Tab says the same again.
+            let period = (1..pressed.len() / 2)
+                .find(|length| {
+                    (0..pressed.len() - length).all(|i| pressed[i] == pressed[i + length])
+                })
+                .expect("Tab goes around");
+            let round = &pressed[..period];
+            let count = |name: &str| round.iter().filter(|seen| *seen == name).count();
+            let name = format!("{width}x{height}: {round:?}");
             let mut wanted = vec![
-                "TogglePreferences", // the name, and the last key
                 "Back",
                 "Up",
                 "FindNext", // the search field
                 "AnalyseAgain",
-                "ChooseWhere", // the key Ouvrir, and the disk
-                "Show",        // circle, list, large files
+                "Show(List)",
+                "Show(LargeFiles)",
                 "Copies",
                 "ShowAllCaches",
                 "Enter", // a crumb, and the foot of the page
             ];
-            if !narrow {
-                // The bin, the key of what waits or its button in the foot of the page.
-                wanted.extend(["EditPath", "ShowNotRead", "GoToOther", "ShowBin"]);
+            if plan.circle_fits {
+                wanted.push("Show(Circle)");
+            }
+            if !plan.narrow {
+                wanted.extend(["EditPath", "ShowNotRead", "GoToOther"]);
+                // The key Ouvrir and the key of the disk.
+                assert!(count("ChooseWhere") >= 2, "{name}: ChooseWhere");
+                // The bin, and the key of what waits or its button in the foot.
+                assert!(count("ShowBin") >= 2, "{name}: ShowBin");
+            } else {
+                wanted.push("ChooseWhere");
             }
             for message in wanted {
-                assert!(seen.contains(message), "{name}: {message}");
+                assert!(count(message) >= 1, "{name}: {message}");
             }
-            // The bar first: the name of the program.
-            assert_eq!(pressed[0], "TogglePreferences", "{name}");
+            // The name of the program first, the key Préférences among the keys.
+            assert_eq!(round[0], "TogglePreferences", "{name}");
+            let preferences = if plan.top.name_size > 0.0 { 2 } else { 1 };
+            assert!(count("TogglePreferences") >= preferences, "{name}");
         }
     });
 }

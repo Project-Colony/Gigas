@@ -13,7 +13,7 @@ use crate::ui::controls::{Plate, plate_ring, plate_under};
 use crate::ui::fit::{fit, measure};
 use crate::ui::look::mix;
 use crate::ui::plan::Top;
-use crate::ui::press::Status;
+use crate::ui::press::{Status, paint};
 use crate::ui::{Look, Plan, Press, icons};
 use crate::wording;
 use iced::alignment::{Horizontal, Vertical};
@@ -312,8 +312,8 @@ fn path_field<'a>(app: &'a App, look: &Look, top: &Top, at: Rectangle) -> Elemen
             .on_submit(Message::GoToPath)
             .size(size)
             .font(look.typo.regular)
-            .padding(0)
-            .style(move |_theme, _status| clear_field(&look_copy))
+            .padding([look.px(2.0), look.px(6.0)])
+            .style(move |_theme, status| clear_field(&look_copy, status))
             .into()
     } else {
         let room = at.width - look.px(14.0 + 27.0 + 70.0);
@@ -328,22 +328,19 @@ fn path_field<'a>(app: &'a App, look: &Look, top: &Top, at: Rectangle) -> Elemen
     .align_y(Vertical::Center);
     let editing = app.path_typed.is_some();
     let look = *look;
-    let press = Press::new(field, move |frame: &mut Frame, status: Status| {
-        hollow(&look, editing)(frame, status);
-        let at = Point::new(look.px(14.0) + icon / 2.0, frame.height() / 2.0);
-        icons::draw(
-            frame,
-            "drive",
-            at,
-            icon,
-            look.px(1.5),
-            look.tones.soft_on(look.tones.field),
-        );
-    })
-    .on_press_maybe((!editing).then_some(Message::EditPath))
-    .align(Horizontal::Left, Vertical::Center)
-    .width(at.width)
-    .height(at.height);
+    let press = Press::new(field, |_: &mut Frame, _: Status| {})
+        .under(move |renderer, bounds, status| {
+            paint(renderer, bounds, |frame| {
+                hollow(&look, editing)(frame, status);
+                let at = Point::new(look.px(14.0) + icon / 2.0, frame.height() / 2.0);
+                let color = look.tones.soft_on(look.tones.field);
+                icons::draw(frame, "drive", at, icon, look.px(1.5), color);
+            });
+        })
+        .on_press_maybe((!editing).then_some(Message::EditPath))
+        .align(Horizontal::Left, Vertical::Center)
+        .width(at.width)
+        .height(at.height);
     pin(press).x(at.x).y(at.y).into()
 }
 
@@ -359,8 +356,12 @@ fn crumbs_row<'a>(app: &App, look: &Look, top: &Top, room: f32) -> Element<'a, M
             .sum::<f32>()
     };
     while all.len() > 2 && width(&all) > room {
-        // The first after the disk goes, and an ellipsis takes its place.
+        // The first after the disk goes, and an ellipsis takes its place. The last
+        // one, the folder on screen, stays.
         if all[1].words == "…" {
+            if all.len() == 3 {
+                break;
+            }
             all.remove(2);
         } else {
             all[1] = Crumb {
@@ -442,11 +443,19 @@ fn crumbs_row<'a>(app: &App, look: &Look, top: &Top, room: f32) -> Element<'a, M
     line.into()
 }
 
-/// A text field without its own box: the hollow is drawn under it.
-fn clear_field(look: &Look) -> text_input::Style {
+/// A text field without its own box: the hollow is drawn under it. The keyboard on
+/// it shows as an accent edge around the words.
+fn clear_field(look: &Look, status: text_input::Status) -> text_input::Style {
+    let focused = matches!(status, text_input::Status::Focused { .. });
     text_input::Style {
         background: iced::Color::TRANSPARENT.into(),
-        border: border::rounded(0.0).width(0.0),
+        border: border::rounded(5.0)
+            .color(if focused {
+                look.tones.accent
+            } else {
+                iced::Color::TRANSPARENT
+            })
+            .width(if focused { 2.0 } else { 0.0 }),
         icon: look.tones.soft,
         placeholder: look.tones.soft_on(look.tones.field),
         value: look.tones.ink,
@@ -470,8 +479,8 @@ fn search<'a>(app: &'a App, look: &Look, top: &Top) -> Element<'a, Message> {
         .on_submit(Message::FindNext(Step::Next))
         .size(size)
         .font(look.typo.regular)
-        .padding(0)
-        .style(move |_theme, _status| clear_field(&look_copy));
+        .padding([look.px(2.0), look.px(6.0)])
+        .style(move |_theme, status| clear_field(&look_copy, status));
     let end: Element<'a, Message> = match app
         .finder
         .as_ref()
@@ -502,21 +511,25 @@ fn search<'a>(app: &'a App, look: &Look, top: &Top) -> Element<'a, Message> {
     .align_y(Vertical::Center);
     let focused = app.finder.is_some();
     let look = *look;
-    let press = Press::new(content, move |frame: &mut Frame, status: Status| {
-        hollow(&look, focused)(frame, status);
-        let at = Point::new(look.px(14.0) + icon / 2.0, frame.height() / 2.0);
-        let color = if is_ready {
-            look.tones.icon_on(crate::ui::tones::Face::Rest)
-        } else {
-            mix(look.tones.accent, look.tones.field, 0.6)
-        };
-        icons::draw(frame, "search", at, icon, look.px(1.7), color);
-    })
-    .on_press_maybe(is_ready.then_some(Message::OpenFinder))
-    .tab_stop(false)
-    .align(Horizontal::Left, Vertical::Center)
-    .width(at.width)
-    .height(at.height);
+    // The hollow under a layer of its own: a shape would hide the edge of the field.
+    let press = Press::new(content, |_: &mut Frame, _: Status| {})
+        .under(move |renderer, bounds, status| {
+            paint(renderer, bounds, |frame| {
+                hollow(&look, focused)(frame, status);
+                let at = Point::new(look.px(14.0) + icon / 2.0, frame.height() / 2.0);
+                let color = if is_ready {
+                    look.tones.icon_on(crate::ui::tones::Face::Rest)
+                } else {
+                    mix(look.tones.accent, look.tones.field, 0.6)
+                };
+                icons::draw(frame, "search", at, icon, look.px(1.7), color);
+            });
+        })
+        .on_press_maybe(is_ready.then_some(Message::OpenFinder))
+        .tab_stop(false)
+        .align(Horizontal::Left, Vertical::Center)
+        .width(at.width)
+        .height(at.height);
     pin(press).x(at.x).y(at.y).into()
 }
 
