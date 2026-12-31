@@ -112,6 +112,14 @@ impl Live {
         self.cache = interface.into_cache();
     }
 
+    /// The list of what to draw, for the processor.
+    pub fn on_the_processor(&mut self) -> &mut iced_tiny_skia::Renderer {
+        match &mut self.renderer {
+            Renderer::Secondary(renderer) => renderer,
+            Renderer::Primary(_) => panic!("the tests draw with the processor"),
+        }
+    }
+
     pub fn point_at(&mut self, at: Point) {
         self.cursor = mouse::Cursor::Available(at);
         self.send(Event::Mouse(mouse::Event::CursorMoved { position: at }));

@@ -1,5 +1,5 @@
 //! What the window hears: the keys that no control took, its size, and whether it is
-//! the one in use.
+//! the one in use. It also makes each frame a whole one, see [`cover`].
 //!
 //! It is a widget around everything and not a subscription. iced keeps 100 events at
 //! most for a subscription, and each move of the mouse is one. After a moment without
@@ -8,7 +8,8 @@
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, Widget, tree};
 use iced::advanced::{Clipboard, Shell, mouse, overlay, renderer};
-use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector, event};
+use iced::widget::canvas::{Frame, Path};
+use iced::{Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector, event};
 
 pub struct Hear<'a, Message> {
     content: Element<'a, Message>,
@@ -28,7 +29,25 @@ impl<'a, Message> Hear<'a, Message> {
     }
 }
 
-/// It has no state and no place of its own: everything but `update` is the content's.
+/// Marks the whole window as changed. The processor only draws again what iced (0.14)
+/// says has changed, and iced is wrong about two things: a line has no width, so its
+/// edges stay, and a text that takes the rank of a drawing is looked for beside that
+/// drawing, so its words are missing. Two points in the corners, which nobody sees, make
+/// the place of the whole.
+fn cover(frame: &mut Frame) {
+    let size = frame.size();
+    let points = Path::new(|path| {
+        for corner in [
+            Point::ORIGIN,
+            Point::new(size.width - 1.0, size.height - 1.0),
+        ] {
+            path.rectangle(corner, Size::new(1.0, 1.0));
+        }
+    });
+    frame.fill(&points, Color::TRANSPARENT);
+}
+
+/// It has no state and no place of its own: the rest is the content's.
 impl<Message> Widget<Message, Theme, Renderer> for Hear<'_, Message> {
     fn update(
         &mut self,
@@ -117,6 +136,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Hear<'_, Message> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        super::press::paint(renderer, layout.bounds(), cover);
         self.content
             .as_widget()
             .draw(tree, renderer, theme, style, layout, cursor, viewport);
