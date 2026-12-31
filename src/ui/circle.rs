@@ -1099,9 +1099,13 @@ fn fill(frame: &mut Frame, path: &Path, color: Color) {
 
 /// Writes one line centred on `at`.
 fn write(frame: &mut Frame, content: String, at: Point, (size, font, color): (f32, Font, Color)) {
+    // iced puts a line that is read from the right at the end of its room, even when
+    // there is none: Arabic and Hebrew names would be out of the window.
+    let room = measure(&content, font, size, f32::MAX).width.ceil();
     frame.fill_text(canvas::Text {
         content,
         position: at,
+        max_width: room,
         color,
         size: size.into(),
         font,

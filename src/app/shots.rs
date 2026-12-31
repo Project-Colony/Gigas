@@ -692,15 +692,37 @@ fn shots_of_small_windows() {
 }
 
 /// Folders that the design does not have: none, one, and many of one size.
+/// A home folder with these items and nothing else.
+fn of(items: Vec<demo::Item>) -> App {
+    let mut report = report(false);
+    report.scan.tree = demo::tree_of(HOME.as_ref(), &items);
+    report.caches.clear();
+    app_with(report)
+}
+
+/// iced writes such a line at the end of its room. Without an end, that was a panic on
+/// the processor and a missing name on the graphics card.
+#[test]
+fn names_that_are_read_from_the_right_are_in_the_circle() {
+    with_globals(|| {
+        let circle = |name| {
+            let app = of(vec![demo::Item::of(name, 900)]);
+            let line = (app.window.width * SCALE) as usize * 4;
+            let pixels = still(&app, "from-the-right");
+            // The text beside the circle has the name too.
+            let left = pixels.chunks(line).flat_map(|line| &line[..line.len() / 2]);
+            left.copied().collect::<Vec<_>>()
+        };
+        let names = [("سفر", "صور العائلة"), ("סרט", "סרטים מהחופש")];
+        for (short, long) in names {
+            assert!(circle(short) != circle(long), "{long} is not written");
+        }
+    });
+}
+
 #[test]
 fn shots_of_other_folders() {
     with_globals(|| {
-        let of = |items: Vec<demo::Item>| {
-            let mut report = report(false);
-            report.scan.tree = demo::tree_of(HOME.as_ref(), &items);
-            report.caches.clear();
-            app_with(report)
-        };
         let nothing = of(Vec::new());
         still(&nothing, "empty-folder");
         still(&with(nothing, [Message::ShowCaches]), "no-cache-at-all");
