@@ -389,7 +389,10 @@ fn key_list(app: &App, plan: &Plan) -> Vec<Key<Message>> {
         key(
             "same",
             t("key_copies"),
-            t("key_copies_more").to_string(),
+            // How far a search is, or what it found.
+            explorer
+                .filter(|explorer| explorer.copies.search().is_some() || explorer.copies.results().is_some())
+                .map_or_else(|| t("key_copies_more").to_string(), copies::link_text),
             page(matches!(app.side, Side::Copies(_))),
             (ready && copies_open).then_some(Message::Copies(Ask::Open)),
         ),
@@ -657,7 +660,7 @@ fn state_view<'a>(app: &App, explorer: &Explorer, look: &Look) -> Element<'a, Me
         all.push(state_link(look, unread));
     }
     all.push(bin_link(app, look, look.px(240.0)));
-    links(look, all.into_iter())
+    links(look, all)
 }
 
 /// How many lines [`state_view`] takes in `width`.

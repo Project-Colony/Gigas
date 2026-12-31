@@ -236,6 +236,7 @@ impl Sheet {
     }
 
     /// The colour at a pixel of the picture.
+    #[cfg(test)]
     pub fn at(&self, x: usize, y: usize) -> [f32; 4] {
         self.pixels[y * self.width + x]
     }

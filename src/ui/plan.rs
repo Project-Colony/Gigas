@@ -491,6 +491,7 @@ impl Plan {
 
     /// How far the housing of the crown goes to the left of the dial's centre, or
     /// where the rail ends.
+    #[cfg(test)]
     pub fn keys_edge(&self) -> f32 {
         match self.keys {
             Keys::Crown { edge, .. } => self.circle.x - edge,

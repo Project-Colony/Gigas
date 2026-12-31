@@ -110,6 +110,7 @@ impl<Message> iced::widget::canvas::Program<Message> for Drawn {
 }
 
 /// Whether there is an icon of that name.
+#[cfg(test)]
 pub fn has(name: &str) -> bool {
     ICONS.iter().any(|(own, _)| *own == name)
 }

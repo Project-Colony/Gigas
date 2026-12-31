@@ -263,6 +263,7 @@ fn words_of(look: &Look, word: &str, more: &str, small: bool) -> Words {
 
 /// Draws the icon and the words of a key with their middle at `at`. `icon_only`:
 /// the words are in the tip.
+#[expect(clippy::too_many_arguments, reason = "the parts of one key")]
 fn draw_words(
     frame: &mut Frame,
     look: &Look,
