@@ -291,7 +291,8 @@ fn a_name_is_written_in_the_centre_and_enter_goes_from_one_to_the_next() {
             "it goes around"
         );
 
-        send(&mut live.app, Message::EscapeFromField);
+        // The field takes it first.
+        live.key(Named::Escape, Modifiers::empty());
         assert!(live.app.finder.is_none());
         assert_eq!(
             chosen_name(view(&live.app)),

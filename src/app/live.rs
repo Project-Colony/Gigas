@@ -1,14 +1,14 @@
 //! A window without a screen that keeps its state from one event to the next, as
 //! the real one does: for what takes several steps, such as a drag.
 
-use super::{App, Message};
+use super::App;
 use iced::advanced::clipboard;
 use iced::advanced::graphics::text::font_system;
 use iced::advanced::renderer::Headless;
 use iced::advanced::widget::operation::{Operation, Outcome, focusable};
 use iced::keyboard::key::{Code, Named, Physical};
 use iced::keyboard::{self, Key, Location, Modifiers};
-use iced::{Event, Pixels, Point, Renderer, event, mouse, window};
+use iced::{Event, Pixels, Point, Renderer, mouse, window};
 use iced_test::runtime::user_interface::{Cache, State, UserInterface};
 use std::sync::Once;
 use std::time::Instant;
@@ -66,6 +66,12 @@ impl Live {
     /// Gives an event to the window, then its messages to the program, without
     /// the tasks that would touch the computer.
     pub fn send(&mut self, event: Event) -> window::RedrawRequest {
+        self.send_all(&[event])
+    }
+
+    /// The same for events that came together, as they do after a moment without an
+    /// answer.
+    pub fn send_all(&mut self, events: &[Event]) -> window::RedrawRequest {
         let mut interface = UserInterface::build(
             self.app.view(),
             self.app.window,
@@ -73,18 +79,14 @@ impl Live {
             &mut self.renderer,
         );
         let mut messages = Vec::new();
-        let (state, statuses) = interface.update(
-            std::slice::from_ref(&event),
+        let (state, _) = interface.update(
+            events,
             self.cursor,
             &mut self.renderer,
             &mut clipboard::Null,
             &mut messages,
         );
         self.cache = interface.into_cache();
-        // What no control took is for the program.
-        if let (Event::Keyboard(key), [event::Status::Ignored]) = (event, statuses.as_slice()) {
-            messages.push(Message::Key(key));
-        }
         for message in messages {
             drop(self.app.update(message));
         }
