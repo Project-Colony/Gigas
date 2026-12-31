@@ -6,7 +6,7 @@
 
 use super::fit::{fit, measure};
 use super::look::{Look, mix};
-use super::press::{DRAG_FROM, cover, paint};
+use super::press::{DRAG_FROM, paint};
 use super::ring::{self, Move, Slice};
 use colony_ui::{contrast_ratio, effects_enabled};
 use iced::advanced::layout::{self, Layout};
@@ -1099,9 +1099,13 @@ fn fill(frame: &mut Frame, path: &Path, color: Color) {
 
 /// Writes one line centred on `at`.
 fn write(frame: &mut Frame, content: String, at: Point, (size, font, color): (f32, Font, Color)) {
+    // iced puts a line that is read from the right at the end of its room, even when
+    // there is none: Arabic and Hebrew names would be out of the window.
+    let room = measure(&content, font, size, f32::MAX).width.ceil();
     frame.fill_text(canvas::Text {
         content,
         position: at,
+        max_width: room,
         color,
         size: size.into(),
         font,
@@ -1294,7 +1298,6 @@ where
     ) {
         let state = tree.state.downcast_ref::<State<What>>();
         paint(renderer, layout.bounds(), |frame| {
-            cover(frame);
             let at = state.centre();
             if self.searching && self.arcs.is_empty() {
                 self.draw_search(state, frame, at);

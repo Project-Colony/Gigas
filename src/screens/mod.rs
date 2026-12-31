@@ -954,7 +954,6 @@ fn list_line<'a>(
             let size = Size::new(frame.width(), frame.height() - 2.0);
             let at = Point::new(0.0, 1.0);
             let shape = Path::rounded_rectangle(at, size, border::radius(6.0));
-            crate::ui::press::cover(frame);
             frame.fill(&shape, fill);
         }
         if is_chosen {
@@ -1000,7 +999,6 @@ fn toast<'a>(look: &Look, notice: &Notice, width: f32) -> Element<'a, Message> {
         let shape = Path::rounded_rectangle(Point::new(1.0, 1.0), size, radius);
         frame.fill(&shape, mix(look.surface, look.accent, 0.1 * status.hover));
         let width = if status.focused { 3.0 } else { 1.5 };
-        crate::ui::press::cover(frame);
         frame.stroke(&shape, Stroke::default().with_color(edge).with_width(width));
     })
     .on_press(Message::DismissNotice)
