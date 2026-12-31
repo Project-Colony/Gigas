@@ -55,11 +55,15 @@ pub fn view<'a>(app: &App, basket: &'a Basket, look: &Look, size: Size) -> Eleme
     let page = if is_low {
         // The list has to be seen: the rest scrolls with it, after the names to
         // write.
-        let page = if basket.missing_name().is_some() {
-            column![list, summary]
-        } else {
-            column![summary, list]
-        };
+        // The list keeps its rank among them, or a field being written loses the
+        // keyboard when the last letter of a name comes.
+        let (before, after): (Element<'a, Message>, Element<'a, Message>) =
+            if basket.missing_name().is_some() {
+                (space().into(), summary.into())
+            } else {
+                (summary.into(), space().into())
+            };
+        let page = column![before, list, after];
         let page = page.push(back).spacing(look.px(12.0));
         column![title, scroll(look, page).id(SIDE).height(Length::Fill)]
     } else {
