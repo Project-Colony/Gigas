@@ -380,14 +380,24 @@ pub fn fitted_crumbs(app: &App, look: &Look, top: &Top, room: f32) -> Vec<(Crumb
             };
         }
     }
+    let others = |all: &[Crumb]| -> f32 {
+        let last = all.len().saturating_sub(1);
+        all[..last]
+            .iter()
+            .map(|crumb| {
+                let words = measure(&crumb.words, look.typo.regular, size, f32::MAX).width;
+                words.min(room * 0.3) + chevron
+            })
+            .sum()
+    };
+    // In a very short field the crumbs before the folder on screen go, the ellipsis
+    // first, then the disk.
+    let least = measure("…", look.typo.bold, size, f32::MAX).width;
+    while all.len() > 1 && others(&all) + least > room {
+        all.remove(if all.len() > 2 { 1 } else { 0 });
+    }
     let last = all.len().saturating_sub(1);
-    let others: f32 = all[..last]
-        .iter()
-        .map(|crumb| {
-            let words = measure(&crumb.words, look.typo.regular, size, f32::MAX).width;
-            words.min(room * 0.3) + chevron
-        })
-        .sum();
+    let others = others(&all);
     all.into_iter()
         .enumerate()
         .map(|(index, crumb)| {

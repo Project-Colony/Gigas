@@ -106,8 +106,9 @@ pub fn view<'a>(app: &'a App, look: &Look, plan: &Plan, under_list: bool) -> Ele
             return layers.width(Length::Fill).height(Length::Fill).into();
         }
         let lines = lines(app, explorer);
-        layers = layers.push(top_left(look, plan, &lines));
-        layers = layers.push(bottom_left(look, plan, lines));
+        let (key, ..) = disk_key_of(app, look, plan);
+        layers = layers.push(top_left(look, plan, &lines, key));
+        layers = layers.push(bottom_left(look, plan, lines, key));
     }
     layers = layers.push(disk_key(app, look, plan));
     layers.width(Length::Fill).height(Length::Fill).into()
@@ -159,9 +160,9 @@ pub fn lines_for_the_page<'a>(app: &App, look: &Look, plan: &Plan) -> Option<Ele
     Some(crate::ui::controls::links(look, all))
 }
 
-fn top_left<'a>(look: &Look, plan: &Plan, lines: &Lines) -> Element<'a, Message> {
-    let width = corner_width(look, plan)
-        .min(plan.corners.zone.width - plan.corners.disk_key.width - look.px(16.0));
+/// `key`: where the disk key is; the corner stays clear of it.
+fn top_left<'a>(look: &Look, plan: &Plan, lines: &Lines, key: Rectangle) -> Element<'a, Message> {
+    let width = corner_width(look, plan).min(key.x - plan.corners.zone.x - look.px(16.0));
     let lines = &Lines {
         top: if plan.form == Form::Wide {
             lines.top.clone()
@@ -210,12 +211,11 @@ fn top_left<'a>(look: &Look, plan: &Plan, lines: &Lines) -> Element<'a, Message>
         .into()
 }
 
-fn bottom_left<'a>(look: &Look, plan: &Plan, lines: Lines) -> Element<'a, Message> {
+fn bottom_left<'a>(look: &Look, plan: &Plan, lines: Lines, key: Rectangle) -> Element<'a, Message> {
     let zone = plan.corners.zone;
     let small = plan.corners.small;
     let s = look.typo.scale;
-    let width =
-        corner_width(look, plan).min(zone.width - plan.corners.disk_key.width - look.px(16.0));
+    let width = corner_width(look, plan).min(key.x - zone.x - look.px(16.0));
     let mut block = column![].spacing(look.px(6.0));
     if let Some((words_of, message)) = lines.rest {
         block = block.push(link_in(look, words_of, look.tones.soft, Some(message)));
@@ -294,7 +294,8 @@ fn bottom_left<'a>(look: &Look, plan: &Plan, lines: Lines) -> Element<'a, Messag
 }
 
 /// The disk of the analysis, which opens the choice of what to look at.
-fn disk_key<'a>(app: &App, look: &Look, plan: &Plan) -> Element<'a, Message> {
+/// Where the disk key is, and its two lines.
+fn disk_key_of(app: &App, look: &Look, plan: &Plan) -> (Rectangle, String, String) {
     let corners = &plan.corners;
     let at = corners.disk_key;
     let place = match &app.screen {
@@ -332,7 +333,6 @@ fn disk_key<'a>(app: &App, look: &Look, plan: &Plan) -> Element<'a, Message> {
         }
         None => (t("this_computer").to_string(), t("all_disks").to_string()),
     };
-    let open = !app.is_asking() && !matches!(app.screen, Screen::Reading(_));
     // Wider words (the dyslexia font) widen the key to its left, as long as it stays
     // beside the rim; past that they are cut.
     let needed = double_key_width(look, &title, &detail, corners.small);
@@ -348,6 +348,13 @@ fn disk_key<'a>(app: &App, look: &Look, plan: &Plan) -> Element<'a, Message> {
         }
         at = wider;
     }
+    (at, title, detail)
+}
+
+fn disk_key<'a>(app: &App, look: &Look, plan: &Plan) -> Element<'a, Message> {
+    let (at, title, detail) = disk_key_of(app, look, plan);
+    let corners = &plan.corners;
+    let open = !app.is_asking() && !matches!(app.screen, Screen::Reading(_));
     let key = double_key(
         look,
         "drive",
