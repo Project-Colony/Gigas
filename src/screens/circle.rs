@@ -195,6 +195,22 @@ pub fn dial<'a>(
             } else {
                 explorer.name_of(node)
             };
+            // The folder under the part it took the place of: go.png writes the
+            // shaders of Steam "Steam", where their kind has no room.
+            let top = slice.parent.map(|parent| slices[parent].what);
+            let way: Vec<NodeId> = std::iter::once(node)
+                .chain(tree.ancestors(node))
+                .take_while(|above| is_a_unit && Some(*above) != top)
+                .collect();
+            // A file without what follows its last dot: "vacances 2024" (bin.png).
+            let stem = || {
+                let stem = std::path::Path::new(&name).file_stem()?;
+                (!tree.node(node).is_folder()).then(|| stem.to_string_lossy().into_owned())
+            };
+            let short = (way.len().checked_sub(2))
+                .map(|below| explorer.name_of(way[below]))
+                .or_else(stem)
+                .filter(|short| short.chars().count() < name.chars().count());
             let new = if grown {
                 (gain(node) as f64 / room.max(1) as f64) as f32
             } else {
@@ -222,6 +238,7 @@ pub fn dial<'a>(
                 reading: is_read(node),
                 tied: tied.contains(&node),
                 rest,
+                short,
                 ..Piece::new(slice.clone(), name, size)
             }
         })

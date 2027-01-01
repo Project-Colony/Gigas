@@ -83,6 +83,9 @@ pub struct Piece<What> {
     pub tied: bool,
     /// What it holds that is too thin to be drawn, as "le reste" in the second ring.
     pub rest: Option<(String, &'static str)>,
+    /// A shorter name, for a part too thin for its own: "Steam" for the shaders of
+    /// go.png.
+    pub short: Option<String>,
 }
 
 impl<What> Piece<What> {
@@ -104,6 +107,7 @@ impl<What> Piece<What> {
             reading: false,
             tied: false,
             rest: None,
+            short: None,
         }
     }
 }
@@ -983,7 +987,8 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
                         quiet: bool,
                         lit: bool,
                         struck: bool,
-                        keep_off| {
+                        keep_off,
+                        short: Option<&str>| {
             let (inner, outer, start, sweep) = place;
             let ink = if quiet {
                 // Lighter words as long as they read.
@@ -1017,6 +1022,7 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
                 quiet,
                 struck,
                 keep_off,
+                short,
             };
             if let Some(label) = names::place(index, &spot, &kind) {
                 all.push(label);
@@ -1052,6 +1058,7 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
                 lit,
                 piece.gone,
                 keep_off,
+                piece.short.as_deref(),
             );
         }
         let count = self.pieces.len();
@@ -1078,6 +1085,7 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
                 false,
                 false,
                 None,
+                None,
             );
         }
         let (small, hidden) = self.rests();
@@ -1094,6 +1102,7 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
                 false,
                 false,
                 None,
+                None,
             );
         }
         if let (Some((start, sweep)), Some((_, name, centre))) = (hidden, &self.hidden) {
@@ -1108,6 +1117,7 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
                 false,
                 false,
                 false,
+                None,
                 None,
             );
         }
@@ -1173,6 +1183,7 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
                 piece.dimmed,
                 &piece.plus,
                 &piece.rest,
+                &piece.short,
                 // The words on the gold of what is ticked take another ink.
                 piece.ticked.to_bits(),
             )

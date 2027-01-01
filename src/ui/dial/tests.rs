@@ -367,27 +367,58 @@ fn the_way_to_the_bin_leaves_from_the_ticked_part_it_faces() {
 
 #[test]
 fn the_words_on_the_gold_of_what_is_ticked_read_on_it() {
-    let mut dial = dial(560.0);
-    dial.mode = Mode::Go;
-    // part 11, the largest of the second ring, ticked as a whole.
-    let index = dial
-        .pieces
-        .iter()
-        .position(|piece| piece.slice.what == 11)
-        .unwrap();
-    dial.pieces[index].mark = Mark::CanGo;
-    dial.pieces[index].ticked = 1.0;
-    let tones = dial.look.tones;
-    let (under, _) = dial.colour_of(index);
-    let gold = mix(under, ticked_face(&tones), TICKED_ALPHA);
-    let labels = dial.labels();
-    let label = labels
-        .iter()
-        .find(|label| label.piece == index)
-        .expect("named");
-    for line in &label.lines {
-        let ratio = colony_ui::contrast_ratio(line.color, gold);
-        assert!(ratio >= 4.5, "{} reads at {ratio} on the gold", line.text);
-        assert_eq!(line.color, tones.on(gold), "{}", line.text);
-    }
+    // The look follows the preferences, which are global.
+    crate::app::demo::with_globals(|| {
+        let mut dial = dial(560.0);
+        dial.mode = Mode::Go;
+        // part 11, the largest of the second ring, ticked as a whole.
+        let index = dial
+            .pieces
+            .iter()
+            .position(|piece| piece.slice.what == 11)
+            .unwrap();
+        dial.pieces[index].mark = Mark::CanGo;
+        dial.pieces[index].ticked = 1.0;
+        let tones = dial.look.tones;
+        let (under, _) = dial.colour_of(index);
+        let gold = mix(under, ticked_face(&tones), TICKED_ALPHA);
+        let labels = dial.labels();
+        let label = labels
+            .iter()
+            .find(|label| label.piece == index)
+            .expect("named");
+        for line in &label.lines {
+            let ratio = colony_ui::contrast_ratio(line.color, gold);
+            assert!(ratio >= 4.5, "{} reads at {ratio} on the gold", line.text);
+            assert_eq!(line.color, tones.on(gold), "{}", line.text);
+        }
+    });
+}
+
+#[test]
+fn a_thin_part_takes_its_short_name_when_its_own_has_no_room() {
+    // The look follows the preferences, which are global.
+    crate::app::demo::with_globals(|| {
+        let mut dial = dial(560.0);
+        let index = dial
+            .pieces
+            .iter()
+            .position(|piece| piece.slice.what == 32)
+            .unwrap();
+        dial.pieces[index].name = "un nom bien trop long pour cette part".to_string();
+        let words = |dial: &Dial<'_, u32, u32>| {
+            let labels = dial.labels();
+            let label = labels.iter().find(|label| label.piece == index)?;
+            Some(
+                label
+                    .lines
+                    .iter()
+                    .map(|line| line.text.clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(words(&dial), None, "the long name has no room");
+        dial.pieces[index].short = Some("Steam".to_string());
+        assert_eq!(words(&dial), Some(vec!["Steam 12\u{a0}Gio".to_string()]));
+    });
 }

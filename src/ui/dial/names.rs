@@ -132,6 +132,8 @@ pub struct Spot<'a> {
     pub struck: bool,
     /// A place of the part that holds something else, such as "+62".
     pub keep_off: Option<Rectangle>,
+    /// A shorter name, along the radius only, when the name does not fit there.
+    pub short: Option<&'a str>,
 }
 
 /// The sizes and fonts of a dial.
@@ -339,7 +341,11 @@ pub fn place(index: usize, spot: &Spot, kind: &Type) -> Option<Label> {
         &[20.0, 19.0, 18.0, 17.0, 16.0]
     };
     let end = spot.outer - if spot.alone { 14.0 } else { 11.0 } * kind.unit;
-    for words in [&both, &spot.name.to_string()] {
+    let mut all = vec![both.clone(), spot.name.to_string()];
+    if let Some(short) = spot.short {
+        all.extend([format!("{short} {}", spot.size), short.to_string()]);
+    }
+    for words in &all {
         for size in sizes {
             let size = kind.px(*size, *size).max(kind.least);
             let long = width(words, kind.medium, size);
