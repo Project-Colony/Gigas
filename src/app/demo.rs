@@ -836,6 +836,13 @@ pub fn cadran() -> App {
         entry("Téléchargements/archlinux-2026.03.01-x86_64.iso", 9, 6),
         entry("Images/Captures", 3, 18),
     ];
+    // The system disk holds the home folder, whatever the system names its root.
+    if let (Some(disk), Some(root)) = (
+        app.disks.as_mut().and_then(|disks| disks.first_mut()),
+        Path::new(HOME).ancestors().last(),
+    ) {
+        disk.root = root.into();
+    }
     app.window = Size::new(2540.0, 1400.0);
     app
 }
