@@ -364,18 +364,32 @@ pub enum Face {
     Off,
 }
 
-/// Growth: between the warning and the error of the theme, orange in all of them, at
-/// full strength on a dark ground and a little deeper on a light one.
+/// Growth: between the warning and the error of the theme, at full strength on a dark
+/// ground and a little deeper on a light one. It is orange on every theme: a pale one
+/// (Nord, Tokyo Night) is made as vivid as the design's, and a theme whose warning is
+/// not warm (Oxocarbon's is teal) takes the design's own orange.
 fn growth(palette: &ThemePalette, dark: bool) -> Color {
     let orange = mix(palette.warning, palette.error, 0.3);
-    let most = orange.r.max(orange.g).max(orange.b).max(0.01);
-    let vivid = Color {
-        r: orange.r / most,
-        g: orange.g / most,
-        b: orange.b / most,
-        a: 1.0,
+    let vivid = if hue(orange).is_some_and(is_orange) {
+        let most = orange.r.max(orange.g).max(orange.b).max(0.01);
+        let [r, g, b] = [orange.r, orange.g, orange.b].map(|part| part / most);
+        // The same hue, at least as saturated as the design's (#ff8a2b is 0.83).
+        let saturation = 1.0 - r.min(g).min(b);
+        let more = (LEAST_SATURATION / saturation.max(0.01)).max(1.0);
+        let [r, g, b] = [r, g, b].map(|part| (1.0 - more * (1.0 - part)).clamp(0.0, 1.0));
+        Color::from_rgb(r, g, b)
+    } else {
+        Color::from_rgb8(0xff, 0x8a, 0x2b)
     };
     if dark { vivid } else { mix(vivid, BLACK, 0.1) }
+}
+
+/// How saturated growth is at least.
+const LEAST_SATURATION: f32 = 0.8;
+
+/// Hues from red to orange, in degrees.
+fn is_orange(hue: f32) -> bool {
+    hue <= 50.0 || hue >= 345.0
 }
 
 /// The text that reads best on what `calm` moves towards: almost white on a dark
@@ -413,24 +427,26 @@ pub fn readable(color: Color, background: Color, strong: Color, floor: f32) -> C
         .unwrap_or(strong)
 }
 
+/// The hue of a colour, in degrees. `None` for a grey.
+fn hue(color: Color) -> Option<f32> {
+    let Color { r, g, b, .. } = color;
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let range = most - least;
+    if range < 0.08 {
+        return None;
+    }
+    let sixth = if most == r {
+        (g - b) / range
+    } else if most == g {
+        2.0 + (b - r) / range
+    } else {
+        4.0 + (r - g) / range
+    };
+    Some((sixth * 60.0).rem_euclid(360.0))
+}
+
 /// How far apart two hues are, in degrees. `None` when one is a grey.
 fn hue_distance(a: Color, b: Color) -> Option<f32> {
-    let hue = |color: Color| {
-        let Color { r, g, b, .. } = color;
-        let (most, least) = (r.max(g).max(b), r.min(g).min(b));
-        let range = most - least;
-        if range < 0.08 {
-            return None;
-        }
-        let sixth = if most == r {
-            (g - b) / range
-        } else if most == g {
-            2.0 + (b - r) / range
-        } else {
-            4.0 + (r - g) / range
-        };
-        Some((sixth * 60.0).rem_euclid(360.0))
-    };
     let distance = (hue(a)? - hue(b)?).abs();
     Some(distance.min(360.0 - distance))
 }
@@ -592,6 +608,22 @@ mod tests {
             // painted, so it comes out lighter.
             near("parchment matter", parchment.matter, 0x8c7f63, 40);
             assert!(!parchment.dark && !parchment.cold);
+        });
+    }
+
+    /// What grew is orange, and vivid, on every theme: Oxocarbon's warning is teal,
+    /// Nord's and Tokyo Night's are pale.
+    #[test]
+    fn growth_is_orange_on_every_theme() {
+        every_theme(|name, t| {
+            let hue = hue(t.growth);
+            assert!(hue.is_some_and(is_orange), "{name}: {hue:?}");
+            let Color { r, g, b, .. } = t.growth;
+            let saturation = 1.0 - r.min(g).min(b) / r.max(g).max(b);
+            assert!(
+                saturation >= LEAST_SATURATION - 0.01,
+                "{name}: {saturation}"
+            );
         });
     }
 
