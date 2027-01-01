@@ -221,10 +221,52 @@ fn crown<'a, Message: Clone + 'a>(
         at: area,
         opacity: 1.0,
     }];
-    for (index, (angles, key)) in ring.keys().into_iter().zip(list).enumerate() {
-        layers = layers.push(crown_key(look, ring, index, angles, key));
+    let angles = ring.keys();
+    // The eight keys say the same amount: the second lines go first, then the words,
+    // for all of them at once.
+    let fits = |said: Said| {
+        let small = ring.small || said == Said::Small;
+        let air = look.px(if small { 4.8 } else { 7.2 });
+        angles
+            .iter()
+            .zip(&list)
+            .enumerate()
+            .all(|(index, (a, key))| {
+                let more = if said == Said::All {
+                    key.more.as_str()
+                } else {
+                    ""
+                };
+                let words = words_of(look, &key.word, more, small);
+                let middle = polar(
+                    ring.centre,
+                    (ring.inner + ring.outer) / 2.0,
+                    (a.0 + a.1) / 2.0,
+                );
+                let shape = ring.shape(index, *a);
+                settle(&shape, ring.centre, middle, &words, look.typo.scale).1 >= air
+            })
+    };
+    let said = [Said::All, Said::Word, Said::Small]
+        .into_iter()
+        .find(|said| fits(*said))
+        .unwrap_or(Said::Icon);
+    for (index, (angles, key)) in angles.into_iter().zip(list).enumerate() {
+        layers = layers.push(crown_key(look, ring, index, angles, key, said));
     }
     layers.into()
+}
+
+/// What the keys of a crown say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Said {
+    /// The word and its second line.
+    All,
+    Word,
+    /// The word in the smaller size of half a monitor.
+    Small,
+    /// The icon only, and the words in a tip.
+    Icon,
 }
 
 /// The words of a key, from its middle: the icon, the word on one or two lines, the
@@ -465,6 +507,7 @@ fn crown_key<'a, Message: Clone + 'a>(
     index: usize,
     (a0, a1): (f32, f32),
     key: Key<Message>,
+    said: Said,
 ) -> Element<'a, Message> {
     let look = *look;
     let shape = ring.shape(index, (a0, a1));
@@ -472,11 +515,16 @@ fn crown_key<'a, Message: Clone + 'a>(
     let area = bounds.expand(34.0);
     let middle_angle = (a0 + a1) / 2.0;
     let middle = polar(ring.centre, (ring.inner + ring.outer) / 2.0, middle_angle);
-    let words = words_of(&look, &key.word, &key.more, ring.small);
-    // At least 9 pixels of air to the edge (6 in a small crown), or only the icon.
-    let air = look.px(if ring.small { 4.8 } else { 7.2 });
-    let (middle, room) = settle(&shape, ring.centre, middle, &words, look.typo.scale);
-    let icon_only = room < air;
+    let second = if said == Said::All {
+        key.more.as_str()
+    } else {
+        ""
+    };
+    let words = words_of(&look, &key.word, second, ring.small || said == Said::Small);
+    // At least 9 pixels of air to the edge (6 in a small crown), or only the icon:
+    // `crown` measured it for all the keys.
+    let (middle, _) = settle(&shape, ring.centre, middle, &words, look.typo.scale);
+    let icon_only = said == Said::Icon;
     let at = Point::new(middle.x - bounds.x, middle.y - bounds.y);
     let face = key.face;
     let outline = sector_outline(
@@ -629,7 +677,15 @@ fn rail<'a, Message: Clone + 'a>(
         at: area,
         opacity: 1.0,
     }];
-    for (bounds, key) in rail_boxes(look, at, words, upright).into_iter().zip(list) {
+    let boxes = rail_boxes(look, at, words, upright);
+    // Words on every key, or on none.
+    let air = look.px(9.0) * 2.0;
+    let words = words
+        && boxes.iter().zip(&list).all(|(bounds, key)| {
+            let words = words_of(look, &key.word, &key.more, false);
+            words.width + air <= bounds.width && words.height + air <= bounds.height
+        });
+    for (bounds, key) in boxes.into_iter().zip(list) {
         layers = layers.push(box_key(look, bounds, centre, words, upright, key));
     }
     layers.into()

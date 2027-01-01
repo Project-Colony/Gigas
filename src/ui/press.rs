@@ -349,8 +349,14 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
         let over = self.is_over(cursor, layout.bounds());
         match event {
             Event::Window(window::Event::RedrawRequested(now)) => {
+                let showed = state.shows_tip();
                 state.now = Some(*now);
                 state.set_hover(over, shell);
+                // iced draws the overlays that were there when the frame began, or
+                // those of a new layout: a tip that comes now asks for one.
+                if self.tip.is_some() && state.shows_tip() != showed {
+                    shell.invalidate_layout();
+                }
                 if effects_enabled() && state.hover.is_animating(*now) {
                     shell.request_redraw();
                 }
