@@ -221,6 +221,12 @@ impl Head {
             0.0
         };
         let name = most(&|texts| page::name_height(look, kind, &texts.name, &texts.size, width));
+        // A long name is smaller and keeps the baseline of a short one (large.png).
+        let name = if has_place {
+            name.max((look.px(kind.name).round() * 1.3).ceil())
+        } else {
+            name
+        };
         let sentence = most(&|texts| high(&texts.sentence, look.typo.bold, kind.sentence));
         let behind = most(&|texts| behind_height(look, kind, &texts.behind, width));
         let sentence_at =
