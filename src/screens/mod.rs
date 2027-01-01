@@ -677,7 +677,9 @@ fn under_the_list(
     state_lines: f32,
 ) -> Option<f32> {
     let line = list::line_height(app, look, explorer.stage);
-    let others = 2.0 * (NARROW_MARGIN + line) + look.px(150.0 + 26.0 * state_lines);
+    // The list keeps three lines: the bar, the row of keys, the links and the gaps
+    // between them take the rest.
+    let others = 2.0 * NARROW_MARGIN + 3.0 * line + look.px(190.0 + 26.0 * state_lines);
     // A question is there with its answers.
     let (part, most) = if app.asks_for_daily() {
         (0.52, 310.0)

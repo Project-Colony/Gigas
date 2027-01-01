@@ -366,6 +366,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("list_last_change", "Last change"),
     ("filter_age", "Age"),
     ("mostly", "mostly {name}, {size}"),
+    ("mostly_short", "mostly {name}"),
     ("at_the_root", "directly in this folder"),
     ("other_disk_short", "another disk"),
     ("free_left", "{free} left."),

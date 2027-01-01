@@ -6,7 +6,9 @@ use super::{not_read, start_name};
 use crate::app::explorer::Explorer;
 use crate::app::{App, Message, Screen};
 use crate::i18n::{t, t_with};
-use crate::ui::controls::{Plate, button, double_key, link_in, plate_ring, words};
+use crate::ui::controls::{
+    Plate, button, double_key, double_key_width, link_in, plate_ring, words,
+};
 use crate::ui::metal::{self, BinState};
 use crate::ui::plan::{Corners, Form};
 use crate::ui::press::Status;
@@ -97,7 +99,6 @@ pub fn lines(app: &App, explorer: &Explorer) -> Lines {
 /// `under_list`: a list takes the place of the dial, and the lines about the analysis
 /// go under it, with the list (`list::below`).
 pub fn view<'a>(app: &'a App, look: &Look, plan: &Plan, under_list: bool) -> Element<'a, Message> {
-    let corners = plan.corners;
     let mut layers = stack![Space::new()];
     if let Screen::Ready(explorer) = &app.screen {
         if under_list {
@@ -108,7 +109,7 @@ pub fn view<'a>(app: &'a App, look: &Look, plan: &Plan, under_list: bool) -> Ele
         layers = layers.push(top_left(look, plan, &lines));
         layers = layers.push(bottom_left(look, plan, lines));
     }
-    layers = layers.push(disk_key(app, look, &corners));
+    layers = layers.push(disk_key(app, look, plan));
     layers.width(Length::Fill).height(Length::Fill).into()
 }
 
@@ -291,7 +292,8 @@ fn bottom_left<'a>(look: &Look, plan: &Plan, lines: Lines) -> Element<'a, Messag
 }
 
 /// The disk of the analysis, which opens the choice of what to look at.
-fn disk_key<'a>(app: &App, look: &Look, corners: &Corners) -> Element<'a, Message> {
+fn disk_key<'a>(app: &App, look: &Look, plan: &Plan) -> Element<'a, Message> {
+    let corners = &plan.corners;
     let at = corners.disk_key;
     let place = match &app.screen {
         Screen::Ready(explorer) => Some(explorer.report().request.root.clone()),
@@ -329,6 +331,21 @@ fn disk_key<'a>(app: &App, look: &Look, corners: &Corners) -> Element<'a, Messag
         None => (t("this_computer").to_string(), t("all_disks").to_string()),
     };
     let open = !app.is_asking() && !matches!(app.screen, Screen::Reading(_));
+    // Wider words (the dyslexia font) widen the key to its left, as long as it stays
+    // beside the rim; past that they are cut.
+    let needed = double_key_width(look, &title, &detail, corners.small);
+    let mut at = at;
+    while at.width < needed.min(at.width * 1.4) {
+        let wider = Rectangle {
+            x: at.x - 2.0,
+            width: at.width + 2.0,
+            ..at
+        };
+        if !crate::ui::plan::beside(wider, plan.circle, plan.radius + 2.0) {
+            break;
+        }
+        at = wider;
+    }
     let key = double_key(
         look,
         "drive",

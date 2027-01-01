@@ -336,6 +336,7 @@ impl Plan {
         let right_gap = 54.0 * q;
         let wide_radius = (w - margin - least_page - right_gap - left) / 2.0;
         let high_radius = (bottom - (top + 16.0 * q)) / 2.0;
+        // The room left in width goes to the page first, then around the dial.
         let radius = wide_radius.min(high_radius).floor().max(0.0);
         let spare = 2.0 * (wide_radius - radius).max(0.0);
         let more_page = spare.min(180.0 * q);
@@ -346,6 +347,16 @@ impl Plan {
             Point::new(w - margin - page_width, top),
             Size::new(page_width, bottom - top),
         );
+        let disk_key = Rectangle::new(
+            Point::new(page.x - 16.0 * q - 206.0 * q, top),
+            Size::new(206.0 * q, 46.0 * q),
+        );
+        // A low window would put the disk key over the rim: the dial is smaller then,
+        // in the same place, and the page and the bar keep their room.
+        let mut radius = radius;
+        while radius > 0.0 && !beside(disk_key, centre, radius + 2.0 * q) {
+            radius -= 1.0;
+        }
         let corner_right = page.x - 16.0 * q;
         let zone = Rectangle::new(
             Point::new(left - 6.0 * q, top),
@@ -386,10 +397,7 @@ impl Plan {
             list_keys: keys,
             corners: Corners {
                 zone,
-                disk_key: Rectangle::new(
-                    Point::new(corner_right - 206.0 * q, top),
-                    Size::new(206.0 * q, 46.0 * q),
-                ),
+                disk_key,
                 bin: Point::new(corner_right - 42.0 * q, bottom - 126.0 * q),
                 bin_size: 0.56 * q,
                 waiting_key: None,
@@ -542,6 +550,15 @@ fn rail_end(keys: &Keys) -> f32 {
         Keys::Rail { at, .. } | Keys::Row { at } => at.x + at.width,
         Keys::Crown { .. } => 0.0,
     }
+}
+
+/// Whether `key` stays out of the circle of `radius` around `centre`.
+pub fn beside(key: Rectangle, centre: Point, radius: f32) -> bool {
+    let nearest = Point::new(
+        centre.x.clamp(key.x, key.x + key.width),
+        centre.y.clamp(key.y, key.y + key.height),
+    );
+    nearest.distance(centre) >= radius
 }
 
 /// The rectangle between two corners, never smaller than 60 by 60.
@@ -698,6 +715,8 @@ mod tests {
                                 key.y >= plan.top.search.y + plan.top.search.height,
                                 "{name}: {what} under the bar"
                             );
+                            // Beside the rim, never over the words of the band.
+                            assert!(beside(key, plan.circle, r), "{name}: {what} over the dial");
                         }
                         let bar = plan.top.search.y + plan.top.search.height;
                         assert!(dial.y >= bar, "{name}: dial under the bar");

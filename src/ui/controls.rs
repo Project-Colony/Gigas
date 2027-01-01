@@ -781,6 +781,15 @@ pub fn button<'a, Message: Clone + 'a>(
     .padding(Padding::from([0.0, look.px(size) * 1.05]))
 }
 
+/// How wide a [`double_key`] has to be for its words to be whole.
+pub fn double_key_width(look: &Look, title: &str, detail: &str, small: bool) -> f32 {
+    let z = if small { 12.0 } else { 13.6 };
+    let left = look.px(if small { 35.2 } else { 41.6 });
+    let title = super::fit::measure(title, look.typo.bold, look.px(z).round(), f32::MAX);
+    let detail = super::fit::measure(detail, look.typo.regular, look.px(12.0).round(), f32::MAX);
+    left + title.width.max(detail.width).ceil() + look.px(26.0) + 2.0
+}
+
 /// A key with two lines beside an icon and a chevron: the disk, what waits.
 #[expect(clippy::too_many_arguments, reason = "two texts, two icons and a size")]
 pub fn double_key<'a, Message: Clone + 'a>(

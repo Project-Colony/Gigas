@@ -286,11 +286,15 @@ fn head<'a>(
         );
     }
     if columns.change > 0.0 {
-        line = line.push(
+        // "En trois semaines" on two lines rather than cut in a word, when the
+        // letters are wide (the dyslexia font).
+        let wide = measure(change, look.typo.regular, look.px(size).round(), f32::MAX).width;
+        let heading = if wide <= columns.change {
             one_line(look, change, size, soft, columns.change, false)
-                .width(columns.change)
-                .align_x(Horizontal::Right),
-        );
+        } else {
+            words(look, change, size, soft)
+        };
+        line = line.push(heading.width(columns.change).align_x(Horizontal::Right));
     }
     let sort = row![
         icons::view("down", (19.0 * u).round(), look.px(1.9), look.tones.accent),
@@ -585,51 +589,75 @@ fn icon(kind: Kind) -> &'static str {
     }
 }
 
-/// The name on its first line and a fact under it.
+/// The name on its first line and a fact under it: the long form of the fact when
+/// it is whole in `room`, else the short one, cut if it has to be.
 fn two_lines<'a>(
     look: &Look,
     kind: &Type,
     name: Element<'a, Message>,
-    under: String,
+    under: &Fact,
     room: f32,
 ) -> Element<'a, Message> {
+    let size = look.px(kind.item.1).round();
+    let is_whole = measure(&under.long, look.typo.regular, size, f32::MAX).width <= room;
+    let said = if is_whole { &under.long } else { &under.short };
     column![
         name,
-        one_line(look, &under, kind.item.1, look.tones.soft, room, false),
+        one_line(look, said, kind.item.1, look.tones.soft, room, false),
     ]
     .spacing(look.px(1.6))
     .width(Length::Fill)
     .into()
 }
 
+/// The line under a name, long and short: "surtout colony-builds, 116 Gio", then
+/// "surtout colony-builds" where the size has no room.
+struct Fact {
+    long: String,
+    short: String,
+}
+
+impl From<String> for Fact {
+    fn from(said: String) -> Self {
+        Self {
+            long: said.clone(),
+            short: said,
+        }
+    }
+}
+
 /// What the line under the name says of a part: where most of a folder is, or how
 /// many files it holds; when a file last changed.
-fn fact(app: &App, explorer: &Explorer, node: NodeId) -> String {
+fn fact(app: &App, explorer: &Explorer, node: NodeId) -> Fact {
     let tree = explorer.tree();
     let one = tree.node(node);
     match one.kind {
-        Kind::Gone => return t("gone_short").to_string(),
-        Kind::LeftOut => return t("menu_left_out").to_string(),
-        Kind::Mount | Kind::Subvolume => return t("other_disk_short").to_string(),
+        Kind::Gone => return t("gone_short").to_string().into(),
+        Kind::LeftOut => return t("menu_left_out").to_string().into(),
+        Kind::Mount | Kind::Subvolume => return t("other_disk_short").to_string().into(),
         _ => {}
     }
     if !one.is_folder() {
         let ago = wording::ago(explorer.modified(node), app.now);
-        return t_with("modified_ago", &[("ago", &ago)]);
+        return t_with("modified_ago", &[("ago", &ago)]).into();
     }
     // A folder that holds half of it is named; otherwise the count of files.
     let largest = tree.children(node).first().copied();
     match largest {
         Some(inside) if tree.node(inside).is_folder() && tree.node(inside).size * 2 >= one.size => {
-            t_with(
-                "mostly",
-                &[
-                    ("name", &explorer.name_of(inside)),
-                    ("size", &wording::size(tree.node(inside).size)),
-                ],
-            )
+            let name = explorer.name_of(inside);
+            Fact {
+                long: t_with(
+                    "mostly",
+                    &[
+                        ("name", &name),
+                        ("size", &wording::size(tree.node(inside).size)),
+                    ],
+                ),
+                short: t_with("mostly_short", &[("name", &name)]),
+            }
         }
-        _ => wording::count("files", u64::from(one.files)),
+        _ => wording::count("files", u64::from(one.files)).into(),
     }
 }
 
@@ -836,7 +864,7 @@ fn entry<'a>(
         let mut line = row![
             tick_of(app, explorer, look, &columns, id, false),
             icon_of(look, &columns, icon(node.kind), icon_color),
-            two_lines(look, kind, name_of(room), under.clone(), room),
+            two_lines(look, kind, name_of(room), &under, room),
         ];
         if columns.bar > 0.0 {
             line = line.push(
@@ -866,7 +894,7 @@ fn entry<'a>(
         row![
             tick_of(app, explorer, look, &columns, id, true),
             icon_of(look, &columns, icon(node.kind), icon_color),
-            container(two_lines(look, kind, name_of(name_room), under, name_room)).width(before),
+            container(two_lines(look, kind, name_of(name_room), &under, name_room)).width(before),
             container(commands(
                 app,
                 look,
@@ -978,7 +1006,7 @@ fn small_files<'a>(
             look,
             kind,
             one_line(look, &count, kind.item.0, t_.ink, room, false).into(),
-            t("at_the_root").to_string(),
+            &t("at_the_root").to_string().into(),
             room,
         ),
     ];
@@ -1046,7 +1074,7 @@ fn large_file<'a>(
                 look,
                 kind,
                 name_words.into(),
-                folder.clone(),
+                &folder.clone().into(),
                 room
             ))
             .width(room + 12.0 * u),

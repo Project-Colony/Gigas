@@ -139,11 +139,12 @@ fn the_band_tells_the_numbers_of_the_disk() {
         send(&mut app, Message::Up);
         let gigas = node(&app, ".cache/colony-builds/Gigas-target");
         let paru = node(&app, ".cache/paru/clone");
-        for message in [
-            Message::ShowAllCaches,
-            Message::Tick(gigas),
-            Message::Tick(paru),
-        ] {
+        // Nothing ticked yet: the unit is the one of the total.
+        send(&mut app, Message::ShowAllCaches);
+        let centre = circle::dial(&app, view(&app), &look, &plan).centre;
+        assert_eq!(centre.size, ("0".to_string(), "Gio"));
+        assert_eq!(centre.unit.as_deref(), Some("Gio sur 159"));
+        for message in [Message::Tick(gigas), Message::Tick(paru)] {
             send(&mut app, message);
         }
         let dial = circle::dial(&app, view(&app), &look, &plan);

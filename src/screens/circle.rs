@@ -201,8 +201,20 @@ pub fn dial<'a>(
         let total = can_go
             .as_ref()
             .map_or(0, |lit| lit.in_folder(explorer.caches_below()));
-        let (amount, unit) = wording::amount(explorer.ticked_gain());
-        let of = wording::amount(total).0;
+        let gain = explorer.ticked_gain();
+        let (of, of_unit) = wording::amount(total);
+        // "0, Gio sur 159" with nothing ticked, not "0, o sur 159"; the unit of the
+        // total is said again when the two differ.
+        let (amount, unit) = if gain == 0 {
+            ("0".to_string(), of_unit)
+        } else {
+            wording::amount(gain)
+        };
+        let of = if unit == of_unit {
+            of
+        } else {
+            format!("{of}\u{a0}{of_unit}")
+        };
         Centre {
             label: t("dial_ticked").to_string(),
             size: (amount, unit),

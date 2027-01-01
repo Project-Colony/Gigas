@@ -247,7 +247,7 @@ fn hint<'a>(look: &Look, words: &'static str) -> Element<'a, Message> {
 }
 
 /// One crumb of the path: its words, and where it leads.
-struct Crumb {
+pub struct Crumb {
     words: String,
     to: Option<Message>,
 }
@@ -316,8 +316,7 @@ fn path_field<'a>(app: &'a App, look: &Look, top: &Top, at: Rectangle) -> Elemen
             .style(move |_theme, status| clear_field(&look_copy, status))
             .into()
     } else {
-        let room = at.width - look.px(14.0 + 27.0 + 70.0);
-        crumbs_row(app, look, top, room)
+        crumbs_row(app, look, top, path_room(look, at))
     };
     let field = row![
         Space::new().width(look.px(14.0) + icon + look.px(13.0)),
@@ -345,7 +344,18 @@ fn path_field<'a>(app: &'a App, look: &Look, top: &Top, at: Rectangle) -> Elemen
 }
 
 /// The crumbs, the middle ones left out when they do not fit in `room`.
-fn crumbs_row<'a>(app: &App, look: &Look, top: &Top, room: f32) -> Element<'a, Message> {
+/// The room of the crumbs in the path field `at`: without the icon, the key hint and
+/// the air around them.
+fn path_room(look: &Look, at: Rectangle) -> f32 {
+    let hint = measure("Ctrl L", look.typo.medium, look.px(12.0).round(), f32::MAX).width
+        + 2.0 * look.px(7.0);
+    at.width - look.px(14.0 + 18.4 + 13.0 + 9.6 + 4.0) - hint
+}
+
+/// The crumbs that fit in `room`, with their words as they are written: the first
+/// ones after the disk give way to an ellipsis, then the folder on screen takes what
+/// the others leave, so that it never runs into the key hint.
+pub fn fitted_crumbs(app: &App, look: &Look, top: &Top, room: f32) -> Vec<(Crumb, String)> {
     let size = look.px(word_size(top)).round();
     let chevron = look.px(26.0);
     let mut all = crumbs(app, top.small);
@@ -371,8 +381,34 @@ fn crumbs_row<'a>(app: &App, look: &Look, top: &Top, room: f32) -> Element<'a, M
         }
     }
     let last = all.len().saturating_sub(1);
+    let others: f32 = all[..last]
+        .iter()
+        .map(|crumb| {
+            let words = measure(&crumb.words, look.typo.regular, size, f32::MAX).width;
+            words.min(room * 0.3) + chevron
+        })
+        .sum();
+    all.into_iter()
+        .enumerate()
+        .map(|(index, crumb)| {
+            let (font, room) = if index == last {
+                (look.typo.bold, (room - others).max(0.0))
+            } else {
+                (look.typo.regular, room * 0.3)
+            };
+            let words = fit(&crumb.words, font, size, room, 1);
+            (crumb, words)
+        })
+        .collect()
+}
+
+fn crumbs_row<'a>(app: &App, look: &Look, top: &Top, room: f32) -> Element<'a, Message> {
+    let size = look.px(word_size(top)).round();
+    let chevron = look.px(26.0);
+    let all = fitted_crumbs(app, look, top, room);
+    let last = all.len().saturating_sub(1);
     let mut line = row![].align_y(Vertical::Center);
-    for (index, crumb) in all.into_iter().enumerate() {
+    for (index, (crumb, words)) in all.into_iter().enumerate() {
         let is_last = index == last;
         let t = &look.tones;
         let color = if is_last { t.ink } else { t.soft_on(t.field) };
@@ -381,13 +417,6 @@ fn crumbs_row<'a>(app: &App, look: &Look, top: &Top, room: f32) -> Element<'a, M
         } else {
             look.typo.regular
         };
-        let words = fit(
-            &crumb.words,
-            font,
-            size,
-            room * if is_last { 0.6 } else { 0.3 },
-            1,
-        );
         let label = text(words)
             .size(size)
             .font(font)
@@ -473,7 +502,20 @@ fn search<'a>(app: &'a App, look: &Look, top: &Top) -> Element<'a, Message> {
         .finder
         .as_ref()
         .map_or("", |finder| finder.typed.as_str());
-    let field = text_input(t("find_a_name"), typed)
+    // "Chercher un nom", or "Chercher" when the field is too short for it: never a
+    // word cut in its middle.
+    let hint_width =
+        crate::ui::fit::measure("Ctrl F", look.typo.medium, look.px(12.0).round(), f32::MAX).width
+            + 2.0 * look.px(7.0);
+    let room = at.width
+        - (look.px(14.0) + icon + look.px(13.0))
+        - look.px(9.6)
+        - 3.0 * look.px(6.0)
+        - 2.0 * look.px(6.0)
+        - hint_width;
+    let long = t("find_a_name");
+    let fits = crate::ui::fit::measure(long, look.typo.regular, size, f32::MAX).width <= room;
+    let field = text_input(if fits { long } else { t("find") }, typed)
         .id(FIELD)
         .on_input_maybe(is_ready.then_some(Message::TypeToFind))
         .on_submit(Message::FindNext(Step::Next))
@@ -566,4 +608,73 @@ fn close_search<'a>(look: &Look) -> Element<'a, Message> {
     .width(side)
     .height(side)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::demo::{self, HOME, with_globals};
+    use colony_ui::preferences::Change;
+    use colony_ui::{FontSize, TextSize};
+    use iced::Size;
+
+    /// The crumbs fit in their field, at every width, text size and font: they never
+    /// run into the key hint.
+    #[test]
+    fn the_path_never_runs_into_its_hint() {
+        with_globals(|| {
+            let large = [
+                Change::FontSize(FontSize::Large),
+                Change::TextSize(TextSize::XLarge),
+            ];
+            let dyslexia = [Change::DyslexiaFont(true)];
+            for changes in [&[][..], &large[..], &dyslexia[..]] {
+                crate::preferences::Prefs::default().standard.apply();
+                let mut app = demo::cadran();
+                for change in changes {
+                    drop(app.update(Message::Preference(*change)));
+                }
+                let Screen::Ready(explorer) = &app.screen else {
+                    panic!("an analysis is on screen");
+                };
+                let path = std::path::Path::new(HOME).join(".cache/colony-builds/Gigas-target");
+                let deep = explorer.tree().find(&path).expect("the build folder");
+                drop(app.update(Message::Enter(deep)));
+                for width in (1000..3500).step_by(61) {
+                    for height in [560.0, 700.0, 1080.0, 1400.0] {
+                        let window = Size::new(width as f32, height);
+                        app.window = window;
+                        let look = Look::current(window);
+                        let plan = Plan::new(window, &look);
+                        let Some(at) = plan.top.path else {
+                            continue;
+                        };
+                        let room = path_room(&look, at);
+                        let size = look.px(word_size(&plan.top)).round();
+                        let crumbs = fitted_crumbs(&app, &look, &plan.top, room);
+                        let last = crumbs.len() - 1;
+                        let written: f32 = crumbs
+                            .iter()
+                            .enumerate()
+                            .map(|(index, (_, words))| {
+                                let font = if index == last {
+                                    look.typo.bold
+                                } else {
+                                    look.typo.regular
+                                };
+                                measure(words, font, size, f32::MAX).width
+                            })
+                            .sum::<f32>()
+                            + look.px(26.0) * last as f32;
+                        assert!(
+                            written <= room + 1.0,
+                            "{width}x{height} {changes:?}: {written} in {room}: {:?}",
+                            crumbs.iter().map(|(_, words)| words).collect::<Vec<_>>()
+                        );
+                    }
+                }
+            }
+            crate::preferences::Prefs::default().standard.apply();
+        });
+    }
 }
