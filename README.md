@@ -136,8 +136,10 @@ that has been large for years.
 - Knows 16 kinds of caches: cargo builds and registry, `node_modules`, npm, pnpm,
   pip, uv, Go, ccache, sccache, paru, yay, thumbnails and the shaders of Mesa,
   NVIDIA and Steam. Each one comes with its size, its last change, what happens when
-  it goes and how it was recognised. Nothing is ticked in advance. The dial
-  outlines in yellow what can go and fills in gold what you tick. A cache you want to keep goes in your own list, below.
+  it goes and how it was recognised. Nothing is ticked in advance. In the dial each
+  cache takes the place of the folder that holds it: what can go is outlined in
+  yellow, what you tick is filled in gold. A cache you want to keep goes in your own
+  list, below.
 - Offers a cargo build folder as a whole, by profile (`debug`, `release`) or its
   `incremental` folders alone. In a Git repository, a build folder or a
   `node_modules` is only offered when Git ignores it and follows no file in it.
