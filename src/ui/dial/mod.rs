@@ -312,6 +312,14 @@ impl<What> State<What> {
     }
 
     /// How much of the matter is seen, from 0 to 1.
+    /// The matter came a moment ago. On the graphics card a large picture reaches
+    /// the screen a frame or two after it is first drawn: the flat drawing stays
+    /// under it meanwhile, with reduced motion too, so the dial is never empty.
+    fn matter_is_new(&self) -> bool {
+        self.shown_at
+            .is_some_and(|shown_at| self.now < shown_at + FADE)
+    }
+
     fn matter_shown(&self) -> f32 {
         let Some(shown_at) = self.shown_at else {
             return 0.0;
@@ -1926,7 +1934,7 @@ where
         } else {
             state.matter_shown()
         };
-        if shown < 1.0 {
+        if shown < 1.0 || state.matter_is_new() {
             paint(renderer, bounds, |frame| self.draw_flat(state, frame));
         }
         if shown > 0.0 {

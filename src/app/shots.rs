@@ -142,7 +142,15 @@ impl<'a> Window<'a> {
             (self.app.window.height * scale) as u32,
         );
         let ground = theme.palette().background;
-        let pixels = self.renderer.screenshot(size, scale, ground);
+        let mut pixels = self.renderer.screenshot(size, scale, ground);
+        // The graphics card takes pictures of 2 MiB or more a moment after they are
+        // first drawn, as the real window does: the picture is taken again then.
+        if std::env::var("ICED_TEST_BACKEND").is_ok_and(|backend| backend == "wgpu") {
+            std::thread::sleep(Duration::from_millis(300));
+            self.interface
+                .draw(&mut self.renderer, &theme, &style, self.cursor);
+            pixels = self.renderer.screenshot(size, scale, ground);
+        }
         if let Some(folder) = std::env::var_os("GIGAS_SHOTS") {
             let file = File::create(PathBuf::from(folder).join(format!("{name}.png"))).unwrap();
             let mut picture = png::Encoder::new(file, size.width, size.height);
