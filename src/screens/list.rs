@@ -59,6 +59,11 @@ struct Columns {
     bar: f32,
     change: f32,
     size: f32,
+    /// The icon before the name, which goes first in the narrowest tables, with the air
+    /// before the box.
+    icon: bool,
+    /// The room of the box to tick.
+    tick: f32,
 }
 
 impl Columns {
@@ -80,18 +85,38 @@ impl Columns {
         } else {
             (0.0, 0.0)
         };
+        // In the narrowest tables the icon and the air before the box go, then the size
+        // column gets narrower, so that the name keeps its first letters (a window of
+        // 400 pixels at 168 %).
+        let least_name = 100.0 * u;
+        let room = |icon: bool, size: f32| {
+            width - Self::name_at(u, icon) - bar - change - size - 12.0 * u - 8.0
+        };
+        let icon = room(true, size) >= least_name;
+        let short = least_name - room(icon, size);
+        let size = if short > 0.0 {
+            (size - short).max(96.0 * u)
+        } else {
+            size
+        };
         Self {
             u,
             width,
             bar,
             change,
             size,
+            icon,
+            tick: if icon { 52.0 * u } else { 34.0 * u },
         }
+    }
+
+    fn name_at(u: f32, icon: bool) -> f32 {
+        if icon { 94.0 * u } else { 36.0 * u }
     }
 
     /// Where the name starts.
     fn name(&self) -> f32 {
-        94.0 * self.u
+        Self::name_at(self.u, self.icon)
     }
 
     /// The room of the name.
@@ -402,10 +427,10 @@ fn tick_of<'a>(
     hovered: bool,
 ) -> Element<'a, Message> {
     let u = columns.u;
-    let slot = 52.0 * u;
+    let slot = columns.tick;
     let sign = |name: &'static str, color: Color| -> Element<'a, Message> {
         container(icons::view(name, (24.0 * u).round(), look.px(1.6), color))
-            .padding(iced::Padding::ZERO.left(20.0 * u))
+            .padding(iced::Padding::ZERO.left(slot - 32.0 * u))
             .width(slot)
             .into()
     };
@@ -428,7 +453,7 @@ fn tick_of<'a>(
     let is_ticked = explorer.ticked().contains(&node);
     let state = if is_ticked { Tick::Yes } else { Tick::No };
     row![
-        space().width(14.0 * u),
+        space().width((slot - 38.0 * u).max(0.0)),
         controls::tick_lit(
             look,
             state,
@@ -573,6 +598,9 @@ fn icon_of<'a>(
     color: Color,
 ) -> Element<'a, Message> {
     let u = columns.u;
+    if !columns.icon {
+        return space().width(0).into();
+    }
     row![
         icons::view(name, (27.0 * u).round(), look.px(1.6), color),
         space().width(14.0 * u),
@@ -1000,7 +1028,7 @@ fn small_files<'a>(
     let t_ = &look.tones;
     let room = columns.name_room();
     let mut line = row![
-        space().width(52.0 * u),
+        space().width(columns.tick),
         icon_of(look, &columns, "files", mix(t_.warm, t_.ink, 0.30)),
         two_lines(
             look,

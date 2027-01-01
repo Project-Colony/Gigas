@@ -524,7 +524,12 @@ fn search<'a>(app: &'a App, look: &Look, top: &Top) -> Element<'a, Message> {
         - 2.0 * look.px(6.0)
         - hint_width;
     let long = t("find_a_name");
-    let fits = crate::ui::fit::measure(long, look.typo.regular, size, f32::MAX).width <= room;
+    let width =
+        |words: &str| crate::ui::fit::measure(words, look.typo.regular, size, f32::MAX).width;
+    let fits = width(long) <= room;
+    // The key hint goes before "Chercher" does: it wrapped on two lines at 400 pixels
+    // and 168 %.
+    let has_hint = width(t("find")) <= room;
     let field = text_input(if fits { long } else { t("find") }, typed)
         .id(FIELD)
         .on_input_maybe(is_ready.then_some(Message::TypeToFind))
@@ -551,7 +556,8 @@ fn search<'a>(app: &'a App, look: &Look, top: &Top) -> Element<'a, Message> {
                 .into()
         }
         None if app.finder.is_some() => close_search(look),
-        None => hint(look, "Ctrl F"),
+        None if has_hint => hint(look, "Ctrl F"),
+        None => Space::new().into(),
     };
     let content = row![
         Space::new().width(look.px(14.0) + icon + look.px(13.0)),

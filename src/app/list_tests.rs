@@ -186,3 +186,37 @@ fn the_large_files_are_those_of_the_mock_up() {
         assert!(total.abs_diff(326 * demo::GIB / 10) < 16, "{total}");
     });
 }
+
+/// In the smallest windows with the largest text, each line still shows the start of
+/// its name: the icon goes, then the size column gets narrower (at 400 by 640 the names
+/// had no room at all).
+#[test]
+fn the_names_keep_their_room_in_the_smallest_windows() {
+    with_globals(|| {
+        use colony_ui::preferences::Change as Preference;
+        use colony_ui::{FontSize, TextSize};
+        let large = [
+            Preference::FontSize(FontSize::Large),
+            Preference::TextSize(TextSize::XLarge),
+        ];
+        for (width, height) in [(400.0, 640.0), (600.0, 900.0)] {
+            let mut app = listed(width, height);
+            for change in large {
+                send(&mut app, Message::Preference(change));
+            }
+            let mut live = Live::new(app);
+            let texts = super::layout_tests::texts(&mut live);
+            let name = texts.iter().find(|(text, _)| text.starts_with(".c"));
+            let Some((text, bounds)) = name else {
+                panic!("{width}x{height}: {texts:?}");
+            };
+            let look = Look::current(live.app.window);
+            let letter = look.px(screens::page_type(&live.app, &look).item.0) * 0.6;
+            assert!(
+                bounds.width >= 4.0 * letter,
+                "{width}x{height}: {text} in {bounds:?}"
+            );
+        }
+        Prefs::default().standard.apply();
+    });
+}

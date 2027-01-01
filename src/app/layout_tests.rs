@@ -197,6 +197,23 @@ fn nothing_is_written_over_the_list() {
     });
 }
 
+/// A key hint at the end of a field stays on one line, or goes: "Ctrl F" took two
+/// lines at 400 pixels and 168 %.
+#[test]
+fn the_key_hints_stay_on_one_line() {
+    in_windows(&[360.0, 400.0, 600.0, 1270.0], &[640.0], |name, live| {
+        let look = Look::current(live.app.window);
+        for (text, bounds) in texts(live) {
+            if text.starts_with("Ctrl") {
+                assert!(
+                    bounds.height < 1.6 * 1.3 * look.px(12.0),
+                    "{name}: {text} in {bounds:?}"
+                );
+            }
+        }
+    });
+}
+
 /// The smallest windows: one column, the list and the row of keys at the bottom.
 #[test]
 fn nothing_is_written_over_the_list_in_small_windows() {
