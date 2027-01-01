@@ -6,7 +6,7 @@ use super::copies::Ask;
 use super::demo::{self, app_with, with_globals};
 use super::layout_tests::texts;
 use super::live::Live;
-use super::tests::{node, send};
+use super::tests::{node, send, view};
 use super::*;
 use crate::i18n::Locale;
 use colony_ui::preferences::Change as Preference;
@@ -253,6 +253,29 @@ fn the_pages_are_never_written_over_at_168() {
             }
         }
         Prefs::default().standard.apply();
+        i18n::set_locale(Locale::Fr);
+    });
+}
+
+/// The hour of the analysis as each mock-up writes it: "Analysé aujourd'hui à 13 h 00"
+/// in main.png, "Analysé / à 13 h 00" in half.png, "à 13 h 00" in short.png.
+#[test]
+fn the_hour_of_the_analysis_is_said_as_in_each_mock_up() {
+    with_globals(|| {
+        for locale in [Locale::Fr, Locale::En] {
+            i18n::set_locale(locale);
+            let keys = ["analysed_today", "analysed_at", "at_time"];
+            for ((width, height), key) in FORMS.into_iter().zip(keys) {
+                let app = cadran(width, height);
+                let time = wording::clock(view(&app).report().date);
+                let said = i18n::t_with(key, &[("time", &time)]);
+                let texts = texts(&mut Live::new(app));
+                assert!(
+                    texts.iter().any(|(text, _)| *text == said),
+                    "{width}x{height} {locale:?}: no {said:?}"
+                );
+            }
+        }
         i18n::set_locale(Locale::Fr);
     });
 }

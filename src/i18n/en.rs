@@ -78,6 +78,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("status_free", "{free} free of {total}"),
     // Under the name
     ("analysed_today", "Analysed today at\u{a0}{time}"),
+    ("analysed_at", "Analysed at\u{a0}{time}"),
+    ("at_time", "at\u{a0}{time}"),
     ("analysed", "Analysed {day} at {time}"),
     ("not_read_one", "{n} folder not counted"),
     ("not_read_many", "{n} folders not counted"),
@@ -1030,8 +1032,6 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("cache_from_mesa", "{size} are graphics shaders."),
     ("cache_from_nvidia", "{size} are graphics shaders."),
     ("cache_from_steam_shaders", "{size} are Steam shaders."),
-    // Analysis
-    ("scan_cancelled", "The analysis was cancelled."),
     // The caches, joined in one sentence
     ("cache_of_cargo_target", "{size} of Rust builds"),
     (
@@ -1056,6 +1056,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
         "cache_all_remade_build",
         "All of it comes back when needed. The next build takes longer.",
     ),
+    // Analysis
+    ("scan_cancelled", "The analysis was cancelled."),
     (
         "scan_stopped_early",
         "The analysis was stopped. This is what was read so far.",

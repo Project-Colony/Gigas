@@ -23,6 +23,8 @@ use iced::{Element, Length, Point, Rectangle, Size, alignment};
 pub struct Lines {
     /// When it was analysed.
     pub when: String,
+    /// The hour, when it was analysed today: half and short windows say only that.
+    pub today_at: Option<String>,
     /// Under it: reading again, changes, the other analysis.
     pub top: Vec<(String, Message)>,
     /// Why a disk does not add up.
@@ -86,6 +88,7 @@ pub fn lines(app: &App, explorer: &Explorer) -> Lines {
     };
     Lines {
         when: t_with(key, &[("day", &date), ("time", &time)]),
+        today_at: (key == "analysed_today").then_some(time),
         top,
         rest: explorer
             .rest()
@@ -169,7 +172,13 @@ fn top_left<'a>(look: &Look, plan: &Plan, lines: &Lines, key: Rectangle) -> Elem
         } else {
             Vec::new()
         },
-        when: lines.when.clone(),
+        // "Analysé / à 13 h 00" in half.png, "à 13 h 00" in short.png.
+        when: match (plan.form, &lines.today_at) {
+            (Form::Stacked, Some(time)) => t_with("analysed_at", &[("time", time)]),
+            (Form::Short, Some(time)) => t_with("at_time", &[("time", time)]),
+            _ => lines.when.clone(),
+        },
+        today_at: None,
         rest: None,
         unread: None,
         unread_count: 0,
