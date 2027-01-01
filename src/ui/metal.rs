@@ -691,6 +691,8 @@ pub enum Kind {
     Housing,
     Bin,
     Dial,
+    /// The chosen part of the dial, painted on its own over the rest.
+    Rise,
     Ruler,
 }
 
@@ -815,6 +817,11 @@ pub fn picture_later(
         done.notify_all();
     }
     None
+}
+
+/// The picture of `key` if it is painted already; nothing starts.
+pub fn painted(key: impl Hash) -> Option<raster::Handle> {
+    kept_picture(hashed(key))
 }
 
 /// Whether a picture is being painted away from the window.

@@ -69,6 +69,57 @@ fn hash_shape(shape: &Shape, hasher: &mut DefaultHasher) {
     }
 }
 
+/// The key of the picture of the chosen part: its shapes, colours and paints, where
+/// the dial is.
+fn rise_key(tones: &Tones, centre: Point, scale: f32, parts: &[Part]) -> (metal::Kind, u64) {
+    (metal::Kind::Rise, key(tones, centre, 0.0, scale, parts))
+}
+
+/// What the picture of the chosen part covers: the first part, its shadow and its
+/// glow. The parts after it are painted again over it where they meet, as the
+/// mock-up paints them after it (the well in the middle).
+pub fn rise_area(centre: Point, parts: &[Part]) -> Rectangle {
+    let Some((shape, _, paint)) = parts.first() else {
+        return Rectangle::default();
+    };
+    let [left, top, right, bottom] = shape.bounds(centre.x, centre.y);
+    let glow = paint.glow.map_or(0.0, |(_, _, reach)| reach);
+    let around = paint.reach.max(glow) + paint.drop + 4.0;
+    Rectangle::new(
+        Point::new(left - around, top - around),
+        Size::new(right - left + 2.0 * around, bottom - top + 2.0 * around),
+    )
+}
+
+/// The chosen part painted on its own, when it is; otherwise it starts to be painted
+/// away from the window, after the matter.
+pub fn rise_later(
+    tones: Tones,
+    centre: Point,
+    scale: f32,
+    parts: &[Part],
+) -> Option<(raster::Handle, Rectangle)> {
+    let area = rise_area(centre, parts);
+    let all = parts.to_vec();
+    let handle = metal::picture_later(rise_key(&tones, centre, scale, parts), move || {
+        let mut sheet = Sheet::new(tones, false, area, centre, scale);
+        sheet.paint_all(&all);
+        sheet
+    })?;
+    Some((handle, area))
+}
+
+/// The chosen part when it is painted already.
+pub fn rise_painted(
+    tones: &Tones,
+    centre: Point,
+    scale: f32,
+    parts: &[Part],
+) -> Option<(raster::Handle, Rectangle)> {
+    let handle = metal::painted(rise_key(tones, centre, scale, parts))?;
+    Some((handle, rise_area(centre, parts)))
+}
+
 /// The picture of `parts` when it is painted; otherwise it starts to be painted away
 /// from the window and `None` says to draw flat meanwhile.
 pub fn picture_later(

@@ -710,19 +710,81 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
             all.push((self.sector(place), colour, paint));
         }
         all.extend(late);
-        all.push((
-            Shape::Disc { radius: CENTRE * k },
+        all.push(self.well());
+        all
+    }
+
+    /// The well in the middle, painted last.
+    fn well(&self) -> matter::Part {
+        (
+            Shape::Disc {
+                radius: CENTRE * self.unit(),
+            },
             self.well_colour(),
             Paint {
                 brush: 0.55,
                 shadow: 0.7,
-                reach: 14.0 * k,
+                reach: 14.0 * self.unit(),
                 sunk: true,
                 bevel: 0.9,
                 ..Paint::default()
             },
-        ));
-        all
+        )
+    }
+
+    /// The chosen part, painted on its own over the matter as the mock-up paints it
+    /// after the others: a lighter face, a deeper shadow, its edge and, on a dark
+    /// theme, its glow. `None` where the choice does not show. A choice never paints
+    /// the whole dial again.
+    fn rise(&self) -> Option<Vec<matter::Part>> {
+        let shows_choice = matches!(
+            self.mode,
+            Mode::Today | Mode::Past | Mode::Start | Mode::Disk
+        );
+        let index = self.chosen.filter(|_| shows_choice)?;
+        let tones = self.look.tones;
+        let k = self.unit();
+        let near = k.max(0.6);
+        let piece = &self.pieces[index];
+        let (colour, _) = self.colour_of(index);
+        let (inner, outer, start, sweep) = self.place_of(None, index);
+        let shape = Shape::sector(
+            inner * k,
+            outer * k,
+            start.to_degrees(),
+            (start + sweep).to_degrees(),
+            self.gap() + 1.2 * k,
+            8.0 * k,
+        );
+        let second = self.lit_of(index).map(|(from, to, goes_on)| {
+            let to = to.to_degrees() + if goes_on { 30.0 } else { 0.0 };
+            (from.to_degrees(), to, tones.lit, 150.0 * k)
+        });
+        let glow = if self.mode == Mode::Today && piece.grown {
+            tones.lit
+        } else {
+            tones.accent
+        };
+        let edge = if tones.dark {
+            mix(tones.accent, Color::WHITE, 0.25)
+        } else {
+            tones.accent
+        };
+        let paint = Paint {
+            shadow: 1.0,
+            reach: 30.0 * k,
+            drop: 10.0 * k,
+            light: 0.07,
+            line: Some(edge),
+            line_width: (3.2 * k).max(2.0),
+            glow: tones.dark.then_some((glow, 0.26, 15.0 * k)),
+            second,
+            hatch: piece.hatched.then_some((tones.well, 9.0 * near, 0.5)),
+            ..Paint::default()
+        };
+        // The well in the middle comes after it, as in the mock-up: the shadow of a
+        // part of the first ring does not fall into it.
+        Some(vec![(shape, colour, paint), self.well()])
     }
 
     /// What the painted picture depends on.
@@ -804,7 +866,9 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
             let painted = matter::picture_later(tones, self.at, self.radius, scale, &parts);
             let waited = now.saturating_duration_since(state.still_since) > Duration::from_secs(1);
             if painted.is_some() {
-                state.shown_at = Some(now);
+                // In the tests, whose time jumps, a picture painted before came in time:
+                // a fade that starts at the last frame would leave the flat drawing.
+                state.shown_at = Some(if cfg!(test) && waited { ready } else { now });
             } else if cfg!(test) && waited {
                 // The time of the tests jumps ahead of the painting: they wait for it,
                 // and the picture is there as if it had come in time. Other tests may
@@ -819,6 +883,24 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
             } else if metal::is_painting() {
                 shell.request_redraw_at(now + Duration::from_millis(16));
                 return;
+            }
+        }
+        if state.shown_at.is_some()
+            && let Some(rise) = self.rise()
+        {
+            let (tones, scale) = (self.look.tones, metal::scale());
+            if matter::rise_later(tones, self.at, scale, &rise).is_none() {
+                if cfg!(test) {
+                    // As for the matter: the tests wait for it.
+                    for _ in 0..200 {
+                        metal::wait_for_painting();
+                        if matter::rise_later(tones, self.at, scale, &rise).is_some() {
+                            break;
+                        }
+                    }
+                } else {
+                    shell.request_redraw_at(now + Duration::from_millis(16));
+                }
             }
         }
         let fade = if effects_enabled() {
@@ -1219,7 +1301,8 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
         }
     }
 
-    fn draw_overlays(&self, state: &State<What>, frame: &mut Frame) {
+    /// `risen`: the chosen part is painted already, with its light, edge and glow.
+    fn draw_overlays(&self, state: &State<What>, frame: &mut Frame, risen: bool) {
         let at = state.centre();
         let k = self.unit();
         let tones = self.look.tones;
@@ -1297,7 +1380,10 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
             self.mode,
             Mode::Today | Mode::Past | Mode::Start | Mode::Disk
         );
-        if let Some(index) = self.chosen.filter(|_| done >= 1.0 && shows_choice) {
+        if let Some(index) = self
+            .chosen
+            .filter(|_| done >= 1.0 && shows_choice && !risen)
+        {
             let out = state.done(state.chosen_at, CHOOSE);
             if let Some(path) = path_of(self.place_of(Some(state), index)) {
                 let glow = if self.mode == Mode::Today && self.pieces[index].grown {
@@ -1857,6 +1943,19 @@ where
                 metal::show(renderer, &handle, area, shown);
             }
         }
+        let offset = bounds.position() - Point::ORIGIN;
+        let risen = (shown > 0.0 && state.done(state.moved_at, MOVE) >= 1.0)
+            .then(|| self.rise())
+            .flatten()
+            .and_then(|rise| {
+                matter::rise_painted(&self.look.tones, self.at, metal::scale(), &rise)
+            });
+        if let Some((handle, area)) = &risen {
+            let out = state.done(state.chosen_at, CHOOSE);
+            let area = Rectangle::new(area.position() + offset, area.size());
+            metal::show(renderer, handle, area, shown * out);
+        }
+        let risen = risen.is_some();
         let (centre, is_hovered) = self.shown_centre(state);
         if !is_hovered && let Some(rect) = self.pill_at(&centre) {
             let lit = f32::from(u8::from(
@@ -1866,7 +1965,9 @@ where
             self.draw_pill_plate(renderer, origin, rect, lit);
         }
         renderer.with_layer(bounds, |renderer| {
-            paint(renderer, bounds, |frame| self.draw_overlays(state, frame));
+            paint(renderer, bounds, |frame| {
+                self.draw_overlays(state, frame, risen);
+            });
         });
     }
 
