@@ -24,6 +24,8 @@ mod keys;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
+mod list_tests;
+#[cfg(test)]
 mod live;
 #[cfg(test)]
 mod page_tests;
@@ -99,6 +101,15 @@ pub const NAME_FIELD: &str = "name-";
 /// How long a message that needs no answer stays.
 const NOTICE: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 7 });
 
+/// A motion between the circle and a list: the crown becomes a rail and the band a
+/// ruler, or back (plan, section 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unrolling {
+    /// One more for each, so that the window tells them apart.
+    pub number: u64,
+    pub to_list: bool,
+}
+
 pub struct App {
     pub prefs: Prefs,
     /// Where preferences are saved. `None` keeps them in memory: in the tests,
@@ -143,6 +154,8 @@ pub struct App {
     pub path_typed: Option<String>,
     /// The choice of what to look at is open.
     pub choosing: bool,
+    /// The last motion between the circle and a list.
+    pub unrolling: Option<Unrolling>,
     pub side: Side,
     /// What the user put next to the bin. Nothing of it has moved.
     pub waiting: Waiting,
@@ -525,6 +538,7 @@ impl App {
             finder: None,
             path_typed: None,
             choosing: false,
+            unrolling: None,
             side: Side::About,
             waiting: Waiting::default(),
             bin: Contents::default(),
@@ -788,6 +802,7 @@ impl App {
                 if stage == Stage::LargeFiles {
                     self.finder = None;
                 }
+                self.unroll_to(stage);
                 self.explore(|explorer| explorer.show(stage));
                 self.table_offset = 0.0;
                 return self.follow_table();
@@ -1458,6 +1473,27 @@ impl App {
                 self.side_offset = 0.0;
             }
         }
+    }
+
+    /// Starts the motion between the circle and a list, when the window goes from one
+    /// to the other with the dial in its place. Not with reduced motion: the new view
+    /// is there at once.
+    fn unroll_to(&mut self, stage: Stage) {
+        let Screen::Ready(explorer) = &self.screen else {
+            return;
+        };
+        let look = Look::current(self.window);
+        let plan = Plan::new(screens::page_size(self), &look);
+        let before = explorer.stage == Stage::Circle;
+        let after = stage == Stage::Circle;
+        if before == after || plan.narrow || !plan.circle_fits || !colony_ui::effects_enabled() {
+            return;
+        }
+        let number = self.unrolling.map_or(0, |unrolling| unrolling.number) + 1;
+        self.unrolling = Some(Unrolling {
+            number,
+            to_list: !after,
+        });
     }
 
     /// Scrolls the list to the chosen line.

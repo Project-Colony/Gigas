@@ -649,8 +649,6 @@ fn shots_of_the_cadran() {
         assert!(main != half && half != short);
         let choosing = with(cadran_at(2540.0, 1400.0), [Message::ChooseWhere(true)]);
         at_one(&choosing, "cadran-chooser");
-        let list = with(cadran_at(2540.0, 1400.0), [Message::Show(Stage::List)]);
-        at_one(&list, "cadran-list");
         let mut typed = cadran_at(2540.0, 1400.0);
         drop(typed.update(Message::EditPath));
         at_one(&typed, "cadran-path");
@@ -756,13 +754,7 @@ fn shots_of_the_dial() {
 #[test]
 fn shots_of_the_page() {
     with_globals(|| {
-        let mut large = cadran_at(2540.0, 1400.0);
-        let clip = node(&large, "Vidéos/clip 0.mkv");
-        large = with(
-            large,
-            [Message::Show(Stage::LargeFiles), Message::Press(clip)],
-        );
-        at_one(&large, "cadran-large");
+        let clip = node(&cadran_at(2540.0, 1400.0), "Vidéos/clip 0.mkv");
         let menu_at = Point::new(1100.0, 360.0);
         let app = cadran_at(2540.0, 1400.0);
         let jeux = node(&app, "Jeux");
@@ -817,6 +809,126 @@ fn shots_of_the_page() {
         );
         at_one(&with(light, [Message::ShowAllCaches]), "cadran-go-light");
         crate::preferences::Prefs::default().standard.apply();
+    });
+}
+
+/// The computer of list.png and large.png in the list, `.cache` chosen.
+fn listed_at(width: f32, height: f32) -> App {
+    let mut app = sized(demo::cadran_lists(), width, height);
+    let cache = node(&app, ".cache");
+    if explorer(&app).chosen() != Some(cache) {
+        drop(app.update(Message::Press(cache)));
+    }
+    with(app, [Message::Show(Stage::List)])
+}
+
+/// The large files of large.png: from 1 GiB, the video chosen.
+fn large_at(width: f32, height: f32) -> App {
+    let app = listed_at(width, height);
+    let video = node(&app, "Vidéos/vacances 2024.mkv");
+    let filter = Filter {
+        minimum: Filter::SIZES[2],
+        days: None,
+    };
+    with(
+        app,
+        [
+            Message::Filter(filter),
+            Message::Show(Stage::LargeFiles),
+            Message::Press(video),
+        ],
+    )
+}
+
+/// The middle of line `index` of the table, `x` pixels of list.png from its left.
+fn on_line(app: &App, index: usize, x: f32) -> Point {
+    let look = crate::ui::Look::current(app.window);
+    let kind = crate::screens::page_type(app, &look);
+    let u = look.px(kind.item.0 / 20.0);
+    let height = crate::screens::list::line_height(app, &look, explorer(app).stage);
+    Point::new(
+        crate::screens::table_left(app, &look) + x * u,
+        crate::screens::table_top(app, &look) + (index as f32 + 0.5) * height,
+    )
+}
+
+/// The list and the large files at one pixel for one, to put next to list.png and
+/// large.png (the pointer on the line of Jeux, over Entrer, as in the mock-up), then in
+/// the other forms, in light, in high contrast, at 168 % and in English, and the crown
+/// half unrolled.
+#[test]
+fn shots_of_the_cadran_lists() {
+    with_globals(|| {
+        let list = listed_at(2540.0, 1400.0);
+        let jeux = node(&list, "Jeux");
+        let index = list
+            .listed(explorer(&list))
+            .iter()
+            .position(|one| *one == jeux);
+        let at = on_line(&list, index.unwrap_or(3), 470.0);
+        let mut window = Window::new(&list);
+        window.point_at(at);
+        window.save_at("cadran-list", 1.0);
+        at_one(&large_at(2540.0, 1400.0), "cadran-large");
+        for (width, height, name) in [
+            (1270.0, 1400.0, "cadran-list-half"),
+            (1270.0, 700.0, "cadran-list-short"),
+            (900.0, 700.0, "cadran-list-narrow"),
+            (400.0, 640.0, "cadran-list-400x640"),
+            (360.0, 320.0, "cadran-list-360x320"),
+        ] {
+            at_one(&listed_at(width, height), name);
+        }
+        at_one(&large_at(1270.0, 700.0), "cadran-large-short");
+        let light = Change::Theme {
+            family: "parchment",
+            variant: "light",
+        };
+        at_one(
+            &change(listed_at(2540.0, 1400.0), [light]),
+            "cadran-list-light",
+        );
+        at_one(
+            &change(large_at(2540.0, 1400.0), [light]),
+            "cadran-large-light",
+        );
+        crate::preferences::Prefs::default().standard.apply();
+        let strong = change(listed_at(2540.0, 1400.0), [Change::HighContrast(true)]);
+        at_one(&strong, "cadran-list-high-contrast");
+        crate::preferences::Prefs::default().standard.apply();
+        let large_text = [
+            Change::FontSize(FontSize::Large),
+            Change::TextSize(TextSize::XLarge),
+        ];
+        at_one(
+            &change(listed_at(2540.0, 1400.0), large_text),
+            "cadran-list-168",
+        );
+        at_one(
+            &change(large_at(2540.0, 1400.0), large_text),
+            "cadran-large-168",
+        );
+        crate::preferences::Prefs::default().standard.apply();
+        set_locale(Locale::En);
+        at_one(&listed_at(2540.0, 1400.0), "cadran-list-english");
+        at_one(&large_at(2540.0, 1400.0), "cadran-large-english");
+        set_locale(Locale::Fr);
+        // Half way from the circle to the list, and back.
+        for (to_list, name) in [
+            (true, "cadran-unroll-to-list"),
+            (false, "cadran-unroll-to-circle"),
+        ] {
+            let app = if to_list {
+                listed_at(2540.0, 1400.0)
+            } else {
+                with(listed_at(2540.0, 1400.0), [Message::Show(Stage::Circle)])
+            };
+            let mut window = Window::new(&app);
+            let start = Instant::now();
+            window.frame(start);
+            window.frame(start + Duration::from_millis(125));
+            window.save_now(name, 1.0);
+        }
     });
 }
 

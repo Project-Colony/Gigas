@@ -566,14 +566,37 @@ fn file_middle<'a>(
             .width(Length::FillPortion(portion(*share)))
             .into()
     });
-    // Each word under the bars as wide as it is: a small file has no room under its
-    // own bar.
-    let labels = parts.iter().map(|(name, size, _)| {
-        column![
+    // The words under their bars (large.png); when one of them has no room under its
+    // own bar, each is as wide as it is.
+    let total_share: f32 = shares.iter().sum();
+    let room = width - gap * shares.len().saturating_sub(1) as f32;
+    let under_bars = parts.iter().zip(&shares).all(|((name, size, _), share)| {
+        let name = measure(
+            name,
+            look.typo.regular,
+            look.px(kind.note).round(),
+            f32::MAX,
+        );
+        let size = measure(
+            &wording::size(*size),
+            look.typo.bold,
+            look.px(kind.body).round(),
+            f32::MAX,
+        );
+        name.width.max(size.width) + look.px(8.0) <= room * share / total_share
+    });
+    let labels = parts.iter().zip(&shares).map(|((name, size, _), share)| {
+        let label = column![
             words(look, name.clone(), kind.note, tones.soft),
             words(look, wording::size(*size), kind.body, tones.ink).font(look.typo.bold),
-        ]
-        .into()
+        ];
+        if under_bars {
+            container(label)
+                .width(Length::FillPortion(portion(*share)))
+                .into()
+        } else {
+            label.into()
+        }
     });
     let folder = wording::visible(tree.name(holder));
     let locked = about.locked.is_some() || explorer.is_partial();
@@ -631,7 +654,7 @@ fn file_middle<'a>(
             .width(width),
         space().height(look.px(10.0)),
         iced::widget::Row::with_children(labels)
-            .spacing(gap)
+            .spacing(if under_bars { gap } else { look.px(18.0) })
             .width(width),
         space().height(look.px(gaps.rule)),
         page::rule(look),

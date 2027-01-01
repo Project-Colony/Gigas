@@ -54,6 +54,8 @@ pub struct Type {
     pub item: (f32, f32, f32),
     /// The free room above and below the rows of the foot.
     pub shelf_pad: f32,
+    /// The lines of the list and of the large files (list.png, large.png).
+    pub rows: (f32, f32),
 }
 
 pub fn margins(look: &Look, plan: &Plan) -> Type {
@@ -86,6 +88,7 @@ pub fn sizes(look: &Look, form: Form) -> Type {
             small: (m(17.0), m(44.0)),
             item: (m(20.0), m(17.0), m(84.0)),
             shelf_pad: m(26.0),
+            rows: (m(87.0), m(91.0)),
         },
         Form::Stacked => Type {
             form,
@@ -108,6 +111,7 @@ pub fn sizes(look: &Look, form: Form) -> Type {
             small: (15.0, 38.0),
             item: (16.0, 14.0, 62.0),
             shelf_pad: 20.0,
+            rows: (66.0, 69.0),
         },
         Form::Short | Form::Narrow => Type {
             form,
@@ -130,6 +134,12 @@ pub fn sizes(look: &Look, form: Form) -> Type {
             small: (14.0, 36.0),
             item: (15.0, 13.0, 56.0),
             shelf_pad: 16.0,
+            // One column has little height: its lines are closer.
+            rows: if form == Form::Narrow {
+                (50.0, 52.0)
+            } else {
+                (60.0, 62.0)
+            },
         },
     }
 }
@@ -295,6 +305,7 @@ pub fn view<'a>(
     let surface = Canvas::new(Surface {
         look: *look,
         foot: foot_height,
+        around: AROUND,
     })
     .width(at.width + 2.0 * AROUND)
     .height(at.height + 2.0 * AROUND);
@@ -319,6 +330,48 @@ pub fn view<'a>(
     stack![
         pin(surface).x(at.x - AROUND).y(at.y - AROUND),
         pin(body).x(at.x).y(at.y),
+    ]
+    .into()
+}
+
+/// A surface without a foot at `at`, holding `content`: the table of the lists.
+pub fn table<'a>(
+    look: &Look,
+    at: Rectangle,
+    content: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let surface = Canvas::new(Surface {
+        look: *look,
+        foot: 0.0,
+        around: AROUND,
+    })
+    .width(at.width + 2.0 * AROUND)
+    .height(at.height + 2.0 * AROUND);
+    let body = container(content).width(at.width).height(at.height);
+    stack![
+        pin(surface).x(at.x - AROUND).y(at.y - AROUND),
+        pin(body).x(at.x).y(at.y),
+    ]
+    .into()
+}
+
+/// The same in a column: the surface keeps a little room for its shadows inside the
+/// place it is given.
+pub fn table_in_place<'a>(look: &Look, content: Element<'a, Message>) -> Element<'a, Message> {
+    const IN_PLACE: f32 = 6.0;
+    let surface = Canvas::new(Surface {
+        look: *look,
+        foot: 0.0,
+        around: IN_PLACE,
+    })
+    .width(Length::Fill)
+    .height(Length::Fill);
+    stack![
+        surface,
+        container(content)
+            .padding(IN_PLACE)
+            .width(Length::Fill)
+            .height(Length::Fill),
     ]
     .into()
 }
@@ -851,6 +904,8 @@ pub fn small_button<'a>(
 struct Surface {
     look: Look,
     foot: f32,
+    /// The room left around it for its shadows.
+    around: f32,
 }
 
 impl<Message> Program<Message> for Surface {
@@ -866,8 +921,9 @@ impl<Message> Program<Message> for Surface {
     ) -> Vec<Geometry> {
         let t = &self.look.tones;
         let mut frame = Frame::new(renderer, bounds.size());
-        let (w, h) = (bounds.width - 2.0 * AROUND, bounds.height - 2.0 * AROUND);
-        let at = Point::new(AROUND, AROUND);
+        let around = self.around;
+        let (w, h) = (bounds.width - 2.0 * around, bounds.height - 2.0 * around);
+        let at = Point::new(around, around);
         let dark_shade = if t.dark { Color::BLACK } else { t.matter };
         if !self.look.strong {
             for (e, o) in [(14.0, 0.10), (8.0, 0.14), (3.0, 0.20)] {

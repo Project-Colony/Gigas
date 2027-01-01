@@ -95,38 +95,18 @@ pub fn lines(app: &App, explorer: &Explorer) -> Lines {
 }
 
 /// `under_list`: a list takes the place of the dial, and the lines about the analysis
-/// go under it.
+/// go under it, with the list (`list::below`).
 pub fn view<'a>(app: &'a App, look: &Look, plan: &Plan, under_list: bool) -> Element<'a, Message> {
     let corners = plan.corners;
     let mut layers = stack![Space::new()];
     if let Screen::Ready(explorer) = &app.screen {
-        let lines = lines(app, explorer);
-        let mut plan = *plan;
         if under_list {
-            // Under the list: the lines on the left, the disk on their right, then the
-            // bin.
-            let table = plan.table;
-            let top = table.y + table.height + 16.0 * look.typo.scale;
-            let k = corners.bin_size;
-            let right = (corners.bin.x - 90.0 * k).min(table.x + table.width);
-            plan.corners.zone = Rectangle::new(
-                Point::new(table.x, top),
-                Size::new(
-                    (right - table.x).max(0.0),
-                    (plan.corners.zone.y + plan.corners.zone.height - top).max(0.0),
-                ),
-            );
-            plan.corners.disk_key = Rectangle::new(
-                Point::new(right - corners.disk_key.width, top),
-                corners.disk_key.size(),
-            );
-            layers = layers.push(top_left(look, &plan, &lines));
-            layers = layers.push(bottom_left(look, &plan, lines));
-            layers = layers.push(disk_key(app, look, &plan.corners));
+            // A list takes the place of the dial: what it says goes under the list.
             return layers.width(Length::Fill).height(Length::Fill).into();
         }
-        layers = layers.push(top_left(look, &plan, &lines));
-        layers = layers.push(bottom_left(look, &plan, lines));
+        let lines = lines(app, explorer);
+        layers = layers.push(top_left(look, plan, &lines));
+        layers = layers.push(bottom_left(look, plan, lines));
     }
     layers = layers.push(disk_key(app, look, &corners));
     layers.width(Length::Fill).height(Length::Fill).into()
@@ -161,7 +141,10 @@ pub fn lines_for_the_page<'a>(app: &App, look: &Look, plan: &Plan) -> Option<Ele
     let Screen::Ready(explorer) = &app.screen else {
         return None;
     };
-    if plan.form == Form::Wide || plan.narrow {
+    // Beside the dial of the wide form they are in its corner; under a list they go
+    // to the page as in the other forms.
+    let is_list = explorer.stage != crate::app::explorer::Stage::Circle;
+    if plan.form == Form::Wide && !is_list || plan.narrow {
         return None;
     }
     let lines = lines(app, explorer);

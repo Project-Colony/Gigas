@@ -195,7 +195,7 @@ impl Plan {
                 rail_end(&list_keys) + 24.0 * q,
                 top,
                 page.x - gap,
-                bottom - 290.0 * q,
+                bottom - 308.0 * q,
             ),
             top: Self::bar(
                 window,
@@ -280,7 +280,7 @@ impl Plan {
                 rail_end(&list_keys) + 18.0 * q,
                 top,
                 corner_right - 208.0 * q,
-                bottom - 150.0 * q,
+                bottom - 190.0 * q,
             ),
             top: Self::bar(
                 window,
@@ -370,7 +370,7 @@ impl Plan {
                 rail.x + rail.width + 18.0 * q,
                 top,
                 page.x - 16.0 * q,
-                bottom - 150.0 * q,
+                bottom - 200.0 * q,
             ),
             top: Self::bar(
                 window,
@@ -492,7 +492,7 @@ impl Plan {
             form: Form::Narrow,
             scale: s,
             narrow: true,
-            circle_fits: radius >= LEAST_RADIUS * s * 0.62,
+            circle_fits: radius >= LEAST_RADIUS * s,
             circle: Point::new(width / 2.0, box_height / 2.0),
             radius,
             unit,

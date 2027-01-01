@@ -93,7 +93,12 @@ pub(super) const WIDTHS: [f32; 14] = [
 ];
 pub(super) const HEIGHTS: [f32; 8] = [340.0, 420.0, 525.0, 560.0, 700.0, 1050.0, 1400.0, 1440.0];
 
-fn in_every_window(mut check: impl FnMut(&str, &mut Live)) {
+fn in_every_window(check: impl FnMut(&str, &mut Live)) {
+    in_windows(&WIDTHS, &HEIGHTS, check);
+}
+
+/// The same in windows of these widths and heights.
+fn in_windows(widths: &[f32], heights: &[f32], mut check: impl FnMut(&str, &mut Live)) {
     let large = [
         Preference::FontSize(FontSize::Large),
         Preference::TextSize(TextSize::XLarge),
@@ -114,8 +119,8 @@ fn in_every_window(mut check: impl FnMut(&str, &mut Live)) {
             }
             app.notice = None;
             let mut live = Live::new(app);
-            for width in WIDTHS {
-                for height in HEIGHTS {
+            for &width in widths {
+                for &height in heights {
                     send(&mut live.app, Message::Resized(Size::new(width, height)));
                     check(
                         &format!("{width}x{height} {locale:?} {changes:?}"),
@@ -179,8 +184,8 @@ fn nothing_is_written_over_the_list() {
             assert_eq!(overlap(&texts), None, "{name}");
             let plan = Plan::new(live.app.window, &Look::current(live.app.window));
             if !plan.narrow {
-                let up = texts.iter().any(|(text, _)| text == t("go_up"));
-                assert!(up, "{name}: the list is there");
+                let head = texts.iter().any(|(text, _)| text == t("list_name"));
+                assert!(head, "{name}: the list is there");
             }
         }
         assert!(
@@ -190,4 +195,21 @@ fn nothing_is_written_over_the_list() {
                 .is_some()
         );
     });
+}
+
+/// The smallest windows: one column, the list and the row of keys at the bottom.
+#[test]
+fn nothing_is_written_over_the_list_in_small_windows() {
+    in_windows(
+        &[360.0, 400.0, 600.0],
+        &[320.0, 640.0, 900.0],
+        |name, live| {
+            for stage in [Stage::List, Stage::LargeFiles] {
+                send(&mut live.app, Message::Show(stage));
+                let texts = texts(live);
+                assert_eq!(overlap(&texts), None, "{name} {stage:?}");
+            }
+            send(&mut live.app, Message::Show(Stage::List));
+        },
+    );
 }

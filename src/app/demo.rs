@@ -667,7 +667,11 @@ pub fn app_with(report: Report) -> App {
 /// The home folder of the cadran's mock-ups, with `.cache` at `cache` GiB: .cache
 /// (colony-builds, paru and thin things), Documents, .local, Jeux, Vidéos, Musique and
 /// thin folders at the top. 427 GiB when `.cache` is at 187.
-fn cadran_home(cache: u64) -> Vec<Item> {
+///
+/// `lists`: the same with the files of list.png and large.png, the eight largest from
+/// 1 GiB in their folders and an old backup at the top. The mock-ups do not agree with
+/// each other there: main.png draws Vidéos without a part inside, bin.png with one.
+fn cadran_home(cache: u64, lists: bool) -> Vec<Item> {
     fn thin(name: &'static str, count: usize, size: u64) -> Vec<Item> {
         let names = (0..count).map(|index| &*format!("{name}-{index}").leak());
         names.map(|name| Item(name, size, Vec::new())).collect()
@@ -691,9 +695,14 @@ fn cadran_home(cache: u64) -> Vec<Item> {
         Item("paru", paru, vec![Item("clone", paru, Vec::new())]),
     ];
     inside.extend(thin("cache", 34, 10));
+    let photos = if lists {
+        vec![file("photos 2019.zip", 26)]
+    } else {
+        Vec::new()
+    };
     let mut documents = vec![
         Item("Repositories", 580, Vec::new()),
-        Item("Photos", 260, Vec::new()),
+        Item("Photos", 260, photos),
     ];
     documents.extend(thin("archive", 10, 12));
     let shaders = vec![Item(
@@ -701,32 +710,77 @@ fn cadran_home(cache: u64) -> Vec<Item> {
         60,
         vec![Item("shadercache", 60, vec![Item::of("1091500", 60)])],
     )];
-    let mut games = vec![Item("Skyrim", 370, Vec::new())];
+    let data = if lists {
+        vec![Item(
+            "Data",
+            71,
+            vec![file("textures.bsa", 52), file("meshes.bsa", 19)],
+        )]
+    } else {
+        Vec::new()
+    };
+    let mut games = vec![Item("Skyrim", 370, data)];
     games.extend(thin("save", 5, 14));
-    let clips = (0..10).map(|index| &*format!("clip {index}.mkv").leak());
-    let clips = clips.map(|name| Item(name, 15, Vec::new())).collect();
-    let songs = (0..10).map(|index| &*format!("piste {index}.flac").leak());
-    let songs = songs.map(|name| Item(name, 9, Vec::new())).collect();
-    vec![
+    let mut share = vec![Item("Steam", 60, shaders)];
+    if lists {
+        share.push(Item("images", 64, vec![file("machine de test.qcow2", 64)]));
+    }
+    let named = |name: &str, count: usize| -> Vec<&'static str> {
+        (0..count)
+            .map(|index| &*format!("{name} {index}").leak())
+            .collect()
+    };
+    let (clips, songs) = if lists {
+        let mut clips = vec![file("vacances 2024.mkv", 80), file("mariage.mkv", 41)];
+        clips.extend(
+            named("clip", 7)
+                .into_iter()
+                .map(|name| file(&*format!("{name}.mkv").leak(), 4)),
+        );
+        let mut songs = vec![file("concert.flac", 12)];
+        songs.extend(
+            named("piste", 9)
+                .into_iter()
+                .map(|name| file(&*format!("{name}.flac").leak(), 9)),
+        );
+        (clips, songs)
+    } else {
+        let clips = named("clip", 10)
+            .into_iter()
+            .map(|name| file(&*format!("{name}.mkv").leak(), 15));
+        let songs = named("piste", 10)
+            .into_iter()
+            .map(|name| file(&*format!("{name}.flac").leak(), 9));
+        (clips.collect(), songs.collect())
+    };
+    let mut home = vec![
         Item(".cache", cache * 10, inside),
         Item("Documents", 960, documents),
         Item(
             ".local",
             710,
-            vec![
-                Item("share", 600, vec![Item("Steam", 60, shaders)]),
-                Item("lib", 110, Vec::new()),
-            ],
+            vec![Item("share", 600, share), Item("lib", 110, Vec::new())],
         ),
         Item("Jeux", 440, games),
         Item("Vidéos", 150, clips),
         Item("Musique", 95, songs),
-        Item("Téléchargements", 15, Vec::new()),
-        Item("Images", 12, Vec::new()),
-        Item(".config", 8, Vec::new()),
-        Item(".mozilla", 6, Vec::new()),
-        Item("Bureau", 4, Vec::new()),
-    ]
+    ];
+    if lists {
+        home.extend([
+            file("sauvegarde de l’ancien portable.tar.zst", 32),
+            Item("Téléchargements", 8, Vec::new()),
+            Item(".config", 4, Vec::new()),
+        ]);
+    } else {
+        home.extend([
+            Item("Téléchargements", 15, Vec::new()),
+            Item("Images", 12, Vec::new()),
+            Item(".config", 8, Vec::new()),
+            Item(".mozilla", 6, Vec::new()),
+            Item("Bureau", 4, Vec::new()),
+        ]);
+    }
+    home
 }
 
 /// The curve of the mock-up's chart: days since the first analysis, and `.cache`
@@ -756,6 +810,15 @@ const CURVE: [(i64, u64); 17] = [
 /// not be read and the bin with 4 GiB. Only for the pictures that are put next to
 /// the mock-ups; the other tests keep the computer of the first design.
 pub fn cadran() -> App {
+    cadran_of(false)
+}
+
+/// The same computer with the files of list.png and large.png.
+pub fn cadran_lists() -> App {
+    cadran_of(true)
+}
+
+fn cadran_of(lists: bool) -> App {
     let root = PathBuf::from(HOME);
     let request = Request::folder(&root);
     let mut history = History::new(&request);
@@ -767,10 +830,10 @@ pub fn cadran() -> App {
         } else {
             Author::Window
         };
-        let tree = tree_of(&root, &cadran_home(*cache));
+        let tree = tree_of(&root, &cadran_home(*cache, lists));
         history.record(&tree, date, by, Missing::default());
     }
-    let tree = tree_of(&root, &cadran_home(187));
+    let tree = tree_of(&root, &cadran_home(187, lists));
     history.record(&tree, NOW, Author::Window, Missing::default());
     let cache = |rule, path: &str| {
         let path = root.join(path);

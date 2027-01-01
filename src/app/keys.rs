@@ -429,7 +429,10 @@ impl App {
                 let heights = screens::waiting::heights(self, &look, width);
                 return rows::reveal(SIDE, heights.place(screens::waiting::index_of(self)));
             }
-            _ => Heights::Same(count, screens::side_line_height(&look)),
+            _ => {
+                let kind = screens::page_type(self, &look);
+                Heights::Same(count, look.px(kind.item.2).round())
+            }
         };
         rows::reveal(SIDE, heights.place(line))
     }

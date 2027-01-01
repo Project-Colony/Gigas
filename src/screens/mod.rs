@@ -36,20 +36,15 @@ use crate::ui::crown::{self, Key};
 use crate::ui::fit::measure;
 use crate::ui::look::mix;
 use crate::ui::metal;
-use crate::ui::plan::{Keys, NARROW_MARGIN};
+use crate::ui::plan::{Form, Keys, NARROW_MARGIN};
 use crate::ui::tones::Face;
-use crate::ui::{Look, Plan, Press, ring};
+use crate::ui::{Look, Plan, Press, ring, unroll};
 use crate::wording;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{Frame, Path};
 use iced::widget::{Space, column, container, pin, row, space, stack};
 use iced::{Element, Length, Padding, Point, Rectangle, Size, border};
 use std::path::Path as FilePath;
-
-/// The height of a line of the lists on the right: two texts.
-pub fn side_line_height(look: &Look) -> f32 {
-    look.px(31.0 + 15.0 * f32::from(look.detail_lines)).round()
-}
 
 /// Free space around a message.
 const NOTICE_MARGIN: f32 = 10.0;
@@ -260,11 +255,60 @@ pub fn place_of(app: &App, explorer: &Explorer, node: NodeId) -> Point {
     }
     let line = app.chosen_line(explorer).unwrap_or(0) as f32;
     let height = list::line_height(app, &look, explorer.stage);
-    let table = plan.table;
     Point::new(
-        table.x + look.px(80.0),
-        above + table.y + look.px(40.0) + (line + 0.5) * height - app.table_offset,
+        table_left(app, &look) + look.px(80.0),
+        table_top(app, &look) + (line + 0.5) * height - app.table_offset,
     )
+}
+
+/// The room around what the table of the lists holds, in pixels of list.png: 22 on its
+/// sides, 8 above and below.
+fn table_padding(app: &App, look: &Look) -> Padding {
+    let kind = page_type(app, look);
+    let u = look.px(kind.item.0 / 20.0);
+    Padding::new(22.0 * u).top(8.0 * u).bottom(8.0 * u)
+}
+
+/// Where the table of the lists is: its surface in the window.
+fn table_place(app: &App, look: &Look) -> Rectangle {
+    let plan = Plan::new(page_size(app), look);
+    let above = app.window.height - plan.window.height;
+    let mut table = plan.table;
+    if plan.narrow {
+        // In one column the surface keeps the room of its shadows in its place.
+        table = table.shrink(6.0);
+    }
+    Rectangle {
+        y: table.y + above,
+        ..table
+    }
+}
+
+/// The width of the lines of the table.
+#[cfg(test)]
+pub fn table_width(app: &App, look: &Look) -> f32 {
+    let padding = table_padding(app, look);
+    table_place(app, look).width - padding.left - padding.right
+}
+
+/// The left of the lines of the table, in the window.
+pub fn table_left(app: &App, look: &Look) -> f32 {
+    table_place(app, look).x + table_padding(app, look).left
+}
+
+/// The top of the first line of the table, in the window: under the titles of the
+/// columns, and the chips of the large files.
+pub fn table_top(app: &App, look: &Look) -> f32 {
+    let kind = page_type(app, look);
+    let u = look.px(kind.item.0 / 20.0);
+    let filtered =
+        matches!(&app.screen, Screen::Ready(explorer) if explorer.stage == Stage::LargeFiles);
+    let chips = if filtered {
+        2.0 * look.px(kind.small.1) + 44.0 * u
+    } else {
+        0.0
+    };
+    table_place(app, look).y + table_padding(app, look).top + chips + 50.0 * u
 }
 
 fn name(app: &App, look: &Look) -> Element<'static, Message> {
@@ -311,22 +355,129 @@ fn cadran<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message> {
         }
         Screen::Ready(explorer) => {
             let place = plan.table;
-            let link_side = look.px(LINK_SIDE);
-            let table = container(list::view(app, explorer, look, place.width))
-                .width(place.width + link_side)
-                .height(place.height);
-            layers = layers.push(pin(table).x(place.x - link_side).y(place.y));
+            let padding = table_padding(app, look);
+            let width = place.width - padding.left - padding.right;
+            let height = place.height - padding.top - padding.bottom;
+            let table =
+                container(list::view(app, explorer, look, width, Some(height))).padding(padding);
+            let below = list::below(app, explorer, look, below_the_table(look, plan));
+            layers = layers.push(stack![page::table(look, place, table.into()), below]);
         }
         _ if dial => {
             layers = layers.push(start::circle(app, look, plan));
         }
-        _ => {}
+        _ => layers = layers.push(Space::new()),
     }
+    layers = layers.push(unrolling(app, look, plan));
     layers = layers.push(corners::view(app, look, plan, !dial));
     layers = layers.push(the_page(app, look, plan));
     layers = layers.push(corners::bin_corner(app, look, plan));
     layers = layers.push(where_to::view(app, look, plan));
     layers.into()
+}
+
+/// Under the table of the lists: from its foot to the bottom of the window, and to
+/// the bin (list.png: 32 pixels under the table, 162 to the left of the bin).
+fn below_the_table(look: &Look, plan: &Plan) -> Rectangle {
+    let q = look.typo.scale / if plan.form == Form::Wide { 1.25 } else { 1.0 };
+    let table = plan.table;
+    let (gap, right) = match plan.form {
+        Form::Wide => (32.0 * q, plan.corners.bin.x - 162.0 * q),
+        Form::Stacked => (20.0 * q, table.x + table.width),
+        Form::Short | Form::Narrow => (16.0 * q, plan.corners.bin.x - 62.0 * q),
+    };
+    let top = table.y + table.height + gap;
+    let bottom = plan.corners.zone.y + plan.corners.zone.height;
+    Rectangle::new(
+        Point::new(table.x, top),
+        Size::new(
+            (right.min(table.x + table.width) - table.x).max(0.0),
+            (bottom - top).max(0.0),
+        ),
+    )
+}
+
+/// The crown that becomes a rail and the band that becomes a ruler, between the
+/// circle and a list. Always a layer, so that the ones after it keep their rank.
+fn unrolling<'a>(app: &App, look: &Look, plan: &Plan) -> Element<'a, Message> {
+    let Some(unrolling) = app.unrolling else {
+        return unroll::none();
+    };
+    let ends = match &app.screen {
+        Screen::Ready(explorer) if !plan.narrow && plan.circle_fits => {
+            let here = explorer.tree().node(explorer.folder()).size;
+            let band = circle::band(app, explorer, here, 0);
+            let total = band.as_ref().map_or(1, |band| band.total.max(1)) as f32;
+            let (here, used) = band.as_ref().map_or((0.0, 0.0), |band| {
+                (
+                    band.here as f32 / total,
+                    band.used.unwrap_or(band.here) as f32 / total,
+                )
+            });
+            let zone = below_the_table(look, plan);
+            let kind = page_type(app, look);
+            let u = look.px(kind.item.0 / 20.0);
+            let ruler = band.is_some().then_some(Rectangle::new(
+                Point::new(zone.x, zone.y + look.px(kind.small.1) + 27.0 * u),
+                Size::new(zone.width, (70.0 * u).round()),
+            ));
+            let bar_bottom = plan.top.search.y + plan.top.search.height;
+            let cover = if plan.form == Form::Stacked {
+                Rectangle::new(
+                    Point::new(0.0, bar_bottom + 4.0),
+                    Size::new(
+                        plan.window.width,
+                        (plan.side.y - bar_bottom - 12.0).max(0.0),
+                    ),
+                )
+            } else {
+                Rectangle::new(
+                    Point::new(0.0, bar_bottom + 4.0),
+                    Size::new(
+                        (plan.side.x - 12.0).max(0.0),
+                        (plan.window.height - bar_bottom - 4.0).max(0.0),
+                    ),
+                )
+            };
+            let keys = key_list(app, plan);
+            let mut icons = ["again"; 8];
+            for (icon, key) in icons.iter_mut().zip(&keys) {
+                *icon = key.icon;
+            }
+            let view = keys
+                .iter()
+                .position(|key| key.face == Face::View)
+                .unwrap_or(3);
+            Some(unroll::Ends {
+                crown: crown::places(look, plan.circle, plan.radius, plan.keys),
+                rail: crown::places(look, plan.circle, plan.radius, plan.list_keys),
+                view,
+                icons,
+                centre: plan.circle,
+                unit: plan.unit,
+                ruler,
+                here,
+                used,
+                cover,
+                ground: metal::ground(
+                    look.tones,
+                    plan.window,
+                    plan.circle,
+                    plan.radius + 356.0 * look.typo.scale / 1.25,
+                ),
+                window: Rectangle::with_size(plan.window),
+            })
+        }
+        _ => None,
+    };
+    unroll::Unroll {
+        number: unrolling.number,
+        to_list: unrolling.to_list,
+        ends,
+        tones: look.tones,
+        look: *look,
+    }
+    .into()
 }
 
 /// The eight keys, in their four groups.
@@ -650,7 +801,11 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
                     .push(aligned(about_of(about), link_side).height(Length::Fill))
                     .into()
             } else {
-                let table = list::view(app, explorer, look, width);
+                let padding = table_padding(app, look);
+                let inner = width - 12.0 - padding.left - padding.right;
+                let table =
+                    container(list::view(app, explorer, look, inner, None)).padding(padding);
+                let table = page::table_in_place(look, table.into());
                 let about = under_the_list(app, explorer, look, plan, state_count);
                 let has_about = about.is_some();
                 // What the explanation leads to stays within reach without it.
@@ -663,7 +818,7 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
                 };
                 let more = links(look, more.into_iter().map(|one| state_link(look, one)));
                 let page = page
-                    .push(aligned(table, link_side).height(Length::Fill))
+                    .push(aligned(table, look.px(8.0)).height(Length::Fill))
                     .push(aligned(more, link_side));
                 if let Some(about) = about {
                     let side = about_of(Size::new(width, about));
@@ -837,47 +992,6 @@ fn bin_link<'a>(app: &App, look: &Look, width: f32) -> Element<'a, Message> {
 
 fn bin_size(app: &App) -> u64 {
     app.bin.size()
-}
-
-/// A line of a list: lit under the pointer, and marked when the arrows are on
-/// it.
-fn list_line<'a>(
-    look: &Look,
-    content: impl Into<Element<'a, Message>>,
-    height: f32,
-    is_chosen: bool,
-    message: Message,
-) -> Press<'a, Message> {
-    let look = *look;
-    Press::new(content, move |frame: &mut Frame, status| {
-        let strength = if status.pressed {
-            0.2
-        } else if is_chosen {
-            0.14
-        } else {
-            0.08 * status.hover
-        };
-        if strength > 0.0 {
-            let fill = mix(look.ground, look.accent, strength);
-            let size = Size::new(frame.width(), frame.height() - 2.0);
-            let at = Point::new(0.0, 1.0);
-            let shape = Path::rounded_rectangle(at, size, border::radius(6.0));
-            frame.fill(&shape, fill);
-        }
-        if is_chosen {
-            let size = Size::new(3.0, frame.height() - 14.0);
-            let mark = Path::rounded_rectangle(Point::new(0.0, 7.0), size, border::radius(1.5));
-            frame.fill(&mark, look.accent);
-        }
-        if status.focused {
-            controls::draw_ring(frame, &look, look.ground, 6.0);
-        }
-    })
-    .on_press(message)
-    .tab_stop(false)
-    .align(Horizontal::Left, Vertical::Center)
-    .width(Length::Fill)
-    .height(height)
 }
 
 /// A message on a card of the page's colour, with a bar of its colour at the left: the

@@ -43,14 +43,6 @@ pub fn one_line<'a>(
         .wrapping(text::Wrapping::None)
 }
 
-/// A small text under the name of a line, on as many lines as large letters
-/// need.
-pub fn detail<'a>(look: &Look, content: &str, width: f32) -> Text<'a> {
-    let size = look.px(11.0).round();
-    let content = fit(content, look.typo.regular, size, width, look.detail_lines);
-    words(look, content, 11.0, look.muted)
-}
-
 /// The first of `sentences` that fits whole on such a line, or the last one: a
 /// sentence is not cut like a path.
 pub fn whole_detail(look: &Look, sentences: [&str; 2], width: f32) -> String {
@@ -79,19 +71,8 @@ fn fill_rounded(frame: &mut Frame, inset: f32, radius: f32, color: Color) {
     );
 }
 
-/// The main action of a screen: the full pill of the design. Without a
-/// message, it is there and cannot be pressed.
-pub fn pill<'a, Message: Clone + 'a>(
-    look: &Look,
-    label: &str,
-    message: Option<Message>,
-) -> Press<'a, Message> {
-    let is_on = message.is_some();
-    pill_that(look, label, is_on).on_press_maybe(message)
-}
-
-/// The same while something is missing: it looks as if it could not be pressed,
-/// and `message` shows what it waits for.
+/// The main action of a screen while something is missing: it looks as if it could
+/// not be pressed, and `message` shows what it waits for.
 pub fn pill_not_yet<'a, Message: Clone + 'a>(
     look: &Look,
     label: &str,
@@ -290,27 +271,32 @@ pub enum Tick {
     Some,
 }
 
-/// A box to tick, in a line that the arrows go through.
-pub fn tick<'a, Message: Clone + 'a>(
-    look: &Look,
-    tick: Tick,
-    message: Message,
-) -> Press<'a, Message> {
-    tick_sized(look, tick, 16.0, message)
-}
-
-/// The same, `side` pixels of the design square (kit.py `tick`): a yellow plate when
-/// ticked, a hollow otherwise.
+/// A box to tick, `side` pixels of the design square (kit.py `tick`): a yellow plate
+/// when ticked, a hollow otherwise.
 pub fn tick_sized<'a, Message: Clone + 'a>(
     look: &Look,
     tick: Tick,
     side: f32,
     message: Message,
 ) -> Press<'a, Message> {
+    tick_lit(look, tick, side, message, false)
+}
+
+/// The same, drawn as under the pointer when `lit`: the line it stands in is.
+pub fn tick_lit<'a, Message: Clone + 'a>(
+    look: &Look,
+    tick: Tick,
+    side: f32,
+    message: Message,
+    lit: bool,
+) -> Press<'a, Message> {
     let look = *look;
     let side = look.px(side);
     let margin = look.px(4.0);
-    Press::new(space(), move |frame: &mut Frame, status: Status| {
+    Press::new(space(), move |frame: &mut Frame, mut status: Status| {
+        if lit {
+            status.hover = 1.0;
+        }
         let t = &look.tones;
         let at = Point::new(margin, (frame.height() - side) / 2.0);
         let radius = border::radius(side * 0.24);

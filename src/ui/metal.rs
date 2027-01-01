@@ -691,6 +691,7 @@ pub enum Kind {
     Housing,
     Bin,
     Dial,
+    Ruler,
 }
 
 /// Pictures already painted, by what they depend on.

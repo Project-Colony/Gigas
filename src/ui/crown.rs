@@ -592,12 +592,7 @@ fn rail<'a, Message: Clone + 'a>(
     let tones = look.tones;
     let flat = look.strong;
     let scale = metal::scale();
-    let s = look.typo.scale;
-    let wall = if words { 8.0 } else { 5.0 } * s.min(at.width / if words { 152.0 } else { 74.0 });
-    let inset = wall + if words { 6.0 } else { 4.0 };
-    let group_gap = if words { 14.0 } else { 8.0 } * s.min(1.25);
-    let long = if upright { at.height } else { at.width };
-    let step = (long - 2.0 * inset - 3.0 * group_gap) / 8.0;
+    let (wall, _) = rail_walls(look, at, words);
     let area = at.expand(48.0);
     let key = (
         metal::Kind::Housing,
@@ -634,14 +629,33 @@ fn rail<'a, Message: Clone + 'a>(
         at: area,
         opacity: 1.0,
     }];
+    for (bounds, key) in rail_boxes(look, at, words, upright).into_iter().zip(list) {
+        layers = layers.push(box_key(look, bounds, centre, words, upright, key));
+    }
+    layers.into()
+}
+
+/// The walls of a rail, and the room between them and its keys.
+fn rail_walls(look: &Look, at: Rectangle, words: bool) -> (f32, f32) {
+    let s = look.typo.scale;
+    let wall = if words { 8.0 } else { 5.0 } * s.min(at.width / if words { 152.0 } else { 74.0 });
+    (wall, wall + if words { 6.0 } else { 4.0 })
+}
+
+/// The places of the eight keys of a rail, from the top or from the left.
+fn rail_boxes(look: &Look, at: Rectangle, words: bool, upright: bool) -> Vec<Rectangle> {
+    let s = look.typo.scale;
+    let (_, inset) = rail_walls(look, at, words);
+    let group_gap = if words { 14.0 } else { 8.0 } * s.min(1.25);
+    let long = if upright { at.height } else { at.width };
+    let step = (long - 2.0 * inset - 3.0 * group_gap) / 8.0;
     let mut offset = inset;
     let mut index = 0;
-    let mut list = list.into_iter();
+    let mut all = Vec::new();
     for count in GROUPS {
         for _ in 0..count {
-            let Some(key) = list.next() else { break };
             let joint = if (2..5).contains(&index) { 1.2 } else { 2.6 };
-            let bounds = if upright {
+            all.push(if upright {
                 Rectangle::new(
                     Point::new(at.x + inset, at.y + offset + joint),
                     Size::new(at.width - 2.0 * inset, step - 2.0 * joint),
@@ -651,14 +665,63 @@ fn rail<'a, Message: Clone + 'a>(
                     Point::new(at.x + offset + joint, at.y + inset),
                     Size::new(step - 2.0 * joint, at.height - 2.0 * inset),
                 )
-            };
-            layers = layers.push(box_key(look, bounds, centre, words, upright, key));
+            });
             offset += step;
             index += 1;
         }
         offset += group_gap;
     }
-    layers.into()
+    all
+}
+
+/// Where the keys stand: around the dial, or in a straight line. The motion from the
+/// circle to a list goes from one to the other.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Places {
+    /// Radii from `centre`, and the angles of each key, clockwise from the top.
+    Crown {
+        centre: Point,
+        inner: f32,
+        outer: f32,
+        keys: Vec<(f32, f32)>,
+    },
+    /// The boxes of the keys of a rail, from the top.
+    Rail(Vec<Rectangle>),
+    /// A row at the bottom of a narrow window: it does not move.
+    Row,
+}
+
+pub fn places(look: &Look, centre: Point, radius: f32, keys: Keys) -> Places {
+    match keys {
+        Keys::Crown {
+            inner,
+            outer,
+            from,
+            edge,
+            key,
+            gap,
+            small,
+        } => {
+            let ring = Ring {
+                centre,
+                inner,
+                outer,
+                from: from.min(radius - 1.0),
+                edge,
+                key,
+                gap,
+                small,
+            };
+            Places::Crown {
+                centre,
+                inner,
+                outer,
+                keys: ring.keys(),
+            }
+        }
+        Keys::Rail { at, words } => Places::Rail(rail_boxes(look, at, words, true)),
+        Keys::Row { .. } => Places::Row,
+    }
 }
 
 fn box_key<'a, Message: Clone + 'a>(
