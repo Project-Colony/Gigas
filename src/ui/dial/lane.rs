@@ -9,6 +9,7 @@ use crate::ui::ring::{self, LANE, OUTERMOST};
 use crate::ui::tones::Tones;
 use iced::Point;
 use iced::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
+use std::f32::consts::TAU;
 
 /// Where the line from the chosen part goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -216,16 +217,22 @@ pub fn tie_at(ties: &[Tie], at: (f32, f32)) -> Option<u32> {
 }
 
 /// The way of what is ticked: from each ticked part into the lane, along it to where
-/// the bin is, out of the dial and into the open bin. `ticked` are the angles of the
-/// middles of the ticked parts.
+/// the bin is, out of the dial and into the open bin. `ticked` are the start and the
+/// sweep of the ticked parts. When the bin is in front of one of them, the way leaves
+/// from that part, as in go.png.
 pub fn bin_way(
     at: Point,
     unit: f32,
-    ticked: &[f32],
+    ticked: &[(f32, f32)],
     mouth: Point,
 ) -> Option<(Vec<Point>, Vec<Point>)> {
-    let exit = ring::angle_of(mouth.x - at.x, mouth.y - at.y);
-    let farthest = ticked.iter().copied().max_by(|a, b| {
+    let towards = ring::angle_of(mouth.x - at.x, mouth.y - at.y);
+    let exit = ticked
+        .iter()
+        .find(|(start, sweep)| (towards - start).rem_euclid(TAU) <= *sweep)
+        .map_or(towards, |(start, sweep)| start + sweep / 2.0);
+    let middles = ticked.iter().map(|(start, sweep)| start + sweep / 2.0);
+    let farthest = middles.max_by(|a, b| {
         ring::turn(exit, *a)
             .abs()
             .total_cmp(&ring::turn(exit, *b).abs())
@@ -267,13 +274,17 @@ pub fn draw_bin_way(
     frame: &mut Frame,
     at: Point,
     unit: f32,
-    ticked: &[f32],
+    ticked: &[(f32, f32)],
     mouth: Point,
     tones: &Tones,
 ) {
     let Some((along, fall)) = bin_way(at, unit, ticked, mouth) else {
         return;
     };
+    let middles: Vec<f32> = ticked
+        .iter()
+        .map(|(start, sweep)| start + sweep / 2.0)
+        .collect();
     let color = mix(tones.accent, tones.ground, 0.12);
     let width = 2.4 * unit.max(0.75);
     frame.stroke(
@@ -282,14 +293,14 @@ pub fn draw_bin_way(
     );
     let end = (OUTERMOST - 14.0) * unit;
     // Each ticked part joins the lane.
-    for angle in ticked {
+    for angle in &middles {
         let spoke = [on(at, end, *angle), on(at, LANE * unit, *angle)];
         frame.stroke(&polyline(&spoke), round(color, width));
     }
     frame.stroke(&polyline(&along), round(color, width));
     frame.stroke(&polyline(&fall), round(color, width));
     let radius = 7.0 * unit.max(0.6);
-    for angle in ticked {
+    for angle in &middles {
         dot(
             frame,
             on(at, end, *angle),
@@ -299,15 +310,8 @@ pub fn draw_bin_way(
             width,
         );
     }
-    let exit = ring::angle_of(mouth.x - at.x, mouth.y - at.y);
-    dot(
-        frame,
-        on(at, end, exit),
-        radius,
-        tones.accent,
-        tones.plate,
-        width,
-    );
+    // Where the way leaves the dial: a ticked part's own dot when the bin faces it.
+    dot(frame, fall[0], radius, tones.accent, tones.plate, width);
     // The head of the arrow, in the bin.
     let head = [
         Point::new(mouth.x - 13.0 * unit, mouth.y - 12.0 * unit),

@@ -35,7 +35,6 @@ pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
         rest_name: String::new(),
         hidden: None,
         is_hidden_chosen: false,
-        is_rest_unknown: false,
         band: None,
         mode: Mode::Start,
         leader: None,

@@ -315,7 +315,6 @@ pub fn dial<'a>(
             (angle, t("rest_name"), centre)
         }),
         is_hidden_chosen: matches!(app.side, Side::Rest),
-        is_rest_unknown: false,
         band: band(app, explorer, tree.node(folder).size, soon),
         mode,
         leader,

@@ -53,7 +53,6 @@ fn dial(radius: f32) -> Dial<'static, u32, u32> {
         rest_name: "Autres".to_string(),
         hidden: None,
         is_hidden_chosen: false,
-        is_rest_unknown: false,
         band: Some(Band {
             total: 930 * GIB,
             here: 427 * GIB,
@@ -339,4 +338,56 @@ fn the_grown_part_is_lit_and_told_once() {
     dial.mode = Mode::Past;
     assert_eq!(dial.lit_of(builds), None);
     assert!(dial.plus().is_none());
+}
+
+#[test]
+fn the_way_to_the_bin_leaves_from_the_ticked_part_it_faces() {
+    let at = Point::new(0.0, 0.0);
+    let end = (OUTERMOST - 14.0) * 1.0;
+    let ticked = [(0.2, 0.1), (1.0, 0.4)];
+    let angle_of = |point: Point| ring::angle_of(point.x - at.x, point.y - at.y);
+    // The bin in front of the second part: one dot, in the middle of that part.
+    let mouth = lane::on(at, 800.0, 1.1);
+    let (_, fall) = lane::bin_way(at, 1.0, &ticked, mouth).expect("a way");
+    assert!(
+        (angle_of(fall[0]) - 1.2).abs() < 1e-4,
+        "{}",
+        angle_of(fall[0])
+    );
+    assert!((fall[0].distance(at) - end).abs() < 1e-3);
+    // In front of nothing ticked: it leaves where the bin is.
+    let mouth = lane::on(at, 800.0, 2.0);
+    let (_, fall) = lane::bin_way(at, 1.0, &ticked, mouth).expect("a way");
+    assert!(
+        (angle_of(fall[0]) - 2.0).abs() < 1e-4,
+        "{}",
+        angle_of(fall[0])
+    );
+}
+
+#[test]
+fn the_words_on_the_gold_of_what_is_ticked_read_on_it() {
+    let mut dial = dial(560.0);
+    dial.mode = Mode::Go;
+    // part 11, the largest of the second ring, ticked as a whole.
+    let index = dial
+        .pieces
+        .iter()
+        .position(|piece| piece.slice.what == 11)
+        .unwrap();
+    dial.pieces[index].mark = Mark::CanGo;
+    dial.pieces[index].ticked = 1.0;
+    let tones = dial.look.tones;
+    let (under, _) = dial.colour_of(index);
+    let gold = mix(under, ticked_face(&tones), TICKED_ALPHA);
+    let labels = dial.labels();
+    let label = labels
+        .iter()
+        .find(|label| label.piece == index)
+        .expect("named");
+    for line in &label.lines {
+        let ratio = colony_ui::contrast_ratio(line.color, gold);
+        assert!(ratio >= 4.5, "{} reads at {ratio} on the gold", line.text);
+        assert_eq!(line.color, tones.on(gold), "{}", line.text);
+    }
 }

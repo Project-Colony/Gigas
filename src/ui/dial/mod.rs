@@ -22,7 +22,7 @@ use super::look::{Look, mix};
 use super::metal::{self, Paint, Shape};
 use super::press::{DRAG_FROM, paint};
 use super::ring::{self, CASE, CENTRE, FREE, Move, OUTERMOST, PLATE, RINGS, Slice};
-use super::tones::Face;
+use super::tones::{Face, Tones};
 use colony_ui::effects_enabled;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Tree, Widget, tree};
@@ -214,8 +214,6 @@ pub struct Dial<'a, What, Message> {
     pub hidden: Option<(f32, &'static str, Centre)>,
     /// The explanation of it is on screen.
     pub is_hidden_chosen: bool,
-    /// Nobody knows what the rest was: it has no tint.
-    pub is_rest_unknown: bool,
     pub band: Option<Band>,
     pub mode: Mode,
     pub leader: Option<Leader>,
@@ -469,6 +467,14 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
 
     /// The angles of what is new in a part, and whether the light goes on past its
     /// end. A part of the first ring is lit where the part inside it that grew is.
+    /// Whether a part of the first ring has ticked parts drawn inside it: they carry
+    /// the gold, not it.
+    fn holds_ticked_inside(&self, index: usize) -> bool {
+        self.pieces
+            .iter()
+            .any(|other| other.slice.parent == Some(index) && other.ticked > 0.0)
+    }
+
     fn lit_of(&self, index: usize) -> Option<(f32, f32, bool)> {
         if self.mode != Mode::Today {
             return None;
@@ -699,11 +705,7 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
         let (small, hidden) = self.rests();
         if let Some(arc) = small {
             let (start, sweep) = self.arc_place(state, arc);
-            let colour = if self.is_rest_unknown {
-                mix(tones.plate, tones.ink, 0.09)
-            } else {
-                tones.rank(0.0)
-            };
+            let colour = tones.rank(0.0);
             let place = (RINGS[0].0, OUTERMOST, start, sweep);
             all.push((self.sector(place), colour, quiet));
         }
@@ -1026,6 +1028,14 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
                 continue;
             }
             let (colour, quiet) = self.colour_of(index);
+            // Words on the gold of what is ticked read on that gold (go.png).
+            let colour =
+                if self.mode == Mode::Go && piece.ticked >= 0.5 && !self.holds_ticked_inside(index)
+                {
+                    mix(colour, ticked_face(tones), TICKED_ALPHA)
+                } else {
+                    colour
+                };
             let size = format!("{}\u{a0}{}", piece.size.0, piece.size.1);
             let keep_off = plus
                 .as_ref()
@@ -1163,6 +1173,8 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
                 piece.dimmed,
                 &piece.plus,
                 &piece.rest,
+                // The words on the gold of what is ticked take another ink.
+                piece.ticked.to_bits(),
             )
                 .hash(&mut hasher);
         }
@@ -1341,20 +1353,11 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
                 let part = if effects_enabled() { beat.cos() } else { 0.0 };
                 flat::fill(frame, &path, glass(tones.ground, 0.35 - 0.2 * part));
             }
-            let holds_ticked_inside = self
-                .pieces
-                .iter()
-                .any(|other| other.slice.parent == Some(index) && other.ticked > 0.0);
-            if piece.ticked > 0.0 && !holds_ticked_inside {
+            if piece.ticked > 0.0 && !self.holds_ticked_inside(index) {
                 let share = (start, sweep * piece.ticked.min(1.0));
                 let (inner, outer, ..) = place;
                 if let Some(gold) = path_of((inner, outer, share.0, share.1)) {
-                    let face = if tones.dark {
-                        mix(mix(tones.accent, tones.growth, 0.15), tones.ground, 0.37)
-                    } else {
-                        mix(tones.accent, tones.surface, 0.55)
-                    };
-                    flat::fill(frame, &gold, glass(face, 0.86));
+                    flat::fill(frame, &gold, glass(ticked_face(&tones), TICKED_ALPHA));
                 }
                 frame.stroke(
                     &path,
@@ -1478,20 +1481,15 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
             };
             lane::draw_ties(frame, at, k, &self.ties, hovered, &tones);
             if let Some(mouth) = self.to_bin.filter(|_| self.mode == Mode::Go) {
-                let ticked: Vec<f32> = self
+                let ticked: Vec<(f32, f32)> = self
                     .pieces
                     .iter()
                     .enumerate()
                     .filter(|(index, piece)| {
-                        piece.ticked > 0.0
-                            && !self.pieces.iter().any(|other| {
-                                other.slice.parent == Some(*index) && other.ticked > 0.0
-                            })
+                        piece.ticked > 0.0 && !self.holds_ticked_inside(*index)
                     })
                     .map(|(_, piece)| piece)
-                    .map(|piece| {
-                        piece.slice.start + piece.slice.sweep * piece.ticked.min(1.0) / 2.0
-                    })
+                    .map(|piece| (piece.slice.start, piece.slice.sweep * piece.ticked.min(1.0)))
                     .collect();
                 lane::draw_bin_way(frame, at, k, &ticked, mouth, &tones);
             }
@@ -1791,6 +1789,18 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
                 flat::fill(frame, &path, color);
             }
         }
+    }
+}
+
+/// How much the gold of what is ticked covers the part under it.
+const TICKED_ALPHA: f32 = 0.86;
+
+/// The gold of what is ticked to go.
+fn ticked_face(tones: &Tones) -> Color {
+    if tones.dark {
+        mix(mix(tones.accent, tones.growth, 0.15), tones.ground, 0.37)
+    } else {
+        mix(tones.accent, tones.surface, 0.55)
     }
 }
 

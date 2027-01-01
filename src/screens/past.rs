@@ -133,10 +133,10 @@ pub fn circle<'a>(
             size: wording::amount(unknown),
             ..Centre::default()
         },
-        rest_name: String::new(),
+        // As on the mock-up of a past day: what was not kept is named as today.
+        rest_name: t("others").to_string(),
         hidden: None,
         is_hidden_chosen: false,
-        is_rest_unknown: true,
         band,
         mode: Mode::Past,
         // The mock-up of a past day has no line to the page.
