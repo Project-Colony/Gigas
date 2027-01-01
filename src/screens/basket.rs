@@ -5,9 +5,10 @@ use crate::app::basket::{Basket, DEAF, Item, Phase, Shared, State};
 use crate::app::{App, CANCEL, Message, NAME_FIELD, SIDE};
 use crate::engine::bin::{CAN_PUT_BACK, Ignored, Naming};
 use crate::i18n::{t, t_with};
+use crate::screens::page::{self, Type};
 use crate::screens::{copies, short_path, with_short_paths};
 use crate::ui::Look;
-use crate::ui::controls::{bold, field, link, outline, pill, pill_not_yet, scroll, words};
+use crate::ui::controls::{bold, field, link, pill_not_yet, scroll, words};
 use crate::ui::fit::measure;
 use crate::wording;
 use iced::alignment::Vertical;
@@ -20,7 +21,13 @@ const BETWEEN: f32 = 12.0;
 /// The least height, in pixels of the design, for a list between fixed lines.
 const TALL: f32 = 420.0;
 
-pub fn view<'a>(app: &App, basket: &'a Basket, look: &Look, size: Size) -> Element<'a, Message> {
+pub fn view<'a>(
+    app: &App,
+    basket: &'a Basket,
+    look: &Look,
+    kind: &Type,
+    size: Size,
+) -> Element<'a, Message> {
     let total = basket.items.len() as u64;
     let moved = basket.count(|state| matches!(state, State::Moved(_))) as u64;
     let title = match basket.phase {
@@ -41,9 +48,9 @@ pub fn view<'a>(app: &App, basket: &'a Basket, look: &Look, size: Size) -> Eleme
     .spacing(look.px(8.0))
     .padding(Padding::ZERO.right(look.px(4.0)));
     let is_low = size.height / look.typo.scale < TALL;
-    let letters = if is_low { 17.0 } else { 22.0 };
-    let title = bold(look, title, letters, look.heading).width(size.width);
-    let summary = words(look, summary(basket), 13.0, look.muted);
+    let letters = if is_low { kind.heading } else { kind.title };
+    let title = bold(look, title, letters, look.tones.ink).width(size.width);
+    let summary = words(look, summary(basket), kind.body, look.tones.soft);
     // Always there, even empty: the buttons under it keep the keyboard only as long
     // as they keep their rank.
     let back = match (basket.phase, basket.compared) {
@@ -55,18 +62,22 @@ pub fn view<'a>(app: &App, basket: &'a Basket, look: &Look, size: Size) -> Eleme
     let page = if is_low {
         // The list has to be seen: the rest scrolls with it, after the names to
         // write.
-        let page = if basket.missing_name().is_some() {
-            column![list, summary]
-        } else {
-            column![summary, list]
-        };
+        // The list keeps its rank among them, or a field being written loses the
+        // keyboard when the last letter of a name comes.
+        let (before, after): (Element<'a, Message>, Element<'a, Message>) =
+            if basket.missing_name().is_some() {
+                (space().into(), summary.into())
+            } else {
+                (summary.into(), space().into())
+            };
+        let page = column![before, list, after];
         let page = page.push(back).spacing(look.px(12.0));
         column![title, scroll(look, page).id(SIDE).height(Length::Fill)]
     } else {
         let list = scroll(look, list).id(SIDE).height(Length::Fill);
         column![title, summary, list].push(back)
     };
-    page.push(buttons(basket, look, size.width))
+    page.push(buttons(basket, look, kind, size.width))
         .spacing(look.px(12.0))
         .into()
 }
@@ -268,20 +279,21 @@ fn ignored<'a>(
     Some(text.into())
 }
 
-fn buttons<'a>(basket: &Basket, look: &Look, width: f32) -> Element<'a, Message> {
+fn buttons<'a>(basket: &Basket, look: &Look, kind: &Type, width: f32) -> Element<'a, Message> {
     let accepted = basket.accepted().count() as u64;
     let close = |key| {
-        outline(look, t(key), Some(Message::CloseSide))
+        page::second_button(look, kind, Some("cross"), t(key), Some(Message::CloseSide))
             .id(CANCEL)
             .deaf_until(basket.asked_at + DEAF)
     };
     // Side by side, the buttons leave more room to the list. The title counts too.
     let move_label = |count| {
         let whole = wording::count("move_items", count);
-        let letters = look.px(15.0).round();
+        let letters = look.px(kind.main.0).round();
         let taken = |label: &str, font| measure(label, font, letters, f32::MAX).width;
-        let labels = taken(t("cancel"), look.typo.regular) + taken(&whole, look.typo.bold);
-        if labels + look.px(2.0 * (19.0 + 21.5) + BETWEEN) > width {
+        // The buttons go on two rows before the words are shortened.
+        let alone = taken(&whole, look.typo.bold) + look.px(kind.main.0 * 3.9);
+        if alone > width {
             t("move_short").to_string()
         } else {
             whole
@@ -290,14 +302,21 @@ fn buttons<'a>(basket: &Basket, look: &Look, width: f32) -> Element<'a, Message>
     let buttons: Vec<Element<'a, Message>> = match basket.phase {
         Phase::Checking => vec![
             close("cancel").into(),
-            pill(look, &move_label(basket.items.len() as u64), None).into(),
+            page::main_button(
+                look,
+                kind,
+                Some("bin"),
+                move_label(basket.items.len() as u64),
+                None,
+            )
+            .into(),
         ],
         Phase::Ready if accepted > 0 => {
             let label = move_label(accepted);
             let button = if basket.missing_name().is_some() {
                 pill_not_yet(look, &label, Message::AskForName)
             } else {
-                pill(look, &label, Some(Message::Move))
+                page::main_button(look, kind, Some("bin"), label, Some(Message::Move))
             };
             let ready = basket.ready_at.unwrap_or(basket.asked_at);
             vec![
@@ -306,7 +325,13 @@ fn buttons<'a>(basket: &Basket, look: &Look, width: f32) -> Element<'a, Message>
             ]
         }
         Phase::Ready => {
-            let again = pill(look, t("read_again"), Some(Message::ReadRefusedAgain));
+            let again = page::main_button(
+                look,
+                kind,
+                Some("reread"),
+                t("read_again"),
+                Some(Message::ReadRefusedAgain),
+            );
             let again = (!basket.outdated().is_empty()).then(|| again.into());
             std::iter::once(close("close").into())
                 .chain(again)
@@ -319,9 +344,23 @@ fn buttons<'a>(basket: &Basket, look: &Look, width: f32) -> Element<'a, Message>
             if !entries.is_empty() {
                 if CAN_PUT_BACK {
                     let message = Message::PutBack(entries, Naming::Same);
-                    buttons.push(outline(look, t("put_all_back"), Some(message)).into());
+                    let back = page::second_button(
+                        look,
+                        kind,
+                        Some("undo"),
+                        t("put_all_back"),
+                        Some(message),
+                    );
+                    buttons.push(back.into());
                 }
-                buttons.push(link(look, t("see_the_bin"), Some(Message::ShowContents)).into());
+                let see = page::second_button(
+                    look,
+                    kind,
+                    Some("bin"),
+                    t("see_the_bin"),
+                    Some(Message::ShowContents),
+                );
+                buttons.push(see.into());
             }
             buttons
         }

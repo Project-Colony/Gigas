@@ -106,6 +106,41 @@ impl Rule {
         }
     }
 
+    /// The key of the words that say how much of it there is, to be joined with
+    /// another kind in one sentence ("116 Gio de compilations Rust").
+    pub fn share_key(self) -> &'static str {
+        match self {
+            Self::CargoTarget | Self::CargoProfile | Self::CargoIncremental => {
+                "cache_of_cargo_target"
+            }
+            Self::CargoRegistry => "cache_of_cargo_registry",
+            Self::NodeModules => "cache_of_node_modules",
+            Self::Npm => "cache_of_npm",
+            Self::Pnpm => "cache_of_pnpm",
+            Self::Pip => "cache_of_pip",
+            Self::Uv => "cache_of_uv",
+            Self::GoBuild => "cache_of_go_build",
+            Self::Ccache => "cache_of_ccache",
+            Self::Sccache => "cache_of_sccache",
+            Self::Paru | Self::Yay => "cache_of_aur",
+            Self::Thumbnails => "cache_of_thumbnails",
+            Self::Mesa | Self::Nvidia => "cache_of_shaders",
+            Self::SteamShaders => "cache_of_steam_shaders",
+        }
+    }
+
+    /// The key of what happens once several kinds are gone, the largest first: none
+    /// when one of them does not come back by itself.
+    pub fn remade_together_key(rules: &[Self]) -> Option<&'static str> {
+        if rules.contains(&Self::NodeModules) {
+            return None;
+        }
+        Some(match rules.first()?.consequence_key() {
+            "cache_after_build" => "cache_all_remade_build",
+            _ => "cache_all_remade",
+        })
+    }
+
     /// The key of the sentence that says what happens once it is gone.
     pub fn consequence_key(self) -> &'static str {
         match self {
@@ -836,6 +871,7 @@ mod tests {
                 rule.consequence_key(),
                 rule.remade_key(),
                 rule.source_key(),
+                rule.share_key(),
                 rule.proof_key(),
             ] {
                 assert_ne!(crate::i18n::t(key), key, "no text for {key}");

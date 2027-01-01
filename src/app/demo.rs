@@ -663,3 +663,249 @@ pub fn app_with(report: Report) -> App {
     app.screen = Screen::Ready(Box::new(explorer(report)));
     app
 }
+
+/// The home folder of the cadran's mock-ups, with `.cache` at `cache` GiB: .cache
+/// (colony-builds, paru and thin things), Documents, .local, Jeux, Vidéos, Musique and
+/// thin folders at the top. 427 GiB when `.cache` is at 187.
+///
+/// `lists`: the same with the files of list.png and large.png, the eight largest from
+/// 1 GiB in their folders and an old backup at the top. The mock-ups do not agree with
+/// each other there: main.png draws Vidéos without a part inside, bin.png with one.
+fn cadran_home(cache: u64, lists: bool) -> Vec<Item> {
+    fn thin(name: &'static str, count: usize, size: u64) -> Vec<Item> {
+        let names = (0..count).map(|index| &*format!("{name}-{index}").leak());
+        names.map(|name| Item(name, size, Vec::new())).collect()
+    }
+    let paru = 370;
+    let builds = (cache * 10).saturating_sub(paru + 340);
+    let mut inside = vec![
+        Item(
+            "colony-builds",
+            builds,
+            vec![
+                Item("Gigas-target", builds / 2, Vec::new()),
+                Item("Providence-target", builds * 35 / 116, Vec::new()),
+                Item(
+                    "Levoire-target",
+                    builds - builds / 2 - builds * 35 / 116,
+                    Vec::new(),
+                ),
+            ],
+        ),
+        Item("paru", paru, vec![Item("clone", paru, Vec::new())]),
+    ];
+    inside.extend(thin("cache", 34, 10));
+    let photos = if lists {
+        vec![file("photos 2019.zip", 26)]
+    } else {
+        Vec::new()
+    };
+    let mut documents = vec![
+        Item("Repositories", 580, Vec::new()),
+        Item("Photos", 260, photos),
+    ];
+    documents.extend(thin("archive", 10, 12));
+    let shaders = vec![Item(
+        "steamapps",
+        60,
+        vec![Item("shadercache", 60, vec![Item::of("1091500", 60)])],
+    )];
+    let data = if lists {
+        vec![Item(
+            "Data",
+            71,
+            vec![file("textures.bsa", 52), file("meshes.bsa", 19)],
+        )]
+    } else {
+        Vec::new()
+    };
+    let mut games = vec![Item("Skyrim", 370, data)];
+    games.extend(thin("save", 5, 14));
+    let mut share = vec![Item("Steam", 60, shaders)];
+    if lists {
+        share.push(Item("images", 64, vec![file("machine de test.qcow2", 64)]));
+    }
+    let named = |name: &str, count: usize| -> Vec<&'static str> {
+        (0..count)
+            .map(|index| &*format!("{name} {index}").leak())
+            .collect()
+    };
+    let (clips, songs) = if lists {
+        let mut clips = vec![file("vacances 2024.mkv", 80), file("mariage.mkv", 41)];
+        clips.extend(
+            named("clip", 7)
+                .into_iter()
+                .map(|name| file(&*format!("{name}.mkv").leak(), 4)),
+        );
+        let mut songs = vec![file("concert.flac", 12)];
+        songs.extend(
+            named("piste", 9)
+                .into_iter()
+                .map(|name| file(&*format!("{name}.flac").leak(), 9)),
+        );
+        (clips, songs)
+    } else {
+        let clips = named("clip", 10)
+            .into_iter()
+            .map(|name| file(&*format!("{name}.mkv").leak(), 15));
+        let songs = named("piste", 10)
+            .into_iter()
+            .map(|name| file(&*format!("{name}.flac").leak(), 9));
+        (clips.collect(), songs.collect())
+    };
+    let mut home = vec![
+        Item(".cache", cache * 10, inside),
+        Item("Documents", 960, documents),
+        Item(
+            ".local",
+            710,
+            vec![Item("share", 600, share), Item("lib", 110, Vec::new())],
+        ),
+        Item("Jeux", 440, games),
+        Item("Vidéos", 150, clips),
+        Item("Musique", 95, songs),
+    ];
+    if lists {
+        home.extend([
+            file("sauvegarde de l’ancien portable.tar.zst", 32),
+            Item("Téléchargements", 8, Vec::new()),
+            Item(".config", 4, Vec::new()),
+        ]);
+    } else {
+        home.extend([
+            Item("Téléchargements", 15, Vec::new()),
+            Item("Images", 12, Vec::new()),
+            Item(".config", 8, Vec::new()),
+            Item(".mozilla", 6, Vec::new()),
+            Item("Bureau", 4, Vec::new()),
+        ]);
+    }
+    home
+}
+
+/// The curve of the mock-up's chart: days since the first analysis, and `.cache`
+/// then. The last one is today, the ones after the 55th are daily measures.
+const CURVE: [(i64, u64); 17] = [
+    (0, 118),
+    (5, 119),
+    (11, 121),
+    (17, 120),
+    (23, 121),
+    (30, 121),
+    (37, 123),
+    (43, 122),
+    (49, 124),
+    (55, 125),
+    (58, 127),
+    (61, 136),
+    (64, 139),
+    (67, 157),
+    (70, 161),
+    (73, 180),
+    (76, 187),
+];
+
+/// The computer of the cadran's mock-ups (cadran.py): the disk of 930 GiB with 654
+/// used, the home folder of 427 GiB, its history, its caches, two folders that could
+/// not be read and the bin with 4 GiB. Only for the pictures that are put next to
+/// the mock-ups; the other tests keep the computer of the first design.
+pub fn cadran() -> App {
+    cadran_of(false)
+}
+
+/// The same computer with the files of list.png and large.png.
+pub fn cadran_lists() -> App {
+    cadran_of(true)
+}
+
+fn cadran_of(lists: bool) -> App {
+    let root = PathBuf::from(HOME);
+    let request = Request::folder(&root);
+    let mut history = History::new(&request);
+    let (today, _) = CURVE[CURVE.len() - 1];
+    for (day, cache) in &CURVE[..CURVE.len() - 1] {
+        let date = NOW - (today - day) * DAY;
+        let by = if *day > 55 {
+            Author::Timer
+        } else {
+            Author::Window
+        };
+        let tree = tree_of(&root, &cadran_home(*cache, lists));
+        history.record(&tree, date, by, Missing::default());
+    }
+    let tree = tree_of(&root, &cadran_home(187, lists));
+    history.record(&tree, NOW, Author::Window, Missing::default());
+    let cache = |rule, path: &str| {
+        let path = root.join(path);
+        Cache {
+            rule,
+            node: tree.find(&path).unwrap(),
+            path,
+            protected: None,
+            busy: false,
+            parts: Vec::new(),
+        }
+    };
+    let caches = vec![
+        cache(Rule::CargoTarget, ".cache/colony-builds/Gigas-target"),
+        cache(Rule::CargoTarget, ".cache/colony-builds/Providence-target"),
+        cache(Rule::CargoTarget, ".cache/colony-builds/Levoire-target"),
+        cache(Rule::Paru, ".cache/paru/clone"),
+        cache(
+            Rule::SteamShaders,
+            ".local/share/Steam/steamapps/shadercache/1091500",
+        ),
+    ];
+    let unreadable = [
+        (root.join(".local/share/containers"), Problem::NotAllowed),
+        (root.join("Documents/coffre"), Problem::NotAllowed),
+    ];
+    let report = Report {
+        request,
+        tops: Vec::new(),
+        date: NOW,
+        scan: Scan {
+            tree,
+            unreadable: unreadable.into(),
+            marks: Vec::new(),
+            is_partial: false,
+        },
+        caches,
+        advice: Vec::new(),
+        steam: Steam::default(),
+        rest: None,
+        kept: Kept::default(),
+        history,
+        history_problem: None,
+    };
+    let mut app = app_with(report);
+    let entry = |name: &str, size: u64, days: i64| {
+        let json = serde_json::json!({
+            "original": Path::new(HOME).join(name),
+            "trashed": Path::new(HOME).join("bin").join(name),
+            "size": size * GIB / 10,
+            "files": 1200,
+            "date": NOW - days * DAY,
+            "stamp": null,
+        });
+        Binned {
+            entry: serde_json::from_value(json).unwrap(),
+            measured: true,
+            by_gigas: true,
+        }
+    };
+    app.bin.items = vec![
+        entry("Documents/Repositories/Shift/target", 28, 0),
+        entry("Téléchargements/archlinux-2026.03.01-x86_64.iso", 9, 6),
+        entry("Images/Captures", 3, 18),
+    ];
+    // The system disk holds the home folder, whatever the system names its root.
+    if let (Some(disk), Some(root)) = (
+        app.disks.as_mut().and_then(|disks| disks.first_mut()),
+        Path::new(HOME).ancestors().last(),
+    ) {
+        disk.root = root.into();
+    }
+    app.window = Size::new(2540.0, 1400.0);
+    app
+}

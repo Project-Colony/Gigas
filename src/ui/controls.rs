@@ -2,7 +2,9 @@
 
 use super::fit::{fit, measure};
 use super::look::{Look, mix};
+use super::metal::{self, Paint, relief};
 use super::press::{Press, Status};
+use super::tones::Face;
 use colony_ui::contrast_on;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
@@ -41,14 +43,6 @@ pub fn one_line<'a>(
         .wrapping(text::Wrapping::None)
 }
 
-/// A small text under the name of a line, on as many lines as large letters
-/// need.
-pub fn detail<'a>(look: &Look, content: &str, width: f32) -> Text<'a> {
-    let size = look.px(11.0).round();
-    let content = fit(content, look.typo.regular, size, width, look.detail_lines);
-    words(look, content, 11.0, look.muted)
-}
-
 /// The first of `sentences` that fits whole on such a line, or the last one: a
 /// sentence is not cut like a path.
 pub fn whole_detail(look: &Look, sentences: [&str; 2], width: f32) -> String {
@@ -77,19 +71,8 @@ fn fill_rounded(frame: &mut Frame, inset: f32, radius: f32, color: Color) {
     );
 }
 
-/// The main action of a screen: the full pill of the design. Without a
-/// message, it is there and cannot be pressed.
-pub fn pill<'a, Message: Clone + 'a>(
-    look: &Look,
-    label: &str,
-    message: Option<Message>,
-) -> Press<'a, Message> {
-    let is_on = message.is_some();
-    pill_that(look, label, is_on).on_press_maybe(message)
-}
-
-/// The same while something is missing: it looks as if it could not be pressed,
-/// and `message` shows what it waits for.
+/// The main action of a screen while something is missing: it looks as if it could
+/// not be pressed, and `message` shows what it waits for.
 pub fn pill_not_yet<'a, Message: Clone + 'a>(
     look: &Look,
     label: &str,
@@ -288,49 +271,86 @@ pub enum Tick {
     Some,
 }
 
-/// A box to tick, in a line that the arrows go through.
-pub fn tick<'a, Message: Clone + 'a>(
+/// A box to tick, `side` pixels of the design square (kit.py `tick`): a yellow plate
+/// when ticked, a hollow otherwise.
+pub fn tick_sized<'a, Message: Clone + 'a>(
     look: &Look,
     tick: Tick,
+    side: f32,
     message: Message,
 ) -> Press<'a, Message> {
+    tick_lit(look, tick, side, message, false)
+}
+
+/// The same, drawn as under the pointer when `lit`: the line it stands in is.
+pub fn tick_lit<'a, Message: Clone + 'a>(
+    look: &Look,
+    tick: Tick,
+    side: f32,
+    message: Message,
+    lit: bool,
+) -> Press<'a, Message> {
     let look = *look;
-    let side = look.px(16.0);
-    let margin = look.px(8.0);
-    Press::new(space(), move |frame: &mut Frame, status: Status| {
-        let at = Point::new(margin, (frame.height() - side) / 2.0);
-        let shape =
-            Path::rounded_rectangle(at, Size::new(side, side), border::radius(look.px(4.0)));
-        if tick == Tick::No {
-            let fill = mix(look.ground, look.accent, 0.2 * status.hover);
-            frame.fill(&shape, fill);
-            let edge = mix(look.muted, look.accent, status.hover);
-            let line = Stroke::default().with_color(edge).with_width(1.5);
-            frame.stroke(&shape, line);
-            return;
+    let side = look.px(side);
+    let margin = look.px(4.0);
+    Press::new(space(), move |frame: &mut Frame, mut status: Status| {
+        if lit {
+            status.hover = 1.0;
         }
-        frame.fill(&shape, mix(look.accent, look.heading, 0.25 * status.hover));
-        let point = |x: f32, y: f32| Point::new(at.x + side * x, at.y + side * y);
-        let sign = Path::new(|path| {
-            if tick == Tick::Yes {
-                path.move_to(point(0.24, 0.52));
-                path.line_to(point(0.43, 0.71));
-                path.line_to(point(0.77, 0.31));
+        let t = &look.tones;
+        let at = Point::new(margin, (frame.height() - side) / 2.0);
+        let radius = border::radius(side * 0.24);
+        let shape = Path::rounded_rectangle(at, Size::new(side, side), radius);
+        if tick == Tick::No {
+            let fill = if status.pressed {
+                mix(t.field, t.accent, 0.5)
             } else {
-                path.move_to(point(0.27, 0.5));
-                path.line_to(point(0.73, 0.5));
-            }
-        });
-        frame.stroke(
-            &sign,
-            Stroke {
-                line_cap: LineCap::Round,
-                line_join: LineJoin::Round,
-                ..Stroke::default()
-                    .with_color(contrast_on(look.accent))
-                    .with_width(look.px(2.0))
-            },
-        );
+                mix(t.field, t.accent, 0.25 * status.hover)
+            };
+            frame.fill(&shape, fill);
+            let calm = mix(t.soft, t.surface, 0.25);
+            let edge = mix(
+                calm,
+                t.accent,
+                status.hover.max(f32::from(u8::from(status.pressed))),
+            );
+            let line = Stroke::default()
+                .with_color(edge)
+                .with_width(look.px(1.6).max(1.5));
+            frame.stroke(&shape, line);
+        } else {
+            frame.fill(&shape, mix(t.accent, Color::WHITE, 0.2 * status.hover));
+            let point = |x: f32, y: f32| Point::new(at.x + side * x, at.y + side * y);
+            let sign = Path::new(|path| {
+                if tick == Tick::Yes {
+                    path.move_to(point(0.24, 0.52));
+                    path.line_to(point(0.43, 0.71));
+                    path.line_to(point(0.77, 0.31));
+                } else {
+                    path.move_to(point(0.27, 0.5));
+                    path.line_to(point(0.73, 0.5));
+                }
+            });
+            frame.stroke(
+                &sign,
+                Stroke {
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    ..Stroke::default()
+                        .with_color(t.on_accent)
+                        .with_width((side * 0.1).max(2.0))
+                },
+            );
+        }
+        if status.focused {
+            let around = look.px(4.8);
+            let ring = Path::rounded_rectangle(
+                Point::new(at.x - around, at.y - around),
+                Size::new(side + 2.0 * around, side + 2.0 * around),
+                border::radius(side * 0.24 + around),
+            );
+            frame.stroke(&ring, Stroke::default().with_color(t.ink).with_width(2.4));
+        }
     })
     .on_press(message)
     .tab_stop(false)
@@ -387,145 +407,6 @@ fn gear(frame: &mut Frame, at: Point, radius: f32, color: Color, hole: Color) {
     }
     frame.fill(&Path::circle(at, radius), color);
     frame.fill(&Path::circle(at, radius * 0.42), hole);
-}
-
-/// The size of the drawing of the bin, in the design.
-const BIN: Size = Size::new(52.0, 53.0);
-
-/// The bin in its corner: what it holds, and how full it is from 0 to 1. With
-/// `waiting`, how full it would be: it is outlined, because nothing moved yet.
-/// `hint` comes under the pointer.
-pub fn bin<'a, Message: Clone + 'a>(
-    look: &Look,
-    title: &str,
-    detail: String,
-    (level, waiting): (f32, Option<f32>),
-    hint: Option<&'static str>,
-    message: Message,
-) -> Press<'a, Message> {
-    let look = *look;
-    let drawing = Size::new(look.px(BIN.width), look.px(BIN.height));
-    let margin = look.px(8.0);
-    let content = row![
-        column![
-            words(&look, title, 14.0, look.heading),
-            words(&look, detail, 12.0, look.muted),
-        ]
-        .align_x(Horizontal::Right)
-        .width(Length::Fill)
-        .spacing(look.px(2.0)),
-        space().width(drawing.width).height(drawing.height),
-    ]
-    .spacing(look.px(14.0))
-    .align_y(Vertical::Center);
-
-    Press::new(content, move |frame: &mut Frame, status: Status| {
-        let strength = if status.pressed {
-            0.16
-        } else {
-            0.08 * status.hover
-        };
-        if strength > 0.0 {
-            fill_rounded(frame, 0.0, 10.0, mix(look.ground, look.accent, strength));
-        }
-        if status.focused {
-            draw_ring(frame, &look, look.ground, 10.0);
-        } else if waiting.is_some() {
-            let size = Size::new(frame.width() - 2.0, frame.height() - 2.0);
-            let shape = Path::rounded_rectangle(Point::new(1.0, 1.0), size, border::radius(10.0));
-            let line = Stroke::default().with_color(look.accent).with_width(1.5);
-            frame.stroke(&shape, line);
-        }
-        let at = Point::new(
-            frame.width() - margin - drawing.width / 2.0,
-            (frame.height() - drawing.height) / 2.0 + look.px(29.0),
-        );
-        if let Some(hint) = hint.filter(|_| status.hover > 0.0) {
-            frame.fill_text(iced::widget::canvas::Text {
-                content: hint.to_string(),
-                // The line after the two of the content.
-                position: Point::new(
-                    frame.width() - margin - drawing.width - look.px(14.0),
-                    frame.height() / 2.0 + look.px(25.0),
-                ),
-                color: mix(look.ground, look.text_in(look.accent), status.hover),
-                size: look.px(11.0).round().into(),
-                font: look.typo.regular,
-                align_x: iced::advanced::text::Alignment::Right,
-                align_y: Vertical::Center,
-                shaping: iced::advanced::text::Shaping::Advanced,
-                ..iced::widget::canvas::Text::default()
-            });
-        }
-        // Under the pointer, the lid opens a little.
-        let lift = status.hover * look.px(if waiting.is_some() { 2.0 } else { 4.0 });
-        draw_bin(frame, &look, at, (level, waiting), lift);
-    })
-    .on_press(message)
-    .width(Length::Fill)
-    .padding(margin)
-}
-
-/// `at` is the origin of the drawing in the design. What waits is drawn above
-/// what is there, as an empty shape.
-pub fn draw_bin(
-    frame: &mut Frame,
-    look: &Look,
-    at: Point,
-    (level, waiting): (f32, Option<f32>),
-    lift: f32,
-) {
-    let point = |x: f32, y: f32| Point::new(at.x + look.px(x), at.y + look.px(y));
-    let line = Stroke::default()
-        .with_color(look.accent)
-        .with_width(look.px(2.5));
-    let body = Path::new(|path| {
-        path.move_to(point(-20.0, -22.0));
-        path.line_to(point(20.0, -22.0));
-        path.line_to(point(15.0, 24.0));
-        path.line_to(point(-15.0, 24.0));
-        path.close();
-    });
-    let content = |from: f32, to: f32| {
-        let height = |level: f32| 24.0 - 44.0 * level.clamp(0.0, 1.0);
-        let half = |y: f32| 15.0 + 5.0 * (24.0 - y) / 46.0;
-        let (bottom, top) = (height(from), height(to));
-        Path::new(|path| {
-            path.move_to(point(-half(top), top));
-            path.line_to(point(half(top), top));
-            path.line_to(point(half(bottom), bottom));
-            path.line_to(point(-half(bottom), bottom));
-            path.close();
-        })
-    };
-    if let Some(waiting) = waiting {
-        let shape = content(level, (level + waiting).max(level + 0.12));
-        frame.fill(&shape, mix(look.ground, look.accent, 0.22));
-        let dashes = Stroke {
-            line_dash: iced::widget::canvas::LineDash {
-                segments: &[3.0, 3.0],
-                offset: 0,
-            },
-            ..Stroke::default()
-                .with_color(look.accent)
-                .with_width(look.px(1.2))
-        };
-        frame.stroke(&shape, dashes);
-    }
-    frame.stroke(&body, line);
-    if level > 0.0 {
-        frame.fill(&content(0.0, level), look.accent);
-    }
-    let lid = |x: f32, y: f32| {
-        let point = point(x, y);
-        Point::new(point.x, point.y - lift)
-    };
-    for (from, to) in [
-        ((-26.0, -22.0), (26.0, -22.0)),
-        ((-8.0, -29.0), (8.0, -29.0)),
-    ] {
-        frame.stroke(&Path::line(lid(from.0, from.1), lid(to.0, to.1)), line);
-    }
 }
 
 /// How much of something is taken, as a thin bar.
@@ -592,17 +473,6 @@ fn link_width(look: &Look, label: &str) -> f32 {
     let size = look.px(12.0).round();
     let words = measure(label, look.typo.regular, size, f32::MAX).width;
     words + 2.0 * look.px(LINK_SIDE)
-}
-
-/// The width of [`links`] with these words, on one line.
-pub fn links_width(look: &Look, labels: &[&str]) -> f32 {
-    let widths = labels.iter().map(|label| link_width(look, label));
-    widths.sum::<f32>() + look.px(LINK_GAP) * labels.len().saturating_sub(1) as f32
-}
-
-/// The height of a line of [`links`].
-pub fn link_height(look: &Look) -> f32 {
-    look.px(12.0).round() * 1.3 + 2.0 * look.px(5.0)
 }
 
 /// How many lines [`links`] with these words take in `width`.
@@ -713,36 +583,6 @@ pub fn unfold<'a, Message: Clone + 'a>(
     .padding([0.0, side])
 }
 
-/// Takes a line out of its list.
-pub fn cross<'a, Message: Clone + 'a>(look: &Look, message: Message) -> Press<'a, Message> {
-    let look = *look;
-    let side = look.px(26.0);
-    Press::new(space(), move |frame: &mut Frame, status: Status| {
-        let strength = if status.pressed {
-            0.3
-        } else {
-            0.18 * status.hover
-        };
-        if strength > 0.0 {
-            fill_rounded(frame, 0.0, 7.0, mix(look.ground, look.accent, strength));
-        }
-        let color = mix(look.muted, look.heading, status.hover);
-        let line = Stroke {
-            line_cap: LineCap::Round,
-            ..Stroke::default().with_color(color).with_width(look.px(1.7))
-        };
-        let (near, far) = (side * 0.32, side * 0.68);
-        for (from, to) in [((near, near), (far, far)), ((far, near), (near, far))] {
-            let line_at = Path::line(Point::new(from.0, from.1), Point::new(to.0, to.1));
-            frame.stroke(&line_at, line);
-        }
-    })
-    .on_press(message)
-    .tab_stop(false)
-    .width(side)
-    .height(side)
-}
-
 /// In the place of a tick box: this line stays where it is.
 pub fn lock<'a, Message: 'a>(look: &Look) -> Element<'a, Message> {
     words(look, "\u{f023}", 11.0, look.faint)
@@ -787,4 +627,294 @@ pub fn field<'a, Message: Clone + 'a>(
                 selection: mix(look.ground, look.accent, 0.35),
             }
         })
+}
+
+/// What a plate is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plate {
+    /// The main command of a page: the accent.
+    Main,
+    /// Every other button: raised, with a fine edge.
+    Second,
+}
+
+/// The colour and the relief of a plate in a state (kit.py `button`).
+fn plate_of(look: &Look, kind: Plate, state: Face, height: f32) -> (Color, Paint) {
+    let t = &look.tones;
+    let colour = match (kind, state) {
+        (_, Face::Off) => mix(t.raised, t.surface, 0.62),
+        (Plate::Main, Face::Hover) => mix(t.accent, Color::WHITE, 0.30),
+        (Plate::Main, Face::Pressed) => mix(t.accent, Color::BLACK, 0.22),
+        (Plate::Main, _) => t.accent,
+        (Plate::Second, state) => t.face(state),
+    };
+    let mut paint = relief(
+        t,
+        if state == Face::Focus {
+            Face::Rest
+        } else {
+            state
+        },
+    );
+    paint.drop = if height < 50.0 { 3.0 } else { 4.0 };
+    if paint.shadow > 0.0 {
+        paint.shadow = 0.6;
+    }
+    if kind == Plate::Second && state != Face::Off && !t.strong {
+        let towards = if t.dark { t.ink } else { t.matter };
+        paint.line = Some(if state == Face::Hover {
+            t.accent
+        } else {
+            mix(colour, towards, if t.dark { 0.16 } else { 0.45 })
+        });
+        paint.line_width = 1.5;
+    }
+    (colour, paint)
+}
+
+/// Draws the plate of a control under it: its state, and the hover plate over it
+/// as the pointer comes.
+pub fn plate_under(
+    look: &Look,
+    kind: Plate,
+    corner: f32,
+    off: bool,
+) -> impl Fn(&mut iced::Renderer, Rectangle, Status) + use<> {
+    let look = *look;
+    move |renderer, bounds, status| {
+        let draw = |renderer: &mut iced::Renderer, state: Face, opacity: f32| {
+            let (colour, paint) = plate_of(&look, kind, state, bounds.height);
+            let (handle, margin) = metal::plate(
+                look.tones,
+                look.strong,
+                bounds.size(),
+                corner,
+                colour,
+                paint,
+                metal::scale(),
+            );
+            metal::show(renderer, &handle, bounds.expand(margin), opacity);
+        };
+        if off {
+            draw(renderer, Face::Off, 1.0);
+        } else if status.pressed {
+            draw(renderer, Face::Pressed, 1.0);
+        } else {
+            draw(renderer, Face::Rest, 1.0);
+            if status.hover > 0.0 {
+                draw(renderer, Face::Hover, status.hover);
+            }
+        }
+    }
+}
+
+/// The words on a plate.
+pub fn plate_words(look: &Look, kind: Plate, off: bool) -> Color {
+    let t = &look.tones;
+    match (kind, off) {
+        (_, true) => t.words_on(Face::Off),
+        (Plate::Main, false) => t.on_accent,
+        (Plate::Second, false) => t.words_on(Face::Rest),
+    }
+}
+
+/// The colour of an icon on a plate.
+pub fn plate_icon(look: &Look, kind: Plate, off: bool) -> Color {
+    let t = &look.tones;
+    match (kind, off) {
+        (_, true) => t.icon_on(Face::Off),
+        (Plate::Main, false) => t.on_accent,
+        (Plate::Second, false) => t.icon_on(Face::Rest),
+    }
+}
+
+/// The ring of the keyboard around a plate, in ink.
+pub fn plate_ring(frame: &mut Frame, look: &Look, corner: f32) {
+    let size = Size::new(frame.width() - 3.0, frame.height() - 3.0);
+    let outline = Path::rounded_rectangle(Point::new(1.5, 1.5), size, border::radius(corner));
+    let width = if look.strong { 3.5 } else { 3.0 };
+    frame.stroke(
+        &outline,
+        Stroke::default()
+            .with_color(look.tones.ink)
+            .with_width(width),
+    );
+}
+
+/// A button of the cadran: a plate, an icon and words. `size` is the size of the
+/// words in the design's pixels at text scale 1.
+pub fn button<'a, Message: Clone + 'a>(
+    look: &Look,
+    icon: Option<&'static str>,
+    label: impl Into<String>,
+    size: f32,
+    kind: Plate,
+    message: Option<Message>,
+) -> Press<'a, Message> {
+    let look = *look;
+    let off = message.is_none();
+    let font = if kind == Plate::Main {
+        look.typo.bold
+    } else {
+        look.typo.medium
+    };
+    let label = words(&look, label, size, plate_words(&look, kind, off)).font(font);
+    let icon_size = (look.px(size) * 1.3).round();
+    let gap = (look.px(size) * 0.55).round();
+    let mut content = row![].align_y(Vertical::Center);
+    if let Some(icon) = icon {
+        let color = plate_icon(&look, kind, off);
+        content = content.push(super::icons::view(icon, icon_size, look.px(1.6), color));
+        content = content.push(space().width(gap));
+    }
+    let content = content.push(label);
+    let corner = look.px(10.0);
+    let height = look.px(size * 2.55).round();
+    Press::new(content, move |frame: &mut Frame, status: Status| {
+        if status.focused {
+            plate_ring(frame, &look, corner);
+        }
+    })
+    .under(plate_under(&look, kind, corner, off))
+    .on_press_maybe(message)
+    .height(height)
+    .padding(Padding::from([0.0, look.px(size) * 1.05]))
+}
+
+/// How wide a [`double_key`] has to be for its words to be whole.
+pub fn double_key_width(look: &Look, title: &str, detail: &str, small: bool) -> f32 {
+    let sizes = DoubleKey::of(small);
+    let left = look.px(sizes.left);
+    let title = super::fit::measure(
+        title,
+        look.typo.bold,
+        look.px(sizes.title).round(),
+        f32::MAX,
+    );
+    let detail = super::fit::measure(
+        detail,
+        look.typo.regular,
+        look.px(sizes.detail).round(),
+        f32::MAX,
+    );
+    left + title.width.max(detail.width).ceil() + look.px(sizes.end_room) + 2.0
+}
+
+/// The sizes of a [`double_key`]: main.png's at the scale 1.25 it was drawn with, or
+/// those of half.png and short.png (`small`), drawn at 1.
+#[derive(Debug, Clone, Copy)]
+struct DoubleKey {
+    title: f32,
+    detail: f32,
+    icon: f32,
+    icon_x: f32,
+    left: f32,
+    end: f32,
+    end_x: f32,
+    end_room: f32,
+}
+
+impl DoubleKey {
+    fn of(small: bool) -> Self {
+        if small {
+            Self {
+                title: 15.0,
+                detail: 15.0,
+                icon: 24.0,
+                icon_x: 24.0,
+                left: 44.0,
+                end: 20.0,
+                end_x: 19.0,
+                end_room: 32.0,
+            }
+        } else {
+            Self {
+                title: 13.6,
+                detail: 12.0,
+                icon: 21.6,
+                icon_x: 22.4,
+                left: 41.6,
+                end: 16.0,
+                end_x: 15.2,
+                end_room: 26.0,
+            }
+        }
+    }
+}
+
+/// A key with two lines beside an icon and a chevron: the disk, what waits. `open`:
+/// what it opens is on screen, and its edge is lit (details.png, "page open").
+#[expect(clippy::too_many_arguments, reason = "two texts, two icons and a size")]
+pub fn double_key<'a, Message: Clone + 'a>(
+    look: &Look,
+    icon: &'static str,
+    title: String,
+    detail: String,
+    end: &'static str,
+    size: Size,
+    small: bool,
+    open: bool,
+    message: Option<Message>,
+) -> Press<'a, Message> {
+    let look = *look;
+    let off = message.is_none();
+    let sizes = DoubleKey::of(small);
+    let z = sizes.title;
+    let icon_size = look.px(sizes.icon);
+    let left = look.px(sizes.left);
+    let room = (size.width - left - look.px(sizes.end_room)).max(20.0);
+    let texts = column![
+        one_line(
+            &look,
+            &title,
+            z,
+            plate_words(&look, Plate::Second, off),
+            room,
+            true
+        ),
+        one_line(
+            &look,
+            &detail,
+            sizes.detail,
+            look.tones.soft_on(look.tones.raised),
+            room,
+            false
+        ),
+    ];
+    let corner = look.px(10.0);
+    Press::new(
+        row![space().width(left), texts].align_y(Vertical::Center),
+        move |frame: &mut Frame, status: Status| {
+            let middle = frame.height() / 2.0;
+            let color = plate_icon(&look, Plate::Second, off);
+            let x = look.px(sizes.icon_x);
+            super::icons::draw(
+                frame,
+                icon,
+                Point::new(x, middle),
+                icon_size,
+                look.px(1.6),
+                color,
+            );
+            let end_at = Point::new(frame.width() - look.px(sizes.end_x), middle);
+            super::icons::draw(frame, end, end_at, look.px(sizes.end), look.px(1.8), color);
+            if open {
+                let inside = Size::new(frame.width() - 2.6, frame.height() - 2.6);
+                let edge =
+                    Path::rounded_rectangle(Point::new(1.3, 1.3), inside, border::radius(corner));
+                let stroke = Stroke::default()
+                    .with_color(look.tones.accent)
+                    .with_width(2.6);
+                frame.stroke(&edge, stroke);
+            }
+            if status.focused {
+                plate_ring(frame, &look, corner);
+            }
+        },
+    )
+    .under(plate_under(&look, Plate::Second, corner, off))
+    .on_press_maybe(message)
+    .align(Horizontal::Left, Vertical::Center)
+    .width(size.width)
+    .height(size.height)
 }

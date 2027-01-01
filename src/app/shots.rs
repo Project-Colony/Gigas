@@ -119,8 +119,18 @@ impl<'a> Window<'a> {
     }
 
     /// Draws it, and saves it when the pictures were asked for.
-    fn save(mut self, name: &str) -> Vec<u8> {
+    fn save(self, name: &str) -> Vec<u8> {
+        self.save_at(name, SCALE)
+    }
+
+    /// The same at `scale` pixels for one, as the mock-ups were drawn at 1.
+    fn save_at(mut self, name: &str, scale: f32) -> Vec<u8> {
         self.settle();
+        self.save_now(name, scale)
+    }
+
+    /// Draws it as it is, without waiting for what comes after a moment.
+    fn save_now(mut self, name: &str, scale: f32) -> Vec<u8> {
         let theme = self.app.theme();
         let style = Style {
             text_color: Color::BLACK,
@@ -128,11 +138,19 @@ impl<'a> Window<'a> {
         self.interface
             .draw(&mut self.renderer, &theme, &style, self.cursor);
         let size = Size::new(
-            (self.app.window.width * SCALE) as u32,
-            (self.app.window.height * SCALE) as u32,
+            (self.app.window.width * scale) as u32,
+            (self.app.window.height * scale) as u32,
         );
         let ground = theme.palette().background;
-        let pixels = self.renderer.screenshot(size, SCALE, ground);
+        let mut pixels = self.renderer.screenshot(size, scale, ground);
+        // The graphics card takes pictures of 2 MiB or more a moment after they are
+        // first drawn, as the real window does: the picture is taken again then.
+        if std::env::var("ICED_TEST_BACKEND").is_ok_and(|backend| backend == "wgpu") {
+            std::thread::sleep(Duration::from_millis(300));
+            self.interface
+                .draw(&mut self.renderer, &theme, &style, self.cursor);
+            pixels = self.renderer.screenshot(size, scale, ground);
+        }
         if let Some(folder) = std::env::var_os("GIGAS_SHOTS") {
             let file = File::create(PathBuf::from(folder).join(format!("{name}.png"))).unwrap();
             let mut picture = png::Encoder::new(file, size.width, size.height);
@@ -611,6 +629,645 @@ fn shots_of_the_way_to_the_bin_for_all_eyes() {
         still(&waiting(), "english-waiting");
         still(&careful_question(), "english-careful");
         still(&with(waiting(), [Message::ShowBin]), "english-waiting-list");
+    });
+}
+
+/// The window of the cadran's mock-ups, with their numbers, and `.cache` chosen.
+fn cadran_at(width: f32, height: f32) -> App {
+    let mut app = sized(demo::cadran(), width, height);
+    let cache = node(&app, ".cache");
+    if explorer(&app).chosen() != Some(cache) {
+        drop(app.update(Message::Press(cache)));
+    }
+    app
+}
+
+fn at_one(app: &App, name: &str) -> Vec<u8> {
+    Window::new(app).save_at(name, 1.0)
+}
+
+/// The frames of the cadran at the sizes of its mock-ups, at one pixel for one, to
+/// put next to main.png, half.png and short.png.
+#[test]
+fn shots_of_the_cadran() {
+    with_globals(|| {
+        let main = at_one(&cadran_at(2540.0, 1400.0), "cadran-main");
+        let half = at_one(&cadran_at(1270.0, 1400.0), "cadran-half");
+        let short = at_one(&cadran_at(1270.0, 700.0), "cadran-short");
+        assert!(main != half && half != short);
+        let choosing = with(cadran_at(2540.0, 1400.0), [Message::ChooseWhere(true)]);
+        at_one(&choosing, "cadran-chooser");
+        let mut typed = cadran_at(2540.0, 1400.0);
+        drop(typed.update(Message::EditPath));
+        at_one(&typed, "cadran-path");
+        let mut waits = cadran_at(2540.0, 1400.0);
+        let paru = node(&waits, ".cache/paru");
+        drop(waits.update(Message::SetAside(vec![paru])));
+        drop(waits.update(Message::CloseSide));
+        at_one(&waits, "cadran-waiting");
+        at_one(&sized(main_screen(), 900.0, 700.0), "cadran-narrow");
+        at_one(&sized(app(), 2540.0, 1400.0), "cadran-start");
+        for (family, variant, name) in [
+            ("parchment", "light", "cadran-light-parchment"),
+            ("nord", "dark", "cadran-cold-nord"),
+        ] {
+            let app = change(
+                cadran_at(2540.0, 1400.0),
+                [Change::Theme { family, variant }],
+            );
+            at_one(&app, name);
+        }
+        crate::preferences::Prefs::default().standard.apply();
+        let strong = change(cadran_at(2540.0, 1400.0), [Change::HighContrast(true)]);
+        at_one(&strong, "cadran-high-contrast");
+        crate::preferences::Prefs::default().standard.apply();
+        let large = [
+            Change::FontSize(FontSize::Large),
+            Change::TextSize(TextSize::XLarge),
+        ];
+        at_one(&change(cadran_at(2540.0, 1400.0), large), "cadran-text-168");
+        at_one(
+            &change(cadran_at(1270.0, 700.0), large),
+            "cadran-short-text-168",
+        );
+        crate::preferences::Prefs::default().standard.apply();
+        let calm = change(cadran_at(2540.0, 1400.0), [Change::ReduceMotion(true)]);
+        at_one(&calm, "cadran-reduced-motion");
+        crate::preferences::Prefs::default().standard.apply();
+    });
+}
+
+/// The dial in each of its modes, at one pixel for one, to put next to go.png,
+/// bin.png, copies.png and past.png. Then the flat drawing before the matter comes,
+/// an analysis that runs, the disk around an analysis and a search.
+#[test]
+fn shots_of_the_dial() {
+    with_globals(|| {
+        let mut go = cadran_at(2540.0, 1400.0);
+        let gigas = node(&go, ".cache/colony-builds/Gigas-target");
+        let paru = node(&go, ".cache/paru/clone");
+        go = with(
+            go,
+            [
+                Message::ShowAllCaches,
+                Message::Tick(gigas),
+                Message::Tick(paru),
+            ],
+        );
+        at_one(&go, "cadran-go");
+        // The computer of the lists: its Vidéos hold the film of 8 GiB of bin.png.
+        let mut bin = sized(demo::cadran_lists(), 2540.0, 1400.0);
+        let items =
+            ["Jeux/Skyrim", ".cache/paru", "Vidéos/vacances 2024.mkv"].map(|path| node(&bin, path));
+        bin = with(bin, [Message::SetAside(items.to_vec()), Message::ShowBin]);
+        at_one(&bin, "cadran-bin");
+        let copies = sized(copies_found("btrfs"), 2540.0, 1400.0);
+        // Two ticked, as in copies.png.
+        let ticked: Vec<Message> = explorer(&copies)
+            .copies
+            .results()
+            .map(|results| results.found.groups.iter().take(2))
+            .into_iter()
+            .flatten()
+            .map(|group| Message::Copies(Ask::TickGroup(group.number)))
+            .collect();
+        let copies = with(copies, ticked);
+        at_one(&copies, "cadran-copies");
+        let past = with(cadran_at(2540.0, 1400.0), [Message::TravelTo(3)]);
+        at_one(&past, "cadran-past");
+        // A size of its own: painted by another test of this process, the matter would
+        // be there at once.
+        let flat = Window::new(&cadran_at(2540.0, 1399.0)).save_now("cadran-flat", 1.0);
+        let painted = at_one(&cadran_at(2540.0, 1399.0), "cadran-main-1399");
+        at_one(&cadran_at(2540.0, 1400.0), "cadran-main");
+        assert!(flat != painted, "the matter comes after a moment");
+        at_one(&sized(reading_at(60), 2540.0, 1400.0), "cadran-live");
+        let disk = with(sized(demo::cadran(), 2540.0, 1400.0), [Message::Up]);
+        at_one(&disk, "cadran-disk");
+        at_one(
+            &searched(cadran_at(2540.0, 1400.0), "target"),
+            "cadran-search",
+        );
+        for (width, height, name) in [
+            (1270.0, 1400.0, "cadran-half"),
+            (1270.0, 700.0, "cadran-short"),
+        ] {
+            at_one(&cadran_at(width, height), name);
+        }
+    });
+}
+
+/// The pages of the cadran and the cards of details.png, at one pixel for one: the page
+/// of a file (large.png), the menus of a folder, of one protected by the user and of one
+/// left out, a message that can be undone, an error and a notice.
+#[test]
+fn shots_of_the_page() {
+    with_globals(|| {
+        let clip = node(&cadran_at(2540.0, 1400.0), "Vidéos/clip 0.mkv");
+        let menu_at = Point::new(1100.0, 360.0);
+        let app = cadran_at(2540.0, 1400.0);
+        let jeux = node(&app, "Jeux");
+        at_one(
+            &with(app, [Message::OpenMenu(jeux, menu_at)]),
+            "cadran-states-menu",
+        );
+        let app = cadran_at(2540.0, 1400.0);
+        let photos = node(&app, "Documents/Photos");
+        let own = with(
+            app,
+            [Message::Protect(photos), Message::OpenMenu(photos, menu_at)],
+        );
+        at_one(&own, "cadran-states-menu-own");
+        let app = cadran_at(2540.0, 1400.0);
+        let lib = node(&app, ".local/lib");
+        let out = with(app, [Message::DoNotCount(lib)]);
+        let lib = node(&out, ".local/lib");
+        at_one(
+            &with(out, [Message::CloseMenu, Message::OpenMenu(lib, menu_at)]),
+            "cadran-states-menu-left-out",
+        );
+        let mut failed = cadran_at(2540.0, 1400.0);
+        drop(failed.update(Message::EditPath));
+        drop(failed.update(Message::TypePath("/nowhere/that/is/not/there".into())));
+        drop(failed.update(Message::GoToPath));
+        at_one(&failed, "cadran-states-error");
+        let mut told = cadran_at(2540.0, 1400.0);
+        drop(told.tell(crate::wording::count("was_put_back", 2)));
+        at_one(&told, "cadran-states-notice");
+        let file = with(cadran_at(1270.0, 700.0), [Message::Press(clip)]);
+        at_one(&file, "cadran-file-short");
+        let results = searched(cadran_at(2540.0, 1400.0), "target");
+        at_one(&results, "cadran-search-results");
+        let large_text = [
+            Change::FontSize(FontSize::Large),
+            Change::TextSize(TextSize::XLarge),
+        ];
+        for (width, height, name) in [
+            (2540.0, 1400.0, "cadran-page-168"),
+            (1270.0, 1400.0, "cadran-half-168"),
+        ] {
+            at_one(&change(cadran_at(width, height), large_text), name);
+        }
+        crate::preferences::Prefs::default().standard.apply();
+        let light = change(
+            cadran_at(2540.0, 1400.0),
+            [Change::Theme {
+                family: "parchment",
+                variant: "light",
+            }],
+        );
+        at_one(&with(light, [Message::ShowAllCaches]), "cadran-go-light");
+        crate::preferences::Prefs::default().standard.apply();
+    });
+}
+
+/// The computer of list.png and large.png in the list, `.cache` chosen.
+fn listed_at(width: f32, height: f32) -> App {
+    let mut app = sized(demo::cadran_lists(), width, height);
+    let cache = node(&app, ".cache");
+    if explorer(&app).chosen() != Some(cache) {
+        drop(app.update(Message::Press(cache)));
+    }
+    with(app, [Message::Show(Stage::List)])
+}
+
+/// The large files of large.png: from 1 GiB, the video chosen.
+fn large_at(width: f32, height: f32) -> App {
+    let app = listed_at(width, height);
+    let video = node(&app, "Vidéos/vacances 2024.mkv");
+    let filter = Filter {
+        minimum: Filter::SIZES[2],
+        days: None,
+    };
+    with(
+        app,
+        [
+            Message::Filter(filter),
+            Message::Show(Stage::LargeFiles),
+            Message::Press(video),
+        ],
+    )
+}
+
+/// The middle of line `index` of the table, `x` pixels of list.png from its left.
+fn on_line(app: &App, index: usize, x: f32) -> Point {
+    let look = crate::ui::Look::current(app.window);
+    let kind = crate::screens::page_type(app, &look);
+    let u = look.px(kind.item.0 / 20.0);
+    let height = crate::screens::list::line_height(app, &look, explorer(app).stage);
+    Point::new(
+        crate::screens::table_left(app, &look) + x * u,
+        crate::screens::table_top(app, &look) + (index as f32 + 0.5) * height,
+    )
+}
+
+/// The list and the large files at one pixel for one, to put next to list.png and
+/// large.png (the pointer on the line of Jeux, over Entrer, as in the mock-up), then in
+/// the other forms, in light, in high contrast, at 168 % and in English, and the crown
+/// half unrolled.
+#[test]
+fn shots_of_the_cadran_lists() {
+    with_globals(|| {
+        let list = listed_at(2540.0, 1400.0);
+        let jeux = node(&list, "Jeux");
+        let index = list
+            .listed(explorer(&list))
+            .iter()
+            .position(|one| *one == jeux);
+        let at = on_line(&list, index.unwrap_or(3), 470.0);
+        let mut window = Window::new(&list);
+        window.point_at(at);
+        window.save_at("cadran-list", 1.0);
+        at_one(&large_at(2540.0, 1400.0), "cadran-large");
+        for (width, height, name) in [
+            (1270.0, 1400.0, "cadran-list-half"),
+            (1270.0, 700.0, "cadran-list-short"),
+            (900.0, 700.0, "cadran-list-narrow"),
+            (400.0, 640.0, "cadran-list-400x640"),
+            (360.0, 320.0, "cadran-list-360x320"),
+        ] {
+            at_one(&listed_at(width, height), name);
+        }
+        at_one(&large_at(1270.0, 700.0), "cadran-large-short");
+        let light = Change::Theme {
+            family: "parchment",
+            variant: "light",
+        };
+        at_one(
+            &change(listed_at(2540.0, 1400.0), [light]),
+            "cadran-list-light",
+        );
+        at_one(
+            &change(large_at(2540.0, 1400.0), [light]),
+            "cadran-large-light",
+        );
+        crate::preferences::Prefs::default().standard.apply();
+        let strong = change(listed_at(2540.0, 1400.0), [Change::HighContrast(true)]);
+        at_one(&strong, "cadran-list-high-contrast");
+        crate::preferences::Prefs::default().standard.apply();
+        let large_text = [
+            Change::FontSize(FontSize::Large),
+            Change::TextSize(TextSize::XLarge),
+        ];
+        at_one(
+            &change(listed_at(2540.0, 1400.0), large_text),
+            "cadran-list-168",
+        );
+        at_one(
+            &change(large_at(2540.0, 1400.0), large_text),
+            "cadran-large-168",
+        );
+        crate::preferences::Prefs::default().standard.apply();
+        set_locale(Locale::En);
+        at_one(&listed_at(2540.0, 1400.0), "cadran-list-english");
+        at_one(&large_at(2540.0, 1400.0), "cadran-large-english");
+        set_locale(Locale::Fr);
+        // Half way from the circle to the list, and back.
+        for (to_list, name) in [
+            (true, "cadran-unroll-to-list"),
+            (false, "cadran-unroll-to-circle"),
+        ] {
+            let app = if to_list {
+                listed_at(2540.0, 1400.0)
+            } else {
+                with(listed_at(2540.0, 1400.0), [Message::Show(Stage::Circle)])
+            };
+            let mut window = Window::new(&app);
+            let start = Instant::now();
+            window.frame(start);
+            window.frame(start + Duration::from_millis(125));
+            window.save_now(name, 1.0);
+        }
+    });
+}
+
+/// A whole frame of the cadran on the processor, as without a graphics card: the
+/// pointer moves over the dial, the window is drawn and made into pixels. At one pixel
+/// for one in the window of main.png, then at two for one in the window of half of it.
+///
+/// Run with `cargo test --release -- --ignored --nocapture a_frame_of_the_cadran`.
+#[test]
+#[ignore = "measures the time of a frame, which says something in release only"]
+fn a_frame_of_the_cadran_on_the_processor() {
+    with_globals(|| {
+        for (width, height, scale) in [(2540.0, 1400.0, 1.0), (1270.0, 700.0, 2.0)] {
+            let app = cadran_at(width, height);
+            let mut window = Window::new(&app);
+            window.settle();
+            let theme = app.theme();
+            let style = Style {
+                text_color: Color::BLACK,
+            };
+            let size = Size::new((width * scale) as u32, (height * scale) as u32);
+            let ground = theme.palette().background;
+            let look = crate::ui::Look::current(app.window);
+            let plan = crate::ui::Plan::new(app.window, &look);
+            let mut times: Vec<_> = (0..30)
+                .map(|step| {
+                    let start = Instant::now();
+                    let angle = step as f32 * 0.2;
+                    let far = plan.radius * 0.7;
+                    window.point_at(Point::new(
+                        plan.circle.x + far * angle.cos(),
+                        plan.circle.y + far * angle.sin(),
+                    ));
+                    window.frame(Instant::now());
+                    window
+                        .interface
+                        .draw(&mut window.renderer, &theme, &style, window.cursor);
+                    let pixels = window.renderer.screenshot(size, scale, ground);
+                    assert!(!pixels.is_empty());
+                    start.elapsed()
+                })
+                .collect();
+            times.sort();
+            println!(
+                "{width}x{height} at {scale}: half under {:?}, all under {:?}",
+                times[15], times[29]
+            );
+            // 80 and 120 ms on a processor of 2026 (the old circle: 10 ms): the
+            // painted pictures are blended at each frame. Twice that is a fault.
+            assert!(
+                times[15] < Duration::from_millis(250),
+                "{width}x{height} at {scale}: {:?}",
+                times[15]
+            );
+        }
+    });
+}
+
+/// The windows the cadran is drawn in: the three of the mock-ups, the usual screens,
+/// halves and quarters of them, and the smallest window.
+const SIZES: [(f32, f32); 10] = [
+    (2540.0, 1400.0),
+    (1920.0, 1080.0),
+    (3440.0, 1440.0),
+    (1270.0, 1400.0),
+    (1270.0, 700.0),
+    (1160.0, 560.0),
+    (960.0, 540.0),
+    (760.0, 1200.0),
+    (400.0, 640.0),
+    (360.0, 320.0),
+];
+
+/// The cadran and its list in every window of `SIZES`, and at 168 % in four of them.
+#[test]
+fn shots_of_the_cadran_at_every_size() {
+    with_globals(|| {
+        for (width, height) in SIZES {
+            at_one(
+                &cadran_at(width, height),
+                &format!("cadran-{width}x{height}"),
+            );
+        }
+        for (width, height) in [
+            (1920.0, 1080.0),
+            (3440.0, 1440.0),
+            (1160.0, 560.0),
+            (960.0, 540.0),
+            (760.0, 1200.0),
+        ] {
+            let name = format!("cadran-list-{width}x{height}");
+            at_one(&listed_at(width, height), &name);
+        }
+        for (width, height) in [
+            (1920.0, 1080.0),
+            (1270.0, 1400.0),
+            (960.0, 540.0),
+            (400.0, 640.0),
+        ] {
+            let name = format!("cadran-{width}x{height}-168");
+            at_one(&change(cadran_at(width, height), LARGE), &name);
+        }
+        crate::preferences::Prefs::default().standard.apply();
+    });
+}
+
+/// The mean light of a picture's pixels, from 0 (black) to 1 (white).
+fn lightness(pixels: &[u8]) -> f32 {
+    let sum: u64 = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| u64::from(pixel[0]) + u64::from(pixel[1]) + u64::from(pixel[2]))
+        .sum();
+    sum as f32 / (pixels.len() / 4 * 3 * 255) as f32
+}
+
+/// Every light theme of colony-ui draws a light window, in the stacked form of
+/// half.png, which has the crown, the dial, the bin and the page.
+#[test]
+fn shots_of_the_light_themes() {
+    with_globals(|| {
+        let mut count = 0;
+        for family in colony_ui::theme::THEME_FAMILIES {
+            for variant in family.variants.iter().filter(|variant| variant.is_light()) {
+                let app = change(
+                    cadran_at(1270.0, 1400.0),
+                    [Change::Theme {
+                        family: family.key,
+                        variant: variant.key,
+                    }],
+                );
+                let name = format!("cadran-light-{}-{}", family.key, variant.key);
+                let light = lightness(&at_one(&app, &name));
+                assert!(light > 0.55, "{name}: {light}");
+                count += 1;
+            }
+        }
+        assert_eq!(count, 23, "the light themes of colony-ui");
+        crate::preferences::Prefs::default().standard.apply();
+        let dark = lightness(&at_one(&cadran_at(1270.0, 1400.0), "cadran-half"));
+        assert!(dark < 0.3, "Lily is dark: {dark}");
+    });
+}
+
+/// The other eyes: the dyslexia font, the cold themes, high contrast on pages and on
+/// a light theme, the names of the keys at 168 % under the pointer and the keyboard,
+/// the effects off, and the pages in English.
+#[test]
+fn shots_of_the_cadran_for_every_eye() {
+    with_globals(|| {
+        let letters = [Change::DyslexiaFont(true)];
+        at_one(
+            &change(cadran_at(2540.0, 1400.0), letters),
+            "cadran-dyslexia",
+        );
+        at_one(
+            &change(listed_at(2540.0, 1400.0), letters),
+            "cadran-list-dyslexia",
+        );
+        at_one(
+            &change(cadran_at(1270.0, 700.0), letters),
+            "cadran-short-dyslexia",
+        );
+        crate::preferences::Prefs::default().standard.apply();
+
+        for (family, variant, name) in [
+            ("tokyonight", "night", "cadran-cold-tokyonight"),
+            ("nord", "dark", "cadran-cold-nord-list"),
+        ] {
+            let theme = [Change::Theme { family, variant }];
+            let app = if name.ends_with("list") {
+                listed_at(2540.0, 1400.0)
+            } else {
+                cadran_at(2540.0, 1400.0)
+            };
+            at_one(&change(app, theme), name);
+        }
+        let nord = [Change::Theme {
+            family: "nord",
+            variant: "dark",
+        }];
+        let go = change(cadran_at(2540.0, 1400.0), nord);
+        at_one(&with(go, [Message::ShowAllCaches]), "cadran-cold-nord-go");
+        crate::preferences::Prefs::default().standard.apply();
+
+        let strong = [Change::HighContrast(true)];
+        let go = change(cadran_at(2540.0, 1400.0), strong);
+        at_one(
+            &with(go, [Message::ShowAllCaches]),
+            "cadran-high-contrast-go",
+        );
+        let past = change(cadran_at(2540.0, 1400.0), strong);
+        at_one(
+            &with(past, [Message::TravelTo(3)]),
+            "cadran-high-contrast-past",
+        );
+        let light = [
+            Change::Theme {
+                family: "parchment",
+                variant: "light",
+            },
+            Change::HighContrast(true),
+        ];
+        at_one(
+            &change(cadran_at(2540.0, 1400.0), light),
+            "cadran-high-contrast-light",
+        );
+        crate::preferences::Prefs::default().standard.apply();
+
+        // At 168 % the keys show their icons only and tell their names in a tip.
+        let large = change(cadran_at(2540.0, 1400.0), LARGE);
+        let look = crate::ui::Look::current(large.window);
+        let plan = crate::ui::Plan::new(large.window, &look);
+        let crate::ui::crown::Places::Rail(keys) =
+            crate::ui::crown::places(&look, plan.circle, plan.radius, plan.keys)
+        else {
+            panic!("at 168 % the keys are a rail");
+        };
+        let key = keys[1].center();
+        let mut window = Window::new(&large);
+        window.point_at(key);
+        window.save_at("cadran-168-tip-hover", 1.0);
+        let mut window = Window::new(&large);
+        (0..7).for_each(|_| window.tab());
+        window.save_at("cadran-168-tip-focus", 1.0);
+        // Without effects, and with the matter painted above, the two frames differ by
+        // the tip only.
+        let calm = change(large, [Change::Animations(false)]);
+        let under_the_pointer = |after: u64| {
+            let mut window = Window::new(&calm);
+            window.point_at(key);
+            let start = Instant::now();
+            window.frame(start);
+            window.frame(start + Duration::from_millis(after));
+            window.save_now(&format!("cadran-168-tip-after-{after}"), 1.0)
+        };
+        let before = under_the_pointer(200);
+        assert!(
+            before != under_the_pointer(400),
+            "the tip shows after a moment under the pointer"
+        );
+        crate::preferences::Prefs::default().standard.apply();
+
+        let still = [Change::Animations(false)];
+        at_one(
+            &change(listed_at(2540.0, 1400.0), still),
+            "cadran-effects-off-list",
+        );
+        crate::preferences::Prefs::default().standard.apply();
+
+        set_locale(Locale::En);
+        at_one(&cadran_at(1270.0, 1400.0), "cadran-english-half");
+        at_one(&cadran_at(1270.0, 700.0), "cadran-english-short");
+        let mut bin = cadran_at(2540.0, 1400.0);
+        let items = ["Jeux/Skyrim", ".cache/paru"].map(|path| node(&bin, path));
+        bin = with(bin, [Message::SetAside(items.to_vec()), Message::ShowBin]);
+        at_one(&bin, "cadran-english-bin");
+        set_locale(Locale::Fr);
+    });
+}
+
+/// An error takes a band at the top and moves the window down: each painted picture
+/// (the keys, the bin, the dial) moves with its widget. Under the band the window is
+/// the one of a window that much lower.
+#[test]
+fn an_error_moves_the_pictures_with_the_window() {
+    with_globals(|| {
+        // Large enough for the text to stay at its largest scale with and without
+        // the band: both windows then have the same plan under it.
+        let (width, height) = (3440.0, 1500.0);
+        let mut failed = cadran_at(width, height);
+        drop(failed.update(Message::EditPath));
+        drop(failed.update(Message::TypePath("/nowhere/that/is/not/there".into())));
+        drop(failed.update(Message::GoToPath));
+        let room = crate::screens::page_size(&failed).height;
+        let taken = (height - room).round();
+        assert!(taken > 20.0, "the error takes a band: {taken}");
+        let moved = at_one(&failed, "error-moves-the-window");
+        let plain = at_one(&cadran_at(width, height - taken), "error-without-it");
+        // The crown, the corners of the dial and the bin, under the band.
+        let (line, band) = (width as usize * 4, taken as usize);
+        let mut far = 0;
+        let mut seen = 0;
+        for y in (150..1100).step_by(3) {
+            for x in (30..1600).step_by(3) {
+                let a = &moved[(y + band) * line + x * 4..][..3];
+                let b = &plain[y * line + x * 4..][..3];
+                seen += 1;
+                if a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 40) {
+                    far += 1;
+                }
+            }
+        }
+        assert!(far * 100 < seen, "{far} of {seen} pixels are elsewhere");
+    });
+}
+
+/// The four pictures of the README, in English: the dial of the mock-ups, a day of
+/// the past, what can go with two ticked, identical files with two groups ticked.
+#[test]
+fn shots_for_the_readme() {
+    with_globals(|| {
+        set_locale(Locale::En);
+        at_one(&cadran_at(2540.0, 1400.0), "readme-circle");
+        let past = with(cadran_at(2540.0, 1400.0), [Message::TravelTo(3)]);
+        at_one(&past, "readme-past");
+        let mut go = cadran_at(2540.0, 1400.0);
+        let gigas = node(&go, ".cache/colony-builds/Gigas-target");
+        let paru = node(&go, ".cache/paru/clone");
+        go = with(
+            go,
+            [
+                Message::ShowAllCaches,
+                Message::Tick(gigas),
+                Message::Tick(paru),
+            ],
+        );
+        at_one(&go, "readme-what-can-go");
+        let copies = sized(copies_found("btrfs"), 2540.0, 1400.0);
+        let ticked: Vec<Message> = explorer(&copies)
+            .copies
+            .results()
+            .map(|results| results.found.groups.iter().take(2))
+            .into_iter()
+            .flatten()
+            .map(|group| Message::Copies(Ask::TickGroup(group.number)))
+            .collect();
+        at_one(&with(copies, ticked), "readme-copies");
+        set_locale(Locale::Fr);
     });
 }
 

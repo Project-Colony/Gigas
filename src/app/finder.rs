@@ -69,6 +69,13 @@ impl App {
     }
 
     pub(super) fn type_name_to_find(&mut self, typed: String) -> Task<Message> {
+        // The field at the top is always there: writing in it opens the search.
+        if self.finder.is_none() {
+            if self.is_asking() || !matches!(self.screen, Screen::Ready(_)) {
+                return Task::none();
+            }
+            let _ = self.open_finder();
+        }
         if let Some(finder) = &mut self.finder {
             finder.typed = typed;
         }

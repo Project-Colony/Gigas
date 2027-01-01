@@ -63,7 +63,7 @@ fn main() -> ExitCode {
         .theme(app::App::theme)
         .default_font(colony_ui::ui_font())
         .window(iced::window::Settings {
-            size: ui::look::DRAWN_FOR,
+            size: ui::look::OPENS_AT,
             min_size: Some(iced::Size::new(360.0, 320.0)),
             icon: window_icon(),
             #[cfg(target_os = "linux")]

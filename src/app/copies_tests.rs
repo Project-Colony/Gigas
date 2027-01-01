@@ -36,11 +36,11 @@ pub fn found(format: &str) -> App {
 /// A point of the window on the line of this group.
 pub fn on_the_line_of(app: &App, number: u32) -> Point {
     let look = Look::current(app.window);
-    let plan = Plan::new(app.window, &look, true);
+    let plan = Plan::new(app.window, &look);
     let explorer = view(app);
     let (ties, _) = screens::copies::ties(app, explorer, &explorer.rings().slices);
     let tie = ties.iter().find(|tie| tie.number == number).unwrap();
-    let line = ring::across(tie.ends[0], tie.ends[1]);
+    let line = ring::lane_way(tie.ends[0], tie.ends[1]);
     let (x, y) = line[line.len() / 2];
     plan.circle + Vector::new(x * plan.unit, y * plan.unit)
 }
@@ -313,7 +313,7 @@ fn a_line_of_the_circle_leads_to_its_group() {
         );
         // The middle of the centre still goes up.
         named(&mut live.app, Named::Escape);
-        let plan = Plan::new(live.app.window, &Look::current(live.app.window), true);
+        let plan = Plan::new(live.app.window, &Look::current(live.app.window));
         live.click(plan.circle);
         assert!(matches!(live.app.screen, Screen::Start));
 

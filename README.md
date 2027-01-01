@@ -12,11 +12,13 @@
 [![Colony app](https://img.shields.io/badge/Colony-System-purple)](https://github.com/Project-Colony/Colony)
 [![Platforms](https://img.shields.io/badge/platforms-linux%20%7C%20windows%20%7C%20macOS-lightgrey)](#installation)
 
-Gigas reads a folder or a whole disk and draws it as a circle. The centre is the
-current folder, the first ring its folders, the second ring what they hold. A
-folder that has grown since the last analysis is orange. The text next to the
-circle says by how much and what can go. What you choose goes to the system's
-bin. On Linux and macOS, Gigas can put it back.
+Gigas reads a folder or a whole disk and draws it as a dial. The centre is the
+folder on screen with its size, the first ring its folders, the second ring what
+they hold. A band around the rings measures the disk: this folder, the rest of
+the disk, then the free space. A folder that has grown since the last analysis is
+orange, its new part lit. The page beside the dial says by how much, shows its
+past on a chart and tells what can go. What you choose goes to the system's bin.
+On Linux and macOS, Gigas can put it back.
 
 > **Status:** the tests read folders and move them to the system's bin. They run
 > on Linux and Windows at each change, then on macOS once it is merged. On Linux
@@ -31,7 +33,31 @@ bin. On Linux and macOS, Gigas can put it back.
 > opening the file manager or Steam, emptying the bin in the file manager, a
 > removable disk, moving items on NTFS or exFAT disks, sharing the space on XFS.
 
-![The circle of a home folder, with the .cache folder in orange](assets/screenshots/circle.png)
+![The dial of a home folder, with the .cache folder in orange and its page on the right](assets/screenshots/circle.png)
+
+## The window
+
+- Eight keys stand around the left of the dial. They analyse again, open another
+  folder or disk, show the dial, the list, the large files, identical files or
+  what can go. The last one opens Preferences.
+- The bar at the top goes back, forward and up. It shows the path, which you can
+  type after `Ctrl+L`. The field beside it finds a name (`Ctrl+F`).
+- The page on the right is about the part you chose: how it grew, its chart with
+  a handle to go back in time, what it holds and what can go from it. The same
+  page shows what can go, what waits with the bin, identical files and the file
+  chosen in the list of large files.
+- The list takes the place of the dial, with a bar per line and a ruler of the
+  disk under it.
+- The bin in the bottom corner shows what it holds. A key under it counts what
+  waits for it.
+- In half a screen the dial goes on top and the page under it. In a low window
+  the keys become a rail of icons. Their names show when the pointer stays on one,
+  or when the keyboard is on it. Below about 1000 by 520 pixels the window has one
+  column: the dial when it has room, or the list, then the page, with the keys in
+  a row at the bottom.
+- The 59 themes of Colony draw the same window, 23 of them light. High contrast
+  draws the dial flat with ink edges. At the largest text the keys keep their
+  icons only, the dial gets smaller and the page wider.
 
 ## Why Gigas
 
@@ -49,18 +75,20 @@ that has been large for years.
 ## What it does
 
 - Reads your home folder, a disk or a folder of your choice on several cores. The
-  circle grows meanwhile. `Esc` stops: you can look at what was read so far, which
+  dial grows meanwhile. `Esc` stops: you can look at what was read so far, which
   is marked as incomplete, cannot go to the bin and is not kept. Symbolic links are
   never followed. Other disks and btrfs subvolumes inside the folder are listed and
   read only when you ask. A file with several names (hard links) counts once.
 - Reads one folder again with `Ctrl+R` and leaves the rest of the analysis as it
   was. When you come back to the window, it looks at the folders on screen: one that
-  is gone is struck through and leaves the totals, one that changed has a small
-  arrow and can be read again. One that came back is read. This look sees what
+  is gone is struck through and leaves the totals. The folders that changed are
+  counted in a line at the top left, which reads them again. One that came back
+  is read. This look sees what
   came, went or got another name right in these folders, not further down. When a
   disk was unmounted, Gigas says so and keeps its analysis as it was.
 - Finds a name with `/` or `Ctrl+F`. The parts that hold it stay lit, the centre
-  tells how many there are and their size. `Enter` goes from one to the next.
+  tells how many there are and their size, the page lists them. `Enter` goes from
+  one to the next.
   `*` and `?` work; capitals and accents do not matter. Files under 64 KiB are only
   counted, so they have no name to find.
 - Goes up from an analysis to its disk, with the part that was not analysed, then to
@@ -79,13 +107,13 @@ that has been large for years.
 - Compares today with the last analysis you looked at on an earlier day. A folder
   is orange when it gained at least 512 MiB and 2% of its size; both limits are in
   Preferences, Over time. A folder that was under 100 MiB is called new. What is in
-  a bin does not count as growth: after a cleaning, the circle shows the bin under
+  a bin does not count as growth: after a cleaning, the dial shows the bin under
   its own name, with the size that waits to be emptied.
 - Names what is behind a growth: the deepest folder that explains 70% of it, or
   the three that gained the most. A click goes there. When another folder lost as
   much, within 2%, Gigas says that it may have moved.
 - Goes back in time. The chart has a handle: drag it, or press `T` then the arrows.
-  The circle shows the folders as they were at that analysis, with a grey part
+  The dial shows the folders as they were at that analysis, with a grey part
   for what was too small to be kept. "Compare with this day" measures the growth
   from there. A ring on the curve marks the day that today is compared with. Where
   a small window has no room for the chart, a link and `T` go back one analysis.
@@ -100,7 +128,7 @@ that has been large for years.
   when the place is skipped. If nothing can show the notification for five
   minutes, the warning is in Preferences, Over time, for a week.
 - Leaves a folder out when you choose "Leave out of the count" in its menu. It
-  keeps its place in the circle, with stripes and its last size. The centre
+  keeps its place in the dial, with stripes and its last size. The centre
   says how many folders are missing. The folders around it are not compared with
   a day when it counted, if it held 100 MiB or more then. The same goes for a
   folder that could not be read on one of the two days.
@@ -108,8 +136,10 @@ that has been large for years.
 - Knows 16 kinds of caches: cargo builds and registry, `node_modules`, npm, pnpm,
   pip, uv, Go, ccache, sccache, paru, yay, thumbnails and the shaders of Mesa,
   NVIDIA and Steam. Each one comes with its size, its last change, what happens when
-  it goes and how it was recognised. Nothing is ticked in advance. The circle
-  puts stripes on what can go. A cache you want to keep goes in your own list, below.
+  it goes and how it was recognised. Nothing is ticked in advance. In the dial each
+  cache takes the place of the folder that holds it: what can go is outlined in
+  yellow, what you tick is filled in gold. A cache you want to keep goes in your own
+  list, below.
 - Offers a cargo build folder as a whole, by profile (`debug`, `release`) or its
   `incremental` folders alone. In a Git repository, a build folder or a
   `node_modules` is only offered when Git ignores it and follows no file in it.
@@ -128,8 +158,8 @@ that has been large for years.
   are the same. It compares the length of the files of 1 MiB and more (you can raise
   this), then their first and last 64 KiB, then every byte through a BLAKE3 hash.
   Protected folders, known caches, `.git`, `node_modules` and Windows prefixes are not
-  read. The search goes on when you look at something else. A line across the circle
-  ties the parts that hold the same file.
+  read. The search goes on when you look at something else. Lines in the empty ring
+  around the folders tie the parts that hold the same file.
 - Shares the space of identical files on btrfs and XFS under Linux. The kernel compares
   the bytes itself and makes the files use the same blocks: each file stays in its
   place, with its content and its date. Files that already share their blocks are shown
@@ -143,10 +173,11 @@ that has been large for years.
   Steam, of a program or of a Git repository cannot be chosen.
 - Forgets a file of a group when a later analysis, or a folder that you read again, shows
   it with another length or date.
-- Sets things aside before anything moves. Drag a part of the circle or a line of
-  the list to the bin, press `Delete` or choose "Set aside": the bin then shows how many items wait
-  and how much they take. A click on it opens that list, where a cross takes an
-  item out. The list is forgotten when the window closes.
+- Sets things aside before anything moves. Drag a part of the dial or a line of
+  the list to the bin, press `Delete` or choose "Set aside". A key under the bin
+  then shows how many items wait and how much they take. A click on it opens the
+  page of what waits and of the bin, where "Take out" takes an item out. The list
+  is forgotten when the window closes.
 - Asks before the move, with every path, its size and its number of files. Each
   item is read again first. It stays in place when it changed, when a program
   uses it, or when it holds a Lilypad vault, a restic backup, the profile of your
@@ -166,7 +197,7 @@ that has been large for years.
   or XFS), since that part may stay taken.
 - Lists the bins of all your disks on Linux, whoever filled them. It puts items
   back. When the old place is taken, it offers a second name. `Ctrl+Z` puts back
-  the last move of this window. The circle reads the bin and the old place again
+  the last move of this window. Gigas reads the bin and the old place again
   after a move, after an item is put back and after an emptying. On Windows and macOS the list has what Gigas
   moved.
 - Never deletes anything for good. "Open the system's bin" shows the bin in
@@ -178,13 +209,14 @@ that has been large for years.
 
 ![The same folder seven weeks before, with the handle of the chart on that day](assets/screenshots/past.png)
 
-![What can go in a home folder: Rust builds, AUR packages and the shaders of Steam, with their sizes and what happens when they go. The circle puts stripes on them](assets/screenshots/what-can-go.png)
+![What can go in a home folder: Rust builds, AUR packages and the shaders of Steam, with their sizes and what happens when they go. Two are ticked, in gold on the dial. A line leads them into the bin](assets/screenshots/what-can-go.png)
 
-![Seven files that are there several times: a line in the middle of the circle ties the folders that hold the first one. The list on the right offers to share the space](assets/screenshots/copies.png)
+![Files that are there several times: lines in the ring around the folders tie the parts that hold them. The page on the right offers to share the space or to set the copies aside](assets/screenshots/copies.png)
 
-A small lock marks what never goes to the bin. The text next to the circle
-says why. In the circle, a folder that is only locked itself shows its lock when you
-choose it. Some folders are locked with everything in them: the Colony folders,
+A small lock marks what never goes to the bin. In the list it takes the place of
+the box under the pointer. The page says why.
+
+Some folders are locked with everything in them: the Colony folders,
 `~/.ssh`, `~/.gnupg`, the keyrings, the saved games of Steam and the browser profiles
 of your home folder, plus the notes, settings and keys of Claude Code and Codex.
 Others are locked themselves, but what they hold can go: your home folder,
@@ -202,7 +234,7 @@ damaged, nothing goes to the bin until you confirm that list.
   count for each of them. The total can be more than the space used on the disk.
   The space freed is given as "at most".
 - The window needs Vulkan, Metal or DirectX 12. Without one of them the processor
-  draws it, never OpenGL, where iced cannot draw the circle. `WGPU_BACKEND`
+  draws it, never OpenGL, where iced cannot draw the dial. `WGPU_BACKEND`
   replaces this choice. Preferences, General, Drawing always uses the processor,
   for a graphics card that leaves the window empty.
 - On Windows, put items back from the Recycle Bin. Gigas can do it on Linux and
@@ -235,7 +267,7 @@ damaged, nothing goes to the bin until you confirm that list.
 
 | Key | What it does |
 |---|---|
-| Arrows, `Page up`, `Page down`, `Home`, `End` | move in the circle or the list |
+| Arrows, `Page up`, `Page down`, `Home`, `End` | move in the dial or the list |
 | `Tab` | go from button to button |
 | `Enter`, `Backspace` | open the chosen folder, go up |
 | `1` to `9` | choose by size, the largest first |
@@ -243,12 +275,13 @@ damaged, nothing goes to the bin until you confirm that list.
 | `Delete` | put the chosen part, or the ticked lines, with what waits for the bin |
 | `Menu`, `Shift+F10` | what can be done with the chosen part, as a right click |
 | `Ctrl+Z` | put back what moved last, or take back "Protect" |
-| `L`, `F`, `C`, `B` | list or circle, large files, what can go, the bin |
+| `L`, `F`, `C`, `B` | list or dial, large files, what can go, the bin |
 | `D` | files with the same content: the folders to look into, then what was found |
 | `T`, then the arrows | the handle of the chart: go back in time |
 | `F5` | analyse again |
 | `Ctrl+R` | read the chosen folder again, or the one on screen |
 | `/`, `Ctrl+F`, then `Enter`, `Down`, `Up` | find a name, then go from one to the next |
+| `Ctrl+L`, then `Enter` | type a path, then go there: inside the analysis, or analyse it |
 | `Alt+Left`, `Alt+Right` | the place before, the place after |
 | `Right`, `Left` in the list of what can go | show or hide the parts of a cargo build |
 | `Ctrl+O` | open the chosen folder in the file manager |

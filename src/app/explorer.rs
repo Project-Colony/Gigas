@@ -751,6 +751,101 @@ impl Explorer {
         }
     }
 
+    /// The circle of what can go (go.png): in the second ring, what can go takes the
+    /// place of the folder that holds it, largest first, and the folder keeps the rest
+    /// under its own name. What would be too thin to be drawn stays in the rest.
+    pub fn with_what_can_go(&self, slices: Vec<Slice<NodeId>>, lit: &CanGo) -> Vec<Slice<NodeId>> {
+        let tree = self.tree();
+        let second: HashMap<NodeId, usize> = slices
+            .iter()
+            .enumerate()
+            .filter(|(_, slice)| slice.ring == 1)
+            .map(|(index, slice)| (slice.what, index))
+            .collect();
+        // The outermost of what can go below each part of the second ring.
+        let mut given: HashMap<usize, Vec<NodeId>> = HashMap::new();
+        for node in &lit.nodes {
+            if second.contains_key(node) {
+                continue;
+            }
+            for above in tree.ancestors(*node) {
+                if lit.nodes.contains(&above) {
+                    break;
+                }
+                if let Some(index) = second.get(&above) {
+                    given.entry(*index).or_default().push(*node);
+                    break;
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(slices.len());
+        for (index, slice) in slices.into_iter().enumerate() {
+            let Some(inside) = given.get(&index) else {
+                out.push(slice);
+                continue;
+            };
+            let room = self.room_of(slice.what).max(1);
+            let sweep_of = |size: u64| slice.sweep * (size as f64 / room as f64) as f32;
+            let mut parts: Vec<(NodeId, u64)> = inside
+                .iter()
+                .map(|node| (*node, tree.node(*node).size))
+                .filter(|(_, size)| sweep_of(*size) >= self.thinnest)
+                .collect();
+            let rest = room.saturating_sub(parts.iter().map(|(_, size)| size).sum());
+            if sweep_of(rest) >= self.thinnest {
+                parts.push((slice.what, rest));
+            }
+            parts.sort_by_key(|(node, size)| (std::cmp::Reverse(*size), *node));
+            let mut start = slice.start;
+            for (node, size) in parts {
+                let sweep = sweep_of(size);
+                out.push(Slice {
+                    what: node,
+                    start,
+                    sweep,
+                    ..slice.clone()
+                });
+                start += sweep;
+            }
+        }
+        out
+    }
+
+    /// The name of something that can go in its circle (go.png): a Rust build says
+    /// its project ("Gigas" for `Gigas-target`, "Shift" for `Shift/target`); another
+    /// cache says its kind when it is the only one of that kind, as the page does,
+    /// without what its parentheses add ("Paquets AUR").
+    pub fn name_in_what_can_go(&self, node: NodeId) -> String {
+        let tree = self.tree();
+        let below = self.caches_below;
+        let caches = self
+            .caches_that_can_go()
+            .filter(|cache| self.is_in(cache.node, below));
+        let Some(rule) = self
+            .report
+            .caches
+            .iter()
+            .find(|cache| cache.node == node)
+            .map(|cache| cache.rule)
+        else {
+            return self.name_of(node);
+        };
+        let name = tree.name(node).to_str().unwrap_or_default();
+        let project = match name.strip_suffix("-target") {
+            Some(project) if !project.is_empty() => Some(std::ffi::OsStr::new(project)),
+            _ if name == "target" => tree.parent(node).map(|above| tree.name(above)),
+            _ => None,
+        };
+        match project {
+            Some(project) if rule == Rule::CargoTarget => wording::visible(project),
+            _ if caches.filter(|cache| cache.rule == rule).count() == 1 => {
+                let kind = t(rule.name_key());
+                kind.split(" (").next().unwrap_or(kind).to_string()
+            }
+            _ => self.name_of(node),
+        }
+    }
+
     /// A small circle draws fewer parts.
     pub fn draw_from(&mut self, thinnest: f32) {
         self.thinnest = thinnest;
@@ -1262,6 +1357,24 @@ impl Explorer {
         })
     }
 
+    /// What can go in the whole analysis: the second line of the key "Can go".
+    pub fn can_go_in_all(&self) -> u64 {
+        let tree = self.tree();
+        let caches: Vec<NodeId> = self.caches_that_can_go().map(|cache| cache.node).collect();
+        let inside = |node: NodeId| {
+            caches
+                .iter()
+                .any(|cache| *cache == node || tree.ancestors(node).any(|above| above == *cache))
+        };
+        let advice = self.report.advice.iter().map(|advice| advice.node);
+        let advice: Vec<NodeId> = advice.filter(|node| !inside(*node)).collect();
+        caches
+            .iter()
+            .chain(&advice)
+            .map(|node| tree.node(*node).size)
+            .sum()
+    }
+
     /// The parts of the circle that hold what can go, and those that are made of it.
     pub fn what_can_go(&self) -> CanGo {
         let below = self.caches_below;
@@ -1394,16 +1507,19 @@ pub struct CanGo {
 }
 
 impl CanGo {
+    /// Whether this part can go as a whole.
+    pub fn holds(&self, node: NodeId) -> bool {
+        self.nodes.contains(&node)
+    }
+
+    /// How much of it is in this folder.
+    pub fn in_folder(&self, node: NodeId) -> u64 {
+        self.sizes.get(&node).copied().unwrap_or(0)
+    }
+
     /// Whether some of it is in this part, or around it.
     pub fn is_about(&self, tree: &Tree, node: NodeId) -> bool {
         self.sizes.contains_key(&node) || self.is_inside(tree, node)
-    }
-
-    /// Whether the part is made of it, or nearly: not when it holds much more.
-    pub fn is_most_of(&self, tree: &Tree, node: NodeId) -> bool {
-        let part = self.sizes.get(&node).copied().unwrap_or(0);
-        self.is_inside(tree, node)
-            || part > 0 && u128::from(part) * 10 >= u128::from(tree.node(node).size) * 9
     }
 
     fn is_inside(&self, tree: &Tree, node: NodeId) -> bool {

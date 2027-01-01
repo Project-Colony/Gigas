@@ -1,16 +1,20 @@
 //! The colours and the sizes of one frame, worked out from the active palette,
 //! the text size and the size of the window.
 
-use colony_ui::theme::{
-    ColorExt, active_palette, contrast_on, contrast_ratio, effective_accent, is_high_contrast,
-};
+use super::tones::Tones;
+use colony_ui::theme::{ColorExt, active_palette, contrast_on, contrast_ratio, is_high_contrast};
 use colony_ui::{Typography, is_dyslexia_font};
 use iced::{Color, Size};
 
-/// The window the sizes below are written for.
+/// The window of the tests, and the smallest that the old sizes were written for.
 pub const DRAWN_FOR: Size = Size::new(1160.0, 560.0);
-/// How much a larger window enlarges the texts. The circle has no limit.
-const LARGEST_TEXT: f32 = 1.5;
+/// The window the program opens with: a quarter of a wide monitor, the short form
+/// of the design.
+pub const OPENS_AT: Size = Size::new(1270.0, 700.0);
+/// The window of the mock-up, where the texts are 1.25 times their size.
+pub const DESIGN: Size = Size::new(2540.0, 1400.0);
+/// How much a larger window enlarges the texts.
+const LARGEST_TEXT: f32 = 1.25;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Look {
@@ -42,33 +46,30 @@ pub struct Look {
     pub grown: Color,
     pub grown_light: Color,
     pub error: Color,
+    /// The ten colours of the cadran and what comes from them.
+    pub tones: Tones,
 }
 
 impl Look {
     pub fn current(window: Size) -> Self {
         let palette = active_palette();
-        let ground = palette.bg_primary;
-        let light = ground.is_light();
+        let tones = Tones::current();
+        let ground = tones.ground;
+        let light = !tones.dark;
         let strong = is_high_contrast();
-        let zoom = (window.width / DRAWN_FOR.width)
-            .min(window.height / DRAWN_FOR.height)
-            .max(1.0);
+        // The rule of the mock-up: 1.25 in its window, never less than 1.
+        let zoom = ((window.width / DESIGN.width).min(window.height / DESIGN.height)
+            * LARGEST_TEXT)
+            .clamp(1.0, LARGEST_TEXT);
         let mut typo = typography();
         let is_large = typo.scale > 1.3 || is_dyslexia_font() || window.width < 500.0;
-        typo.scale *= zoom.min(LARGEST_TEXT);
+        typo.scale *= zoom;
 
-        let end = if light { Color::BLACK } else { Color::WHITE };
-        let heading = mix(palette.text_primary, end, 0.75);
+        let heading = tones.ink;
         let floor = |normal: f32, high: f32| if strong { high } else { normal };
-        let accent = effective_accent();
-        // Between the warning and the error of the theme: orange in all of
-        // them, and at full strength on a dark ground.
-        let orange = mix(palette.warning, palette.error, 0.3);
-        let (grown, lighter) = if light {
-            (orange, orange)
-        } else {
-            (vivid(orange), vivid(palette.warning))
-        };
+        let accent = tones.accent;
+        let grown = tones.growth;
+        let lighter = if light { grown } else { vivid(palette.warning) };
         let tint = if far_apart(accent, grown) {
             accent
         } else {
@@ -82,14 +83,10 @@ impl Look {
             strong,
             detail_lines: if is_large { 2 } else { 1 },
             ground,
-            surface: palette.bg_card,
-            line: if strong {
-                palette.text_muted
-            } else {
-                palette.border_subtle
-            },
+            surface: tones.surface,
+            line: tones.line,
             heading,
-            muted: readable(palette.text_muted, ground, heading, floor(4.5, 7.0)),
+            muted: tones.soft,
             faint: readable(palette.text_dim, ground, heading, floor(4.5, 7.0)),
             disabled: readable(palette.text_dim, ground, heading, floor(3.0, 4.5)),
             accent,
@@ -97,6 +94,7 @@ impl Look {
             grown,
             grown_light: mix(lighter, Color::WHITE, if light { 0.35 } else { 0.15 }),
             error: palette.error,
+            tones,
         }
     }
 

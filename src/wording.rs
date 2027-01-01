@@ -239,8 +239,9 @@ pub fn ago(at: i64, now: i64) -> String {
         0 => t("today").to_string(),
         1 => t("yesterday").to_string(),
         days @ 2..61 => count("days_ago", days.unsigned_abs()),
-        days @ 61..730 => count("months_ago", days.unsigned_abs() / 30),
-        days => count("years_ago", days.unsigned_abs() / 365),
+        // 24 months are said as 2 years.
+        days @ 61..720 => count("months_ago", days.unsigned_abs() / 30),
+        days => count("years_ago", (days.unsigned_abs() / 365).max(2)),
     }
 }
 
@@ -349,6 +350,8 @@ mod tests {
             assert_eq!(ago(now - 9 * DAY, now), "il y a 9 jours");
             assert_eq!(ago(now - 90 * DAY, now), "il y a 3 mois");
             assert_eq!(ago(now - 900 * DAY, now), "il y a 2 ans");
+            assert_eq!(ago(now - 719 * DAY, now), "il y a 23 mois");
+            assert_eq!(ago(now - 725 * DAY, now), "il y a 2 ans");
             assert_eq!(within(now - 21 * DAY, now), "en trois semaines");
             assert_eq!(within(now - DAY, now), "en 24 heures");
             assert_eq!(within(now - 3600, now), "en 60 minutes");

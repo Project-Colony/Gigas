@@ -4,8 +4,15 @@
 use super::explorer::{Explorer, Stage};
 use super::{App, Message, Screen, Side};
 use crate::engine::disks::Disk;
+use crate::engine::scan::Request;
+use crate::i18n::t_with;
+use crate::ui::focus;
+use crate::wording;
 use iced::Task;
 use std::path::{Path, PathBuf};
+
+/// The field of the path at the top, while it is written in.
+pub const PATH_FIELD: &str = "path";
 
 /// A place that the user can come back to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +45,15 @@ impl Views {
         self.back.push(view);
         if self.back.len() > MOST {
             self.back.remove(0);
+        }
+    }
+
+    /// Whether there is somewhere to go back, or forward.
+    pub fn can_walk(&self, forward: bool) -> bool {
+        if forward {
+            !self.ahead.is_empty()
+        } else {
+            !self.back.is_empty()
         }
     }
 
@@ -138,6 +154,11 @@ impl App {
     }
 
     /// The analysis on screen, or the one below the disks.
+    /// Whether Back, or Forward, leads somewhere.
+    pub fn can_walk(&self, forward: bool) -> bool {
+        self.views.can_walk(forward)
+    }
+
     pub fn analysis_at_hand(&self) -> Option<&Explorer> {
         match &self.screen {
             Screen::Ready(explorer) => Some(explorer),
@@ -182,6 +203,11 @@ impl App {
         let root = &explorer.report().request.root;
         let disk = disk_of(self.disks.as_deref()?, root)?;
         (disk.root != *root && disk.space.is_some()).then_some(disk)
+    }
+
+    /// The disk that holds `path`.
+    pub fn disk_holding(&self, path: &Path) -> Option<&Disk> {
+        disk_of(self.disks.as_deref()?, path)
     }
 
     /// The disk on screen, above the analysis.
@@ -244,4 +270,58 @@ fn disk_of<'a>(disks: &'a [Disk], path: &Path) -> Option<&'a Disk> {
     };
     let around = disks.iter().filter(|disk| nearest(disk).is_some());
     around.max_by_key(nearest)
+}
+
+impl App {
+    /// Ctrl+L: the path at the top becomes a field, with the folder on screen in it.
+    pub(super) fn edit_path(&mut self) -> Task<Message> {
+        if self.is_asking() || self.preferences_open {
+            return Task::none();
+        }
+        let path = match &self.screen {
+            Screen::Ready(explorer) => explorer.tree().path(explorer.folder()),
+            Screen::Failed { request, .. } => request.root.clone(),
+            Screen::Reading(reading) => reading.request.root.clone(),
+            Screen::Start => self
+                .places
+                .as_ref()
+                .map(|places| places.home.clone())
+                .unwrap_or_default(),
+        };
+        self.path_typed = Some(wording::visible(&path));
+        focus::on(PATH_FIELD)
+    }
+
+    /// Enter in the field of the path: that folder when the analysis holds it, else
+    /// an analysis of it, as `gigas FOLDER` does.
+    pub(super) fn go_to_path(&mut self) -> Task<Message> {
+        let Some(typed) = self.path_typed.take() else {
+            return Task::none();
+        };
+        let typed = typed.trim().to_string();
+        if typed.is_empty() {
+            return Task::none();
+        }
+        let home = self.places.as_ref().map(|places| places.home.clone());
+        let path = match (typed.strip_prefix('~'), home) {
+            (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+                home.join(rest.trim_start_matches(['/', '\\']))
+            }
+            _ => PathBuf::from(&typed),
+        };
+        if let Screen::Ready(explorer) = &self.screen
+            && let Some(node) = explorer.tree().find(&path)
+        {
+            if explorer.tree().node(node).is_folder() {
+                self.explore(|explorer| explorer.visit(node));
+                return self.follow_table();
+            }
+            return self.act(Message::GoTo(node));
+        }
+        if path.is_absolute() && path.is_dir() {
+            return self.act(Message::Analyse(Request::folder(path)));
+        }
+        self.fail(t_with("path_not_found", &[("path", &typed)]));
+        Task::none()
+    }
 }

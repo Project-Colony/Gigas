@@ -1,18 +1,20 @@
-//! The name that the user looks for: written in the centre of the circle, or above
-//! the list, with how many there are and what they take together.
+//! The name that the user looks for, written in the bar at the top: how many there are
+//! and what they take together, in the centre of the circle or above the list.
 
-use crate::app::explorer::{Explorer, Step};
-use crate::app::finder::{FIELD, Finder};
-use crate::app::{App, Message};
+use crate::app::explorer::{Explorer, Stage};
+use crate::app::finder::Finder;
+use crate::app::{App, Message, SIDE};
 use crate::i18n::{t, t_with};
-use crate::ui::circle::Centre;
-use crate::ui::controls::{field, link, words};
-use crate::ui::look::mix;
-use crate::ui::{Look, Plan, ring};
+use crate::screens::page::{self, Type};
+use crate::screens::short_path;
+use crate::ui::Look;
+use crate::ui::controls::{link, one_line, words};
+use crate::ui::dial::Centre;
+use crate::ui::rows::{Heights, Rows};
 use crate::wording;
 use iced::alignment::Vertical;
-use iced::widget::{column, container, pin, row, space, text_input};
-use iced::{Element, Length, border};
+use iced::widget::{column, container, row, space};
+use iced::{Element, Length};
 
 /// The centre of the circle meanwhile. The name is written over its first line.
 pub fn centre(finder: &Finder) -> Centre {
@@ -32,55 +34,14 @@ pub fn centre(finder: &Finder) -> Centre {
         size,
         note,
         hint: hint.to_string(),
+        ..Centre::default()
     }
 }
 
-/// The field, over the first line of the centre. The circle is drawn below it.
-pub fn in_the_centre<'a>(finder: &'a Finder, look: &Look, plan: &Plan) -> Element<'a, Message> {
-    let unit = plan.unit;
-    let radius = ring::CENTRE * unit;
-    let scale = look.typo.scale.min(unit * 1.3);
-    let height = 28.0 * scale;
-    // Where the name of the folder is, a little lower than in the design.
-    let down = 45.0 * scale;
-    let half = (radius * radius - (down + height / 2.0).powi(2))
-        .max(0.0)
-        .sqrt();
-    let width = (2.0 * half - 6.0 * unit).max(80.0 * unit);
-    let look = *look;
-    let field = text_input(t("find_name"), &finder.typed)
-        .id(FIELD)
-        .on_input(Message::TypeToFind)
-        .on_submit(Message::FindNext(Step::Next))
-        .size((13.0 * scale).round())
-        .font(look.typo.regular)
-        .align_x(iced::alignment::Horizontal::Center)
-        .padding([4.0 * scale, 6.0 * scale])
-        .style(move |_theme, status| {
-            let is_focused = matches!(status, text_input::Status::Focused { .. });
-            text_input::Style {
-                background: mix(look.surface, look.accent, 0.1).into(),
-                border: border::rounded(7.0 * scale)
-                    .color(if is_focused { look.accent } else { look.line })
-                    .width(if is_focused { 1.5 } else { 1.0 }),
-                icon: look.muted,
-                placeholder: look.on_card(look.faint),
-                value: look.on(look.surface),
-                selection: mix(look.surface, look.accent, 0.4),
-            }
-        });
-    let field = container(field).width(width).center_y(height);
-    pin(field)
-        .x(plan.circle.x - width / 2.0)
-        .y(plan.circle.y - down - height / 2.0)
-        .into()
-}
-
-/// Above the list, in the place of the name of the folder.
+/// Above the list, in the place of the name of the folder: what was found. The name
+/// is written in the field of the bar at the top.
 pub fn above_the_list<'a>(finder: &'a Finder, look: &Look) -> Element<'a, Message> {
-    let field = field(look, t("find_name"), &finder.typed, Message::TypeToFind)
-        .id(FIELD)
-        .on_submit(Message::FindNext(Step::Next));
+    let typed = wording::visible(finder.typed.trim());
     let told = match &finder.found {
         _ if finder.is_empty() => String::new(),
         None => "…".to_string(),
@@ -93,8 +54,8 @@ pub fn above_the_list<'a>(finder: &'a Finder, look: &Look) -> Element<'a, Messag
         }
     };
     row![
-        container(field).width(Length::FillPortion(3)),
-        words(look, told, 12.0, look.muted).width(Length::FillPortion(2)),
+        words(look, typed, 13.0, look.heading).width(Length::FillPortion(2)),
+        words(look, told, 12.0, look.muted).width(Length::FillPortion(3)),
         link(look, t("close"), Some(Message::CloseFinder)),
     ]
     .spacing(look.px(12.0))
@@ -102,9 +63,122 @@ pub fn above_the_list<'a>(finder: &'a Finder, look: &Look) -> Element<'a, Messag
     .into()
 }
 
+/// In the circle, what has the name: a list on the page, each line going to its part.
+pub fn results<'a>(
+    app: &'a App,
+    explorer: &'a Explorer,
+    look: &Look,
+    kind: &Type,
+    width: f32,
+) -> Option<Element<'a, Message>> {
+    let finder = app.finder.as_ref()?;
+    let found = finder.found.as_ref()?;
+    if found.nodes.is_empty() || explorer.stage != Stage::Circle {
+        return None;
+    }
+    let look = *look;
+    let kind = *kind;
+    let tree = explorer.tree();
+    let typed = wording::visible(finder.typed.trim());
+    let close = page::small_button(
+        &look,
+        &kind,
+        Some("cross"),
+        t("close"),
+        Some(Message::CloseFinder),
+    );
+    let head = row![
+        container(page::said(
+            &look,
+            kind.head,
+            t_with("found_for", &[("name", &typed)]),
+            true
+        ))
+        .width(Length::Fill),
+        close,
+    ]
+    .align_y(Vertical::Center)
+    .width(width);
+    let count = wording::count("found", found.nodes.len() as u64);
+    let size = wording::size(found.size);
+    let height = look.px(kind.item.2).round();
+    let nodes = &found.nodes;
+    let rows = Rows {
+        id: SIDE,
+        heights: Heights::Same(nodes.len(), height),
+        offset: app.side_offset,
+        view: app.window.height,
+        has_head: false,
+    };
+    let chosen = explorer.chosen();
+    let (name_size, detail_size, _) = kind.item;
+    let list = rows.view(
+        &look,
+        |index| {
+            let node = nodes[index];
+            let path = tree.path(node);
+            let place = path
+                .parent()
+                .map_or_else(String::new, |parent| short_path(app, parent));
+            let room = width - look.px(120.0);
+            let content = row![
+                column![
+                    one_line(
+                        &look,
+                        &explorer.name_of(node),
+                        name_size,
+                        look.tones.ink,
+                        room,
+                        true
+                    ),
+                    one_line(&look, &place, detail_size, look.tones.soft, room, false),
+                ]
+                .spacing(look.px(2.0))
+                .width(Length::Fill),
+                words(
+                    &look,
+                    wording::size(tree.node(node).size),
+                    name_size,
+                    look.tones.ink
+                )
+                .font(look.typo.bold),
+                space().width(look.px(10.0)),
+            ]
+            .align_y(Vertical::Center);
+            let content = column![page::rule(&look), container(content).center_y(Length::Fill)];
+            let is_chosen = chosen == Some(node);
+            page::line(
+                &look,
+                content,
+                height,
+                is_chosen,
+                false,
+                0.0,
+                Message::GoTo(node),
+            )
+            .into()
+        },
+        Message::SideScrolled,
+    );
+    Some(
+        column![
+            head,
+            space().height(look.px(kind.title * 0.2)),
+            page::title_line(&look, &kind, &count, Some(&size), width),
+            space().height(look.px(10.0)),
+            list,
+        ]
+        .into(),
+    )
+}
+
 /// In the place of the explanation, before a name is written and when nothing has it:
 /// how to write one, and what is never found.
-pub fn instead<'a>(app: &App, look: &Look) -> Option<Element<'a, Message>> {
+pub fn instead<'a>(
+    app: &App,
+    look: &Look,
+    kind: &crate::screens::page::Type,
+) -> Option<Element<'a, Message>> {
     let finder = app.finder.as_ref()?;
     let (title, text) = if finder.is_empty() {
         (t("find"), t("find_how").to_string())
@@ -118,10 +192,9 @@ pub fn instead<'a>(app: &App, look: &Look) -> Option<Element<'a, Message>> {
         (t("found_nothing_title"), text)
     };
     let content = column![
-        crate::ui::controls::bold(look, title, 26.0, look.heading),
-        words(look, text, 15.0, look.muted)
-            .line_height(iced::widget::text::LineHeight::Relative(1.5)),
-        words(look, t("find_limit"), 12.0, look.faint),
+        crate::screens::page::heading(look, kind, title),
+        crate::screens::page::said(look, kind.body, text, true),
+        crate::screens::page::said(look, kind.note, t("find_limit"), true),
         space().height(look.px(4.0)),
     ]
     .spacing(look.px(10.0));

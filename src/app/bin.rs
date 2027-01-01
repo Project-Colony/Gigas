@@ -665,7 +665,7 @@ impl App {
     }
 
     /// Whether the question before a move, or its result, is on screen.
-    pub(super) fn is_asking(&self) -> bool {
+    pub fn is_asking(&self) -> bool {
         matches!(self.side, Side::Basket(_))
     }
 

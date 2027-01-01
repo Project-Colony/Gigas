@@ -2,8 +2,9 @@
 //! it found, and the files of one group. In the circle, a line ties the parts that hold
 //! the same file.
 
-use super::{list_line, short_path, side_line_height, side_title};
-use crate::app::copies::{Ask, Copies, Page, Place, Results, Searching, Sharing};
+use super::page::{self, Command, Foot, Type};
+use super::short_path;
+use crate::app::copies::{Ask, Copies, Page, Place, Results, Searching};
 use crate::app::explorer::Explorer;
 use crate::app::{App, Message, SIDE};
 use crate::engine::copies::search::Step;
@@ -11,15 +12,12 @@ use crate::engine::copies::share::{IS_KNOWN, Trouble};
 use crate::engine::copies::{Group, Stays, Twin};
 use crate::engine::tree::NodeId;
 use crate::i18n::{t, t_with};
-use crate::ui::Look;
-use crate::ui::circle::{Centre, Tie};
-use crate::ui::controls::{
-    self, Tick, choice, detail, link, links, lock, one_line, outline, pill, tick, waits,
-    whole_detail, words,
-};
-use crate::ui::fit::{fit_in, measure};
+use crate::ui::controls::{self, Tick, lock, one_line, tick_sized, waits, whole_detail, words};
+use crate::ui::dial::{Centre, Tie};
+use crate::ui::fit::{fit, fit_in};
 use crate::ui::ring::Slice;
 use crate::ui::rows::{Heights, Rows};
+use crate::ui::{Look, icons};
 use crate::wording;
 use iced::alignment::Vertical;
 use iced::keyboard::key::Named;
@@ -57,28 +55,45 @@ pub fn link_text(explorer: &Explorer) -> String {
 /// The height of the lines of the list on screen.
 pub fn heights(app: &App, explorer: &Explorer) -> Heights {
     let look = Look::current(app.window);
+    let kind = super::page_type(app, &look);
     let count = app.copy_lines(explorer);
     match explorer.copies.page() {
-        Page::Folders | Page::Searching(_) => Heights::Same(count, side_line_height(&look)),
-        Page::Groups(_) => Heights::Same(count, group_height(&look)),
+        Page::Folders | Page::Searching(_) => Heights::Same(count, place_height(&look, &kind)),
+        Page::Groups(_) => Heights::Same(count, group_height(&look, &kind)),
         Page::Group(results, group) => {
             let twins = 0..count;
-            let heights = twins.map(|index| twin_height(app, results, group, index, &look));
+            let heights = twins.map(|index| twin_height(app, results, group, index, &look, &kind));
             Heights::Each(heights.collect())
         }
     }
 }
 
-/// A name, and the two places of a pair.
-fn group_height(look: &Look) -> f32 {
-    look.px(33.0 + 2.0 * 15.0).round()
+/// A folder to look in: its name and its place.
+fn place_height(look: &Look, kind: &Type) -> f32 {
+    look.px(kind.item.2).round()
+}
+
+/// A name, the file to keep and the copy in too much (copies.png: 166).
+fn group_height(look: &Look, kind: &Type) -> f32 {
+    let (name, place, _) = kind.item;
+    look.px(34.0 + name * 1.05 * 1.3 + 2.0 * (place * 1.06 * 1.3 + 12.0))
+        .round()
 }
 
 /// A path, its date, and what there is to know about it.
-fn twin_height(app: &App, results: &Results, group: &Group, index: usize, look: &Look) -> f32 {
+fn twin_height(
+    app: &App,
+    results: &Results,
+    group: &Group,
+    index: usize,
+    look: &Look,
+    kind: &Type,
+) -> f32 {
     let details = 1 + u8::from(known(app, results, group, index).is_some());
-    let line = 15.0 * f32::from(look.detail_lines);
-    look.px(33.0 + line * f32::from(details)).round()
+    let (name, place, _) = kind.item;
+    let line = place * 1.3 * f32::from(look.detail_lines) + 4.0;
+    look.px(28.0 + name * 1.3 + line * f32::from(details))
+        .round()
 }
 
 /// What the keys do on a line of the list.
@@ -115,16 +130,26 @@ pub fn view<'a>(
     app: &'a App,
     explorer: &'a Explorer,
     look: &Look,
+    kind: &Type,
     size: Size,
     line: usize,
-) -> Element<'a, Message> {
+) -> (Element<'a, Message>, Foot) {
     let copies = &explorer.copies;
-    match copies.page() {
-        Page::Folders => folders(app, explorer, look, size, line),
-        Page::Searching(search) => searching(copies, search, look, size.width),
-        Page::Groups(results) => groups(app, explorer, results, look, size, line),
-        Page::Group(results, group) => one_group(app, results, group, look, size, line),
+    let (content, mut foot) = match copies.page() {
+        Page::Folders => folders(app, explorer, look, kind, size, line),
+        Page::Searching(search) => searching(copies, search, look, kind, size.width),
+        Page::Groups(results) => groups(app, explorer, results, look, kind, size, line),
+        Page::Group(results, group) => one_group(app, results, group, look, kind, size, line),
+    };
+    // The way to what waits next to the bin.
+    let count = app.waiting.items().len() as u64;
+    if count > 0
+        && let Some(row) = foot.rows.last_mut()
+    {
+        let text = wording::count("waiting", count);
+        row.push(Command::second(text, Some("later"), Message::ShowBin));
     }
+    (content, foot)
 }
 
 /// Whether the list would lose its place to the sentences around it. They come after its
@@ -167,11 +192,13 @@ fn folders<'a>(
     app: &'a App,
     explorer: &'a Explorer,
     look: &Look,
+    kind: &Type,
     size: Size,
     line: usize,
-) -> Element<'a, Message> {
+) -> (Element<'a, Message>, Foot) {
     let copies = &explorer.copies;
     let look = *look;
+    let kind = *kind;
     let width = size.width;
     let is_low = is_low(&look, size);
     let places = app.places_to_search(explorer);
@@ -182,18 +209,28 @@ fn folders<'a>(
         .map(|node| tree.node(node).size)
         .sum();
     let count = copies.folders.len() as u64;
-    let how = || words(&look, t("copies_how"), 13.0, look.muted);
-    let limits = || words(&look, t("copies_not_there"), 12.0, look.faint);
-    let after = is_low.then(|| after_the_list(&look, [how().into(), limits().into()]));
-    let line_of =
-        move |index: usize| place(app, explorer, &look, &places[index], width, index, line);
+    let how = || page::said(&look, kind.body, t("copies_how"), true);
+    let limits = || page::said(&look, kind.note, t("copies_not_there"), true);
+    let after = is_low.then(|| after_the_list(&look, [how(), limits()]));
+    let line_of = move |index: usize| {
+        place(
+            app,
+            explorer,
+            &look,
+            &kind,
+            &places[index],
+            width,
+            index,
+            line,
+        )
+    };
     let list = rows(app, explorer, &look, line_of, after);
     let minima = Copies::MINIMA.map(|minimum| {
         let text = t_with("at_least", &[("size", &wording::size(minimum))]);
         let message = ask(Ask::Minimum(minimum));
-        choice(&look, &text, copies.minimum == minimum, message).into()
+        page::chip(&look, &kind, &text, copies.minimum == minimum, message)
     });
-    let minima = Row::with_children(minima).spacing(look.px(4.0)).wrap();
+    let minima = Row::with_children(minima).spacing(look.px(8.0)).wrap();
     let told = if count == 0 {
         t("copies_no_folder").to_string()
     } else {
@@ -205,35 +242,45 @@ fn folders<'a>(
             ],
         )
     };
-    let search = pill(
-        &look,
+    let mut commands = vec![Command::main(
         t("copies_search"),
+        Some("search"),
         (count > 0).then(|| ask(Ask::Search)),
-    );
-    let foot = row![
-        words(&look, told, 13.0, look.heading).width(Length::Fill),
-        search
+    )];
+    if copies.results().is_some() {
+        commands.push(Command::second(
+            t("copies_back"),
+            Some("undo"),
+            ask(Ask::BackToResults),
+        ));
+    }
+    let content = column![
+        page::closing(&look, &kind, t("copies_where"), width),
+        space().height(look.px(kind.title * 0.2)),
+        page::title_line(&look, &kind, t("copies_title"), None, width),
+        space().height(look.px(6.0)),
     ]
-    .spacing(look.px(12.0))
-    .align_y(Vertical::Center);
-    let back = copies
-        .results()
-        .map(|_| link(&look, t("copies_back"), Some(ask(Ask::BackToResults))));
-    column![side_title(&look, t("copies_title"), width)]
-        .push((!is_low).then(how))
-        .push(list)
-        .push(minima)
-        .push(foot)
-        .push((!is_low).then(limits))
-        .push(back)
-        .spacing(look.px(10.0))
-        .into()
+    .push((!is_low).then(how))
+    .push(space().height(look.px(8.0)))
+    .push(list)
+    .push(space().height(look.px(10.0)))
+    .push(minima)
+    .push(space().height(look.px(8.0)))
+    .push((!is_low).then(limits));
+    let foot = Foot {
+        title: Some(told),
+        sentence: None,
+        rows: vec![commands],
+    };
+    (content.into(), foot)
 }
 
+#[expect(clippy::too_many_arguments, reason = "the parts of one row")]
 fn place<'a>(
     app: &App,
     explorer: &Explorer,
     look: &Look,
+    kind: &Type,
     place: &Place,
     width: f32,
     index: usize,
@@ -241,26 +288,35 @@ fn place<'a>(
 ) -> Element<'a, Message> {
     let tree = explorer.tree();
     let copies = &explorer.copies;
+    let (name_size, detail_size, _) = kind.item;
     let size = words(
         look,
         wording::size(tree.node(place.node).size),
-        13.0,
-        look.heading,
-    );
-    let room = width - look.px(32.0 + 26.0);
+        name_size,
+        look.tones.ink,
+    )
+    .font(look.typo.bold);
+    let room = width - look.px(name_size * 1.5 + 30.0);
     let is_chosen = copies.looks_in(&place.path);
     let is_own = copies.folders.contains(&place.path);
     let closed = explorer.closed_to_search(place.node);
+    let box_size = name_size * 1.5;
     let (sign, message): (Element<'a, Message>, _) = if closed.is_some() {
         (lock(look), Message::SideLine(index))
     } else if is_chosen && !is_own {
         // It goes with the folder around it.
         let message = Message::SideLine(index);
-        (tick(look, Tick::Yes, message.clone()).into(), message)
+        (
+            tick_sized(look, Tick::Yes, box_size, message.clone()).into(),
+            message,
+        )
     } else {
         let message = ask(Ask::Folder(place.path.clone()));
         let state = if is_chosen { Tick::Yes } else { Tick::No };
-        (tick(look, state, message.clone()).into(), message)
+        (
+            tick_sized(look, state, box_size, message.clone()).into(),
+            message,
+        )
     };
     let path = short_path(app, &place.path);
     let about = match closed {
@@ -271,22 +327,31 @@ fn place<'a>(
     let name = explorer.name_of(place.node);
     let content = row![
         sign,
+        space().width(look.px(12.0)),
         column![
             row![
-                one_line(look, &name, 13.0, look.heading, room - look.px(90.0), true)
-                    .width(Length::Fill),
+                one_line(
+                    look,
+                    &name,
+                    name_size,
+                    look.tones.ink,
+                    room - look.px(100.0),
+                    true
+                )
+                .width(Length::Fill),
                 size,
             ]
             .spacing(look.px(10.0)),
-            detail(look, &about, room),
+            one_line(look, &about, detail_size, look.tones.soft, room, false),
         ]
-        .spacing(look.px(1.0))
+        .spacing(look.px(2.0))
         .width(Length::Fill),
-        space().width(look.px(14.0)),
+        space().width(look.px(10.0)),
     ]
     .align_y(Vertical::Center);
-    let height = side_line_height(look);
-    list_line(look, content, height, index == line, message).into()
+    let content = column![page::rule(look), container(content).center_y(Length::Fill)];
+    let height = place_height(look, kind);
+    page::line(look, content, height, index == line, false, 0.0, message).into()
 }
 
 /// How much of the reading is done, once it is known how much there is.
@@ -308,8 +373,9 @@ fn searching<'a>(
     copies: &Copies,
     search: &Searching,
     look: &Look,
+    kind: &Type,
     width: f32,
-) -> Element<'a, Message> {
+) -> (Element<'a, Message>, Foot) {
     let progress = search.progress;
     let count = |value| wording::number(value);
     let (step, told) = match progress.step {
@@ -341,19 +407,25 @@ fn searching<'a>(
     let folders = wording::count("folders", copies.folders.len() as u64);
     let minimum = wording::size(copies.minimum);
     let about = t_with("copies_among", &[("folders", &folders), ("size", &minimum)]);
-    column![
-        side_title(look, t("copies_title"), width),
-        words(look, about, 13.0, look.muted),
-        space().height(look.px(14.0)),
-        words(look, step, 16.0, look.heading),
-        bar(look, part_done(search).unwrap_or(0.0)),
-        words(look, told, 13.0, look.muted),
+    let content = column![
+        page::closing(look, kind, &about, width),
+        space().height(look.px(kind.title * 0.2)),
+        page::title_line(look, kind, t("copies_title"), None, width),
+        space().height(look.px(18.0)),
+        page::heading(look, kind, step),
         space().height(look.px(10.0)),
-        outline(look, t("stop"), Some(ask(Ask::StopSearch))),
-        words(look, t("copies_goes_on"), 12.0, look.faint),
-    ]
-    .spacing(look.px(10.0))
-    .into()
+        bar(look, part_done(search).unwrap_or(0.0)),
+        space().height(look.px(8.0)),
+        page::said(look, kind.body, told, true),
+        space().height(look.px(14.0)),
+        page::said(look, kind.note, t("copies_goes_on"), true),
+    ];
+    let foot = Foot::of(vec![Command::second(
+        t("stop"),
+        Some("cross"),
+        ask(Ask::StopSearch),
+    )]);
+    (content.into(), foot)
 }
 
 /// How far something is.
@@ -381,7 +453,7 @@ pub(super) fn bar<'a>(look: &Look, part: f32) -> Element<'a, Message> {
     }
     Canvas::new(Bar { look: *look, part })
         .width(Length::Fill)
-        .height(look.px(6.0))
+        .height(look.px(8.0))
         .into()
 }
 
@@ -391,19 +463,26 @@ fn groups<'a>(
     explorer: &'a Explorer,
     results: &'a Results,
     look: &Look,
+    kind: &Type,
     size: Size,
     line: usize,
-) -> Element<'a, Message> {
+) -> (Element<'a, Message>, Foot) {
     let look = *look;
+    let kind = *kind;
     let width = size.width;
     let is_low = is_low(&look, size);
     let found = &results.found;
     let compared = wording::count("files_compared", found.files);
-    let again = link(
-        &look,
-        t("copies_again"),
-        results.sharing.is_none().then(|| ask(Ask::ChooseAgain)),
-    );
+    let compared = compared.trim_end_matches('.');
+    let place = match explorer.copies.folders.as_slice() {
+        [] => super::in_place(app, &explorer.report().request.root),
+        [only] => super::in_place(app, only),
+        several => {
+            let count = wording::count("folders", several.len() as u64);
+            t_with("in_folder", &[("folder", &count)])
+        }
+    };
+    let head = page::closing(&look, &kind, &format!("{place}, {compared}"), width);
     let mut notes = Vec::new();
     if found.is_partial {
         notes.push(t("copies_partial").to_string());
@@ -411,65 +490,103 @@ fn groups<'a>(
     if found.unreadable > 0 {
         notes.push(wording::count("copies_unreadable", found.unreadable));
     }
-    let notes =
-        (!notes.is_empty()).then(|| words(&look, notes.join(" "), 12.0, look.text_in(look.grown)));
+    let notes = (!notes.is_empty())
+        .then(|| words(&look, notes.join(" "), kind.note, look.tones.grown_text));
+    let again = Command {
+        label: t("copies_elsewhere").to_string(),
+        icon: Some("search"),
+        message: results.sharing.is_none().then(|| ask(Ask::ChooseAgain)),
+        main: false,
+    };
     if found.groups.is_empty() {
         let minimum = wording::size(explorer.copies.minimum);
         let nothing = t_with("copies_nothing", &[("size", &minimum)]);
-        return column![
-            side_title(&look, t("copies_none"), width),
-            words(&look, format!("{nothing} {compared}"), 13.0, look.muted),
+        let content = column![
+            head,
+            space().height(look.px(kind.title * 0.2)),
+            page::title_line(&look, &kind, t("copies_none"), None, width),
+            space().height(look.px(6.0)),
+            page::said(&look, kind.body, nothing, true),
         ]
-        .push(notes)
-        .push(again)
-        .spacing(look.px(10.0))
-        .into();
+        .push(notes);
+        return (content.into(), Foot::of(vec![again]));
     }
     let total = wording::size(results.weight.doubled);
-    let told = t_with("copies_take", &[("size", &total)]);
-    let about = || words(&look, about_sharing(app, results), 12.0, look.muted);
-    let told = || words(&look, format!("{told} {compared}"), 13.0, look.muted);
-    let after = is_low.then(|| after_the_list(&look, [told().into(), about().into()]));
+    let about = || page::said(&look, kind.body, about_sharing(app, results), true);
+    let after = is_low.then(|| after_the_list(&look, [about()]));
     let line_of = move |index: usize| {
         let group = &found.groups[index];
-        group_line(app, results, group, &look, width, index == line)
+        group_line(app, results, group, &look, &kind, width, index == line)
     };
     let list = rows(app, explorer, &look, line_of, after);
-    let title = wording::count("copies_groups", found.groups.len() as u64);
-    column![side_title(&look, &title, width)]
-        .push((!is_low).then(told))
-        .push(notes)
-        .push(list)
-        .push(main_of_groups(results, &look))
-        .push((!is_low).then(about))
-        .push(ways_of_groups(app, results, &look, again.into()))
-        .spacing(look.px(10.0))
-        .into()
+    let content = column![
+        head,
+        space().height(look.px(kind.title * 0.2)),
+        page::title_line(&look, &kind, t("copies_title"), Some(&total), width),
+        space().height(look.px(6.0)),
+        page::said(&look, kind.body, t("copies_what_total"), true),
+    ]
+    .push(notes)
+    .push(space().height(look.px(10.0)))
+    .push(list)
+    .push((!is_low).then(|| column![page::rule(&look), space().height(look.px(14.0)), about()]));
+    (content.into(), foot_of_groups(results, again))
 }
 
-/// Sharing the space of the ticked groups, or how to go on where this cannot be done.
-fn main_of_groups<'a>(results: &Results, look: &Look) -> Element<'a, Message> {
+/// What is ticked, sharing the space of the ticked groups or setting their copies aside,
+/// then ticking all and looking elsewhere.
+fn foot_of_groups(results: &Results, again: Command) -> Foot {
     if let Some(sharing) = &results.sharing {
-        return progress_of(sharing, look);
-    }
-    if results.weight.to_share == 0 {
-        return words(look, t("copies_open_one"), 13.0, look.heading).into();
+        let told = t_with(
+            "share_at",
+            &[
+                ("done", &wording::size(sharing.done)),
+                ("total", &wording::size(sharing.total)),
+            ],
+        );
+        return Foot {
+            title: Some(told),
+            sentence: None,
+            rows: vec![vec![Command::second(
+                t("stop"),
+                Some("cross"),
+                ask(Ask::StopSharing),
+            )]],
+        };
     }
     let count = results.ticked.len();
-    let told = if count == 0 {
+    let title = if count == 0 {
         t("nothing_ticked").to_string()
     } else {
         let count = wording::count("ticked", count as u64);
         let size = wording::size(results.weight.ticked);
-        t_with("ticked_at_most", &[("count", &count), ("size", &size)])
+        t_with("ticked_total", &[("count", &count), ("size", &size)])
     };
-    row![
-        words(look, told, 13.0, look.heading).width(Length::Fill),
-        pill(look, t("share"), (count > 0).then(|| ask(Ask::Share))),
-    ]
-    .spacing(look.px(12.0))
-    .align_y(Vertical::Center)
-    .into()
+    let sentence = (results.weight.to_share == 0).then(|| t("copies_open_one").to_string());
+    let ticked = count > 0;
+    let can_tick = results.weight.to_share > 0;
+    let tick_all = Command {
+        label: t("tick_all").to_string(),
+        icon: Some("tick"),
+        message: can_tick.then(|| ask(Ask::TickAllGroups)),
+        main: false,
+    };
+    Foot {
+        title: Some(title),
+        sentence,
+        rows: vec![
+            vec![
+                Command::main(t("share"), Some("share"), ticked.then(|| ask(Ask::Share))),
+                Command {
+                    label: t("set_aside").to_string(),
+                    icon: Some("later"),
+                    message: ticked.then(|| ask(Ask::SetTickedAside)),
+                    main: false,
+                },
+            ],
+            vec![tick_all, again],
+        ],
+    }
 }
 
 /// What sharing is, what it gave, or why it cannot be done.
@@ -485,55 +602,6 @@ fn about_sharing(app: &App, results: &Results) -> String {
     } else {
         why_not_shared(results.found.groups.iter())
     }
-}
-
-fn ways_of_groups<'a>(
-    app: &App,
-    results: &Results,
-    look: &Look,
-    again: Element<'a, Message>,
-) -> Element<'a, Message> {
-    let can_tick = results.sharing.is_none() && results.weight.to_share > 0;
-    let all = can_tick.then(|| {
-        let all = link(look, t("tick_all"), Some(ask(Ask::TickAllGroups)));
-        all.into()
-    });
-    links(
-        look,
-        all.into_iter()
-            .chain([again])
-            .chain(waiting_link(app, look)),
-    )
-}
-
-/// The way to what waits next to the bin.
-fn waiting_link<'a>(app: &App, look: &Look) -> Option<Element<'a, Message>> {
-    let count = app.waiting.items().len() as u64;
-    (count > 0).then(|| {
-        let text = wording::count("waiting", count);
-        let color = look.text_in(look.accent);
-        controls::link_in(look, text, color, Some(Message::ShowBin)).into()
-    })
-}
-
-fn progress_of<'a>(sharing: &Sharing, look: &Look) -> Element<'a, Message> {
-    let part = sharing.done as f32 / sharing.total.max(1) as f32;
-    let told = t_with(
-        "share_at",
-        &[
-            ("done", &wording::size(sharing.done)),
-            ("total", &wording::size(sharing.total)),
-        ],
-    );
-    row![
-        column![words(look, told, 13.0, look.heading), bar(look, part)]
-            .spacing(look.px(8.0))
-            .width(Length::Fill),
-        outline(look, t("stop"), Some(ask(Ask::StopSharing))),
-    ]
-    .spacing(look.px(14.0))
-    .align_y(Vertical::Center)
-    .into()
 }
 
 /// Why no group can share its space.
@@ -574,74 +642,114 @@ fn group_line<'a>(
     results: &Results,
     group: &Group,
     look: &Look,
+    kind: &Type,
     width: f32,
     is_pointed: bool,
 ) -> Element<'a, Message> {
+    let tones = look.tones;
+    let (name_size, place_size, _) = kind.item;
+    let (name_size, place_size) = (name_size * 1.05, place_size * 1.06);
     let number = group.number;
     let can_share = group.gain_of_sharing() > 0;
     let waiting = group.twins.iter();
     let waiting = waiting.filter(|twin| app.waiting.holding(&twin.path).is_some());
+    let is_ticked = results.ticked.contains(&number);
+    let box_size = kind.item.0 * 1.5;
     let sign: Element<'a, Message> = if waiting.count() > 0 {
         waits(look)
     } else if can_share && results.sharing.is_none() {
-        let is_ticked = results.ticked.contains(&number);
         let state = if is_ticked { Tick::Yes } else { Tick::No };
-        tick(look, state, ask(Ask::TickGroup(number))).into()
+        tick_sized(look, state, box_size, ask(Ask::TickGroup(number))).into()
     } else {
-        space().width(look.px(32.0)).into()
+        space().width(look.px(box_size + 8.0)).into()
     };
-    let room = width - look.px(32.0 + 26.0);
+    let room = width - look.px(box_size + 30.0);
     // What the files take for nothing, or that they do not.
     let (size, color) = if group.is_shared() {
-        (t("copies_shared").to_string(), look.muted)
+        (t("copies_shared").to_string(), tones.soft)
     } else {
-        (wording::size(group.doubled()), look.heading)
+        (wording::size(group.doubled()), tones.ink)
     };
     let mut twins = group.others();
     let first = folder_of(app, group.kept());
     let second = twins.next().map(|twin| folder_of(app, twin));
     let more = twins.count();
+    let role_room = look.px(120.0);
     let second = second.map(|second| {
         if more == 0 {
             return second;
         }
         let more = wording::count("and_more", more as u64);
-        let size = look.px(11.0).round();
-        fit_in(&second, look.typo.regular, size, room, 1, |second| {
-            format!("{second} {more}")
-        })
+        let size = look.px(place_size).round();
+        fit_in(
+            &second,
+            look.typo.medium,
+            size,
+            room - role_room,
+            1,
+            |second| format!("{second} {more}"),
+        )
     });
-    let place = |text: &str| one_line(look, text, 11.0, look.muted, room, false);
+    let icon = look.px(place_size * 1.15).round();
+    let place = |sign: &'static str, color, text: &str, role: &str| -> Element<'a, Message> {
+        row![
+            space().width(look.px(12.0)),
+            icons::view(sign, icon, look.px(1.5), color),
+            space().width(look.px(place_size * 0.5)),
+            one_line(
+                look,
+                text,
+                place_size,
+                tones.ink,
+                room - role_room - icon,
+                false
+            )
+            .font(look.typo.medium)
+            .width(Length::Fill),
+            words(look, role.to_string(), place_size * 0.94, tones.soft),
+        ]
+        .align_y(Vertical::Center)
+        .into()
+    };
+    let name_line = row![
+        one_line(
+            look,
+            &name_of(group),
+            name_size,
+            tones.ink,
+            room - look.px(110.0),
+            true
+        )
+        .width(Length::Fill),
+        words(look, size, name_size, color).font(look.typo.bold),
+    ]
+    .spacing(look.px(10.0));
+    let sign = container(sign).height(look.px(name_size * 1.3));
+    let texts = column![
+        name_line,
+        place("lock", tones.soft, &first, t("copies_to_keep")),
+    ]
+    .push(second.map(|second| place("same", tones.accent, &second, t("copies_extra"))))
+    .spacing(look.px(12.0))
+    .width(Length::Fill);
     let content = row![
         sign,
-        column![
-            row![
-                one_line(
-                    look,
-                    &name_of(group),
-                    13.0,
-                    look.heading,
-                    room - look.px(100.0),
-                    true
-                )
-                .width(Length::Fill),
-                words(look, size, 13.0, color),
-            ]
-            .spacing(look.px(10.0)),
-            place(&first),
-        ]
-        .push(second.map(|second| place(&second)))
-        .spacing(look.px(1.0))
-        .width(Length::Fill),
-        space().width(look.px(14.0)),
+        space().width(look.px(12.0)),
+        texts,
+        space().width(look.px(8.0))
     ]
-    .align_y(Vertical::Center);
+    .align_y(Vertical::Top);
+    let content = column![
+        page::rule(look),
+        container(content).padding(Padding::ZERO.top(look.px(16.0))),
+    ];
     let message = if is_pointed {
         ask(Ask::OpenGroup(number))
     } else {
         ask(Ask::Point(number))
     };
-    list_line(look, content, group_height(look), is_pointed, message).into()
+    let height = group_height(look, kind);
+    page::line(look, content, height, is_pointed, is_ticked, 0.0, message).into()
 }
 
 /// The files of a group: which one stays, and what to do with the others.
@@ -650,62 +758,54 @@ fn one_group<'a>(
     results: &'a Results,
     group: &'a Group,
     look: &Look,
+    kind: &Type,
     size: Size,
     line: usize,
-) -> Element<'a, Message> {
+) -> (Element<'a, Message>, Foot) {
     let look = *look;
+    let kind = *kind;
     let width = size.width;
     let explorer = match &app.screen {
         crate::app::Screen::Ready(explorer) => explorer,
-        _ => return space().into(),
+        _ => return (space().into(), Foot::default()),
     };
     let count = wording::count("same_files", group.twins.len() as u64);
     let told = t_with(
         "copies_each",
         &[("count", &count), ("size", &wording::size(group.length))],
     );
-    let back = link(&look, t("copies_to_list"), Some(ask(Ask::CloseGroup)));
-    let room = width - look.px(150.0);
-    let name = one_line(&look, &name_of(group), 20.0, look.heading, room, true);
-    let title = row![name.width(Length::Fill), back].align_y(Vertical::Center);
+    let back = page::small_button(
+        &look,
+        &kind,
+        Some("back"),
+        t("copies_to_list"),
+        Some(ask(Ask::CloseGroup)),
+    );
+    let head = row![
+        container(page::said(&look, kind.head, told, true)).width(Length::Fill),
+        space().width(look.px(12.0)),
+        back,
+    ]
+    .align_y(Vertical::Center)
+    .width(width);
+    let doubled = (!group.is_shared()).then(|| wording::size(group.doubled()));
+    let title = page::title_line(&look, &kind, &name_of(group), doubled.as_deref(), width);
 
     let gain = group.gain_of_sharing();
     let leaving = results.leaving.len();
     let free = group.gain_of_removing(|twin| results.leaving.contains(&twin.path));
-    let labels = |share: &'static str, bin: &str| {
-        let bin = match leaving {
-            0 => t(bin).to_string(),
-            _ => t_with(
-                &format!("{bin}_n"),
-                &[("n", &wording::number(leaving as u64))],
-            ),
-        };
-        (t(share), bin)
+    let bin = match leaving {
+        0 => t("copies_to_bin").to_string(),
+        _ => t_with(
+            "copies_to_bin_n",
+            &[("n", &wording::number(leaving as u64))],
+        ),
     };
-    let whole = labels("share", "copies_to_bin");
-    let letters = look.px(15.0).round();
-    let taken = |label: &str, font| measure(label, font, letters, f32::MAX).width;
-    let both = taken(whole.0, look.typo.bold) + taken(&whole.1, look.typo.regular);
-    // Side by side, the buttons leave more room to the list.
-    let (share, bin) = if gain > 0 && both + look.px(2.0 * (19.0 + 21.5) + 12.0) > width {
-        labels("share_short", "copies_bin_short")
-    } else {
-        whole
-    };
-    let to_bin = outline(&look, &bin, (leaving > 0).then(|| ask(Ask::SetAside)));
-    let main: Element<'a, Message> = if let Some(sharing) = &results.sharing {
-        progress_of(sharing, &look)
-    } else if gain > 0 {
-        // The first offer: nothing goes away.
-        Row::with_children([
-            pill(&look, share, Some(ask(Ask::Share))).into(),
-            to_bin.into(),
-        ])
-        .spacing(look.px(12.0))
-        .wrap()
-        .into()
-    } else {
-        to_bin.into()
+    let to_bin = Command {
+        label: bin,
+        icon: Some("later"),
+        message: (leaving > 0).then(|| ask(Ask::SetAside)),
+        main: gain == 0,
     };
     let shared = if gain > 0 {
         t_with("share_gives", &[("size", &wording::size(gain))])
@@ -730,8 +830,9 @@ fn one_group<'a>(
     };
     let removed = (leaving > 0 || !group.is_shared()).then_some(removed);
     let about = std::iter::once(shared).chain(removed);
-    let about = about.map(|text| words(&look, text, 12.0, look.muted).into());
-    let told = words(&look, told, 13.0, look.muted);
+    let about: Vec<Element<'a, Message>> = about
+        .map(|text| page::said(&look, kind.note, text, true))
+        .collect();
     // Where one click for each of them would be tedious.
     let several = app.free_to_go(group).nth(1).is_some() && results.sharing.is_none();
     let all = several.then(|| {
@@ -743,45 +844,85 @@ fn one_group<'a>(
         } else {
             "copies_tick_others"
         });
-        link(&look, text, Some(ask(Ask::TickOthers))).into()
+        Command::second(text, Some("tick"), ask(Ask::TickOthers))
     });
-    let ways: Vec<_> = all.into_iter().chain(waiting_link(app, &look)).collect();
-    let ways = (!ways.is_empty()).then(|| links(&look, ways));
-    let line_of = |index: usize| twin_line(app, results, group, &look, width, index, index == line);
+    let mut first_row = Vec::new();
+    if results.sharing.is_some() {
+        first_row.push(Command::second(
+            t("stop"),
+            Some("cross"),
+            ask(Ask::StopSharing),
+        ));
+    } else {
+        if gain > 0 {
+            first_row.push(Command::main(
+                t("share"),
+                Some("share"),
+                Some(ask(Ask::Share)),
+            ));
+        }
+        first_row.push(to_bin);
+    }
+    let mut foot_rows = vec![first_row];
+    if let Some(all) = all {
+        foot_rows.push(vec![all]);
+    }
+    let foot = Foot {
+        title: results.sharing.as_ref().map(|sharing| {
+            t_with(
+                "share_at",
+                &[
+                    ("done", &wording::size(sharing.done)),
+                    ("total", &wording::size(sharing.total)),
+                ],
+            )
+        }),
+        sentence: None,
+        rows: foot_rows,
+    };
+    let line_of = |index: usize| {
+        twin_line(
+            app,
+            results,
+            group,
+            &look,
+            &kind,
+            width,
+            index,
+            index == line,
+        )
+    };
     if is_low(&look, size) {
-        let after = std::iter::once(told.into()).chain(about);
         let list = rows(
             app,
             explorer,
             &look,
             line_of,
-            Some(after_the_list(&look, after)),
+            Some(after_the_list(&look, about)),
         );
-        return column![title, list]
-            .push(ways)
-            .push(main)
-            .spacing(look.px(10.0))
-            .into();
+        return (
+            column![head, title, list].spacing(look.px(8.0)).into(),
+            foot,
+        );
     }
     let list = rows(app, explorer, &look, line_of, None);
     let about = iced::widget::Column::with_children(about).spacing(look.px(4.0));
-    column![title, told, list]
-        .push(ways)
-        .push(main)
-        .push(about)
-        .spacing(look.px(10.0))
-        .into()
+    let content = column![head, title, list, about].spacing(look.px(8.0));
+    (content.into(), foot)
 }
 
+#[expect(clippy::too_many_arguments, reason = "the parts of one row")]
 fn twin_line<'a>(
     app: &App,
     results: &Results,
     group: &Group,
     look: &Look,
+    kind: &Type,
     width: f32,
     index: usize,
     is_pointed: bool,
 ) -> Element<'a, Message> {
+    let (name_size, detail_size, _) = kind.item;
     let twin = &group.twins[index];
     let is_kept = index == group.kept;
     let is_waiting = app.waiting.holding(&twin.path).is_some();
@@ -796,9 +937,12 @@ fn twin_line<'a>(
         let is_ticked = results.leaving.contains(&twin.path);
         let state = if is_ticked { Tick::Yes } else { Tick::No };
         let message = ask(Ask::Tick(twin.path.clone()));
-        (tick(look, state, message.clone()).into(), message)
+        (
+            tick_sized(look, state, name_size * 1.5, message.clone()).into(),
+            message,
+        )
     };
-    let room = width - look.px(32.0 + 26.0);
+    let room = width - look.px(name_size * 1.5 + 30.0);
     let modified = twin.stamp.modified.map(wording::seconds);
     let day = modified.map_or(t("unknown_date").to_string(), |date| {
         wording::whole_day(date)
@@ -815,41 +959,55 @@ fn twin_line<'a>(
     };
     let side = look.px(112.0);
     let role: Element<'a, Message> = if is_kept {
-        words(look, t("copies_kept"), 12.0, look.text_in(look.accent)).into()
+        words(look, t("copies_kept"), detail_size, look.tones.accent).into()
     } else if is_waiting {
         space().into()
     } else {
         let message = ask(Ask::Keep(twin.path.clone()));
-        let keep = link(look, t("copies_keep"), Some(message)).tab_stop(false);
-        keep.padding(0.0).into()
+        page::text_link(
+            look,
+            t("copies_keep"),
+            detail_size,
+            look.tones.soft,
+            message,
+        )
+        .tab_stop(false)
+        .into()
+    };
+    let detail_text = |text: &str, width: f32| {
+        let size = look.px(detail_size).round();
+        let text = fit(text, look.typo.regular, size, width, look.detail_lines);
+        words(look, text, detail_size, look.tones.soft)
     };
     let date = whole_detail(look, [&long, &short], room - side);
     let about = known(app, results, group, index).map(|known| {
-        let color = match known {
-            Known::Trouble(_) => look.text_in(look.grown),
-            _ => look.muted,
-        };
-        detail(look, &known.message(), room).color(color)
+        let text = detail_text(&known.message(), room);
+        match known {
+            Known::Trouble(_) => text.color(look.tones.grown_text),
+            _ => text,
+        }
     });
     let path = short_path(app, &twin.path);
     let content = row![
         sign,
+        space().width(look.px(12.0)),
         column![
-            one_line(look, &path, 13.0, look.heading, room, true),
+            one_line(look, &path, name_size, look.tones.ink, room, true),
             row![
-                detail(look, &date, room - side).width(room - side),
+                detail_text(&date, room - side).width(room - side),
                 space().width(Length::Fill),
                 role,
             ],
         ]
         .push(about)
-        .spacing(look.px(1.0))
+        .spacing(look.px(3.0))
         .width(Length::Fill),
-        space().width(look.px(14.0)),
+        space().width(look.px(10.0)),
     ]
     .align_y(Vertical::Center);
-    let height = twin_height(app, results, group, index, look);
-    list_line(look, content, height, is_pointed, message).into()
+    let content = column![page::rule(look), container(content).center_y(Length::Fill)];
+    let height = twin_height(app, results, group, index, look, kind);
+    page::line(look, content, height, is_pointed, false, 0.0, message).into()
 }
 
 /// What there is to know about a file of the group.

@@ -60,6 +60,7 @@ impl App {
             return match key.as_ref() {
                 Key::Character("o" | "O") => self.open_chosen(),
                 Key::Character("f" | "F") => self.act(Message::OpenFinder),
+                Key::Character("l" | "L") => self.act(Message::EditPath),
                 Key::Character("r" | "R") => self.act(Message::ReadPartAgain),
                 // A question is answered first, and a name is being written.
                 Key::Character("z" | "Z") if !self.is_asking() || self.basket_is_over() => {
@@ -110,6 +111,11 @@ impl App {
             Message::Drop(false)
         } else if self.menu.is_some() {
             Message::CloseMenu
+        } else if self.choosing {
+            Message::ChooseWhere(false)
+        } else if self.path_typed.is_some() {
+            self.path_typed = None;
+            return Task::none();
         } else if self.notice.is_some() {
             Message::DismissNotice
         } else if self.preferences_open {
@@ -179,7 +185,7 @@ impl App {
     /// has no room.
     pub(super) fn home_stage(&self) -> Stage {
         let look = Look::current(self.window);
-        if Plan::new(screens::page_size(self), &look, false).circle_fits {
+        if Plan::new(screens::page_size(self), &look).circle_fits {
             Stage::Circle
         } else {
             Stage::List
@@ -370,10 +376,37 @@ impl App {
             (Side::Copies(_), Screen::Ready(explorer)) => self.copy_lines(explorer),
             _ => 0,
         };
+        let last = count.saturating_sub(1);
+        // What waits and the bin are one page: the arrows cross from one to the other.
+        let waiting = self.waiting.items().len();
+        let binned = self.bin.items.len();
+        let crossing = match (&self.side, key) {
+            (Side::Waiting(line), Named::ArrowDown | Named::PageDown | Named::End)
+                if binned > 0 && (*line >= last || key == Named::End) =>
+            {
+                Some(Side::Bin(if key == Named::End { binned - 1 } else { 0 }))
+            }
+            (Side::Bin(line), Named::ArrowUp | Named::PageUp | Named::Home)
+                if waiting > 0 && (*line == 0 || key == Named::Home) =>
+            {
+                Some(Side::Waiting(if key == Named::Home {
+                    0
+                } else {
+                    waiting - 1
+                }))
+            }
+            _ => None,
+        };
+        if let Some(side) = crossing {
+            self.side = side;
+            let look = Look::current(self.window);
+            let width = screens::content_width(self);
+            let heights = screens::waiting::heights(self, &look, width);
+            return rows::reveal(SIDE, heights.place(screens::waiting::index_of(self)));
+        }
         let Some(line) = self.side_line() else {
             return Task::none();
         };
-        let last = count.saturating_sub(1);
         let next = match key {
             Named::ArrowDown => line.saturating_add(1),
             Named::ArrowUp => line.saturating_sub(1),
@@ -386,13 +419,20 @@ impl App {
         *line = next.min(last);
         let line = *line;
         let look = Look::current(self.window);
-        let width = Plan::new(screens::page_size(self), &look, true).side.width;
+        let width = screens::content_width(self);
         let heights = match (&self.side, &self.screen) {
             (Side::Caches(_), Screen::Ready(explorer)) => {
                 screens::caches::heights(self, explorer, &look, width)
             }
             (Side::Copies(_), Screen::Ready(explorer)) => screens::copies::heights(self, explorer),
-            _ => Heights::Same(count, screens::side_line_height(&look)),
+            (Side::Waiting(_) | Side::Bin(_), _) => {
+                let heights = screens::waiting::heights(self, &look, width);
+                return rows::reveal(SIDE, heights.place(screens::waiting::index_of(self)));
+            }
+            _ => {
+                let kind = screens::page_type(self, &look);
+                Heights::Same(count, look.px(kind.item.2).round())
+            }
         };
         rows::reveal(SIDE, heights.place(line))
     }

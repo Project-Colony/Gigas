@@ -294,6 +294,21 @@ impl Protection {
         parse(entry, home).map(|_| ())
     }
 
+    /// Whether `entry` of the user's list names `path` itself: no star, no folder
+    /// around it. Only then can taking the entry away be offered for this path.
+    pub fn names_exactly(entry: &str, home: &Path, path: &Path) -> bool {
+        let entry = entry.trim();
+        if entry.ends_with('*') || parse(entry, home).is_err() {
+            return false;
+        }
+        let named = match entry.strip_prefix('~') {
+            Some("") => home.to_path_buf(),
+            Some(rest) if rest.starts_with(['/', '\\']) => home.join(&rest[1..]),
+            _ => PathBuf::from(entry),
+        };
+        named.components().eq(path.components())
+    }
+
     /// Whether `path` is protected with everything in it: nobody looks in there. A
     /// folder that is only protected itself, such as Documents, is not.
     pub fn keeps_all_of(&self, path: &Path) -> bool {

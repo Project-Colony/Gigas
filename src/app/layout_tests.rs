@@ -14,7 +14,7 @@ use std::sync::Mutex;
 type Text = (String, Rectangle);
 
 /// Every text of the window, where it is drawn.
-fn texts(live: &mut Live) -> Vec<Text> {
+pub(super) fn texts(live: &mut Live) -> Vec<Text> {
     #[derive(Clone)]
     struct Texts {
         all: Arc<Mutex<Vec<Text>>>,
@@ -86,12 +86,19 @@ fn deep_folder() -> App {
     app
 }
 
-const WIDTHS: [f32; 12] = [
-    806.0, 850.0, 950.0, 1000.0, 1100.0, 1160.0, 1266.0, 1400.0, 1700.0, 1900.0, 2560.0, 3440.0,
+/// With the three windows of the mock-ups: 2540 by 1400, 1270 by 1400, 1270 by 700.
+pub(super) const WIDTHS: [f32; 14] = [
+    806.0, 850.0, 950.0, 1000.0, 1100.0, 1160.0, 1266.0, 1270.0, 1400.0, 1700.0, 1900.0, 2540.0,
+    2560.0, 3440.0,
 ];
-const HEIGHTS: [f32; 7] = [340.0, 420.0, 525.0, 560.0, 700.0, 1050.0, 1440.0];
+pub(super) const HEIGHTS: [f32; 8] = [340.0, 420.0, 525.0, 560.0, 700.0, 1050.0, 1400.0, 1440.0];
 
-fn in_every_window(mut check: impl FnMut(&str, &mut Live)) {
+fn in_every_window(check: impl FnMut(&str, &mut Live)) {
+    in_windows(&WIDTHS, &HEIGHTS, check);
+}
+
+/// The same in windows of these widths and heights.
+fn in_windows(widths: &[f32], heights: &[f32], mut check: impl FnMut(&str, &mut Live)) {
     let large = [
         Preference::FontSize(FontSize::Large),
         Preference::TextSize(TextSize::XLarge),
@@ -112,8 +119,8 @@ fn in_every_window(mut check: impl FnMut(&str, &mut Live)) {
             }
             app.notice = None;
             let mut live = Live::new(app);
-            for width in WIDTHS {
-                for height in HEIGHTS {
+            for &width in widths {
+                for &height in heights {
                     send(&mut live.app, Message::Resized(Size::new(width, height)));
                     check(
                         &format!("{width}x{height} {locale:?} {changes:?}"),
@@ -130,16 +137,20 @@ fn nothing_is_written_on_the_circle() {
     in_every_window(|name, live| {
         send(&mut live.app, Message::Show(Stage::Circle));
         let look = Look::current(live.app.window);
-        let plan = Plan::new(live.app.window, &look, false);
+        let plan = Plan::new(live.app.window, &look);
         if plan.narrow || !plan.circle_fits {
             return;
         }
         let texts = texts(live);
-        let warning = wording::count("closed_folders", 1);
-        let warning = texts.iter().any(|(text, _)| *text == warning);
+        // In full, or short on the button of a short window.
+        let long = wording::count("closed_folders", 1);
+        let short = wording::count("unreadable_short", 1);
+        let warning = texts
+            .iter()
+            .any(|(text, _)| *text == long || *text == short);
         assert!(warning, "{name}: the folder that was not read is told");
         assert_eq!(overlap(&texts), None, "{name}");
-        let radius = ring::OUTERMOST * plan.unit;
+        let radius = ring::PLATE * plan.unit;
         for (text, bounds) in &texts {
             let corner = |x: f32, y: f32| Point::new(bounds.x + x, bounds.y + y);
             // Without the empty line around the letters.
@@ -165,17 +176,16 @@ fn nothing_is_written_over_the_list() {
             Some(Message::ShowNotRead),
         ] {
             let name = format!("{name} {side:?}");
-            let about = side.is_none();
             send(&mut live.app, Message::CloseSide);
             if let Some(side) = side {
                 send(&mut live.app, side);
             }
             let texts = texts(live);
             assert_eq!(overlap(&texts), None, "{name}");
-            let plan = Plan::new(live.app.window, &Look::current(live.app.window), !about);
+            let plan = Plan::new(live.app.window, &Look::current(live.app.window));
             if !plan.narrow {
-                let up = texts.iter().any(|(text, _)| text == t("go_up"));
-                assert!(up, "{name}: the list is there");
+                let head = texts.iter().any(|(text, _)| text == t("list_name"));
+                assert!(head, "{name}: the list is there");
             }
         }
         assert!(
@@ -185,4 +195,38 @@ fn nothing_is_written_over_the_list() {
                 .is_some()
         );
     });
+}
+
+/// A key hint at the end of a field stays on one line, or goes: "Ctrl F" took two
+/// lines at 400 pixels and 168 %.
+#[test]
+fn the_key_hints_stay_on_one_line() {
+    in_windows(&[360.0, 400.0, 600.0, 1270.0], &[640.0], |name, live| {
+        let look = Look::current(live.app.window);
+        for (text, bounds) in texts(live) {
+            if text.starts_with("Ctrl") {
+                assert!(
+                    bounds.height < 1.6 * 1.3 * look.px(12.0),
+                    "{name}: {text} in {bounds:?}"
+                );
+            }
+        }
+    });
+}
+
+/// The smallest windows: one column, the list and the row of keys at the bottom.
+#[test]
+fn nothing_is_written_over_the_list_in_small_windows() {
+    in_windows(
+        &[360.0, 400.0, 600.0],
+        &[320.0, 640.0, 900.0],
+        |name, live| {
+            for stage in [Stage::List, Stage::LargeFiles] {
+                send(&mut live.app, Message::Show(stage));
+                let texts = texts(live);
+                assert_eq!(overlap(&texts), None, "{name} {stage:?}");
+            }
+            send(&mut live.app, Message::Show(Stage::List));
+        },
+    );
 }
