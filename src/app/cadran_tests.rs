@@ -240,8 +240,12 @@ fn the_choice_of_what_to_look_at_opens_and_closes() {
         assert!(app.choosing);
         super::tests::named(&mut app, Named::Escape);
         assert!(!app.choosing);
-        send(&mut app, Message::ChooseWhere(true));
-        send(&mut app, Message::PickFolder);
-        assert!(!app.choosing, "the folder picker takes its place");
+        // On macOS the dialog of rfd opens as soon as its task is made, and only on the
+        // main thread, which a test is not.
+        if cfg!(not(target_os = "macos")) {
+            send(&mut app, Message::ChooseWhere(true));
+            send(&mut app, Message::PickFolder);
+            assert!(!app.choosing, "the folder picker takes its place");
+        }
     });
 }
