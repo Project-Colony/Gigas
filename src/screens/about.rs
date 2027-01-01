@@ -554,16 +554,36 @@ fn file_middle<'a>(
         parts.push((t("the_rest").to_string(), rest, tones.rank(0.45)));
     }
     let height = look.px(kind.main.1 * 0.72);
-    let bars = parts.into_iter().map(|(name, size, color)| {
-        let share = (size as f32 / whole as f32).max(0.08);
-        let portion = (share * 1000.0).round().max(1.0) as u16;
+    // The bars to scale; the words under them take the room they need.
+    let gap = look.px(4.0);
+    let room = (width - gap * parts.len().saturating_sub(1) as f32).max(1.0);
+    let portion = |share: f32| (share * 1000.0).round().max(1.0) as u16;
+    let shares: Vec<f32> = parts
+        .iter()
+        .map(|(_, size, _)| (*size as f32 / whole as f32).max(0.03))
+        .collect();
+    let bars = parts.iter().zip(&shares).map(|((_, _, color), share)| {
+        container(page::plain_bar(look, *color, height))
+            .width(Length::FillPortion(portion(*share)))
+            .into()
+    });
+    let labels = parts.iter().zip(&shares).map(|((name, size, _), share)| {
+        let size = wording::size(*size);
+        let need = measure(
+            name,
+            look.typo.regular,
+            look.px(kind.note).round(),
+            f32::MAX,
+        )
+        .width
+        .max(measure(&size, look.typo.bold, look.px(kind.body).round(), f32::MAX).width)
+            + look.px(12.0);
         column![
-            page::plain_bar(look, color, height),
-            space().height(look.px(10.0)),
-            one_line(look, &name, kind.note, tones.soft, width * share, false),
-            words(look, wording::size(size), kind.body, tones.ink).font(look.typo.bold),
+            words(look, name.clone(), kind.note, tones.soft)
+                .wrapping(iced::widget::text::Wrapping::None),
+            words(look, size, kind.body, tones.ink).font(look.typo.bold),
         ]
-        .width(Length::FillPortion(portion))
+        .width(Length::FillPortion(portion(share.max(need / room))))
         .into()
     });
     let folder = wording::visible(tree.name(holder));
@@ -609,7 +629,11 @@ fn file_middle<'a>(
         page::section(look, kind, t_with("its_place_in", &[("folder", &folder)])),
         space().height(look.px(gaps.rows)),
         iced::widget::Row::with_children(bars)
-            .spacing(look.px(4.0))
+            .spacing(gap)
+            .width(width),
+        space().height(look.px(10.0)),
+        iced::widget::Row::with_children(labels)
+            .spacing(gap)
             .width(width),
         space().height(look.px(gaps.rule)),
         page::rule(look),
@@ -662,7 +686,9 @@ fn middle_height(look: &Look, kind: &Type, texts: &Texts, width: f32, has_chart:
         }
     }
     if texts.button.is_some() {
-        let note = texts.note.map_or(0.0, |note| {
+        // A short page has no room for the note beside the button.
+        let short = matches!(kind.form, Form::Short | Form::Narrow);
+        let note = texts.note.filter(|_| !short).map_or(0.0, |note| {
             let room = width - look.px(kind.main.2).min(width * 0.58) - look.px(kind.main.0 * 2.5);
             measure(
                 note,

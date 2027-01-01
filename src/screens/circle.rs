@@ -2,8 +2,8 @@
 
 use super::{copies, find, folder_name, past};
 use crate::app::copies::Ask;
-use crate::app::explorer::Explorer;
-use crate::app::{App, Message, Side};
+use crate::app::explorer::{Explorer, Stage};
+use crate::app::{App, Message, Screen, Side};
 use crate::engine::culprit;
 use crate::engine::tree::{Kind, NodeId};
 use crate::i18n::{t, t_with};
@@ -186,10 +186,9 @@ pub fn dial<'a>(
         found.map_or(!finder.is_empty(), |found| !found.nodes.is_empty())
     });
     let has_leader = popped.is_some() && matches!(app.side, Side::About) && has_name;
-    let grown = explorer
-        .chosen()
-        .is_some_and(|chosen| explorer.has_grown(chosen));
-    let leader = leader(app, explorer, look, plan, grown).filter(|_| has_leader);
+    let leader = has_leader
+        .then(|| the_leader(app, explorer, look, plan))
+        .flatten();
     let up = Some(("up", t("way_up").to_string()));
     let centre = if let Some(finder) = &app.finder {
         find::centre(finder)
@@ -351,6 +350,34 @@ pub fn bin_mouth(plan: &Plan) -> Point {
     let bin = plan.corners.bin;
     let size = plan.corners.bin_size;
     Point::new(bin.x - 14.0 * size, bin.y + 15.0 * size)
+}
+
+/// The leader of the chosen part, whether it grew or not.
+fn the_leader(app: &App, explorer: &Explorer, look: &Look, plan: &Plan) -> Option<Leader> {
+    let grown = explorer
+        .chosen()
+        .is_some_and(|chosen| explorer.has_grown(chosen));
+    leader(app, explorer, look, plan, grown)
+}
+
+/// Where the leader meets the page, with its colour, when the dial draws one: the page
+/// draws its mark there, over which the dial cannot draw.
+pub fn leader_on_the_page(app: &App, look: &Look, plan: &Plan) -> Option<Leader> {
+    let Screen::Ready(explorer) = &app.screen else {
+        return None;
+    };
+    if !plan.circle_fits || explorer.stage != Stage::Circle || explorer.travel().is_some() {
+        return None;
+    }
+    let popped = explorer.popped(&explorer.rings().slices);
+    let has_name = app.finder.as_ref().is_none_or(|finder| {
+        let found = finder.found.as_ref();
+        found.map_or(!finder.is_empty(), |found| !found.nodes.is_empty())
+    });
+    let has_leader = popped.is_some() && matches!(app.side, Side::About) && has_name;
+    has_leader
+        .then(|| the_leader(app, explorer, look, plan))
+        .flatten()
 }
 
 /// Where the leader ends: the edge of the page at the sentence about growth, or the

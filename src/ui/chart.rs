@@ -93,7 +93,9 @@ impl<Message> Chart<'_, Message> {
     /// The drawing: the room of the numbers at the left, then the days.
     fn plot(&self, width: f32) -> (f32, f32) {
         let left = self.look.px(AXIS).min(width * 0.3);
-        (left, (width - left).max(1.0))
+        // The dot of today stays whole at the right end.
+        let right = self.look.px(7.0);
+        (left, (width - left - right).max(1.0))
     }
 
     /// Where each mark is, over the time from the first to the last.

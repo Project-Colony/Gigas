@@ -72,6 +72,7 @@ use colony_ui::preferences::Change;
 use colony_ui::theme::active_palette;
 use explorer::{Explorer, Filter, Stage, Step};
 use finder::Finder;
+pub use hand::group_of;
 use hand::{Carried, Menu};
 use iced::keyboard;
 use iced::{Element, Event, Point, Size, Task, Theme, event, mouse, window};

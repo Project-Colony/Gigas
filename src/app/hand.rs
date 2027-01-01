@@ -11,6 +11,19 @@ use crate::wording;
 use iced::{Point, Task};
 use std::path::PathBuf;
 
+/// The group of a choice of the menu, as the mock-up orders them: the ways in, what
+/// goes or is looked at again, what keeps or leaves the total.
+pub fn group_of(message: &Message) -> u8 {
+    match message {
+        Message::Enter(_) | Message::OpenFolder(_) | Message::CountAgain(_) => 0,
+        Message::Protect(_)
+        | Message::RemoveEntry(_)
+        | Message::ShowProtection
+        | Message::DoNotCount(_) => 2,
+        _ => 1,
+    }
+}
+
 /// Parts on their way to the bin.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Carried {
@@ -77,12 +90,14 @@ impl App {
         }
     }
 
-    /// What the menu offers, in order.
+    /// What the menu offers, in order: in their groups, each keeping its order.
     pub fn menu_choices(&self) -> Vec<(&'static str, Message)> {
         let (Some(menu), Screen::Ready(explorer)) = (&self.menu, &self.screen) else {
             return Vec::new();
         };
-        self.choices(explorer, menu.node, &menu.path)
+        let mut choices = self.choices(explorer, menu.node, &menu.path);
+        choices.sort_by_key(|(_, message)| group_of(message));
+        choices
     }
 
     /// Everything that can be done with a part, the same in the menu and under

@@ -473,7 +473,9 @@ fn groups<'a>(
     let is_low = is_low(&look, size);
     let found = &results.found;
     let compared = wording::count("files_compared", found.files);
+    let compared = compared.trim_end_matches('.');
     let place = match explorer.copies.folders.as_slice() {
+        [] => super::in_place(app, &explorer.report().request.root),
         [only] => super::in_place(app, only),
         several => {
             let count = wording::count("folders", several.len() as u64);

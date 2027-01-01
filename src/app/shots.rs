@@ -715,11 +715,24 @@ fn shots_of_the_dial() {
         bin = with(bin, [Message::SetAside(items.to_vec()), Message::ShowBin]);
         at_one(&bin, "cadran-bin");
         let copies = sized(copies_found("btrfs"), 2540.0, 1400.0);
+        // Two ticked, as in copies.png.
+        let ticked: Vec<Message> = explorer(&copies)
+            .copies
+            .results()
+            .map(|results| results.found.groups.iter().take(2))
+            .into_iter()
+            .flatten()
+            .map(|group| Message::Copies(Ask::TickGroup(group.number)))
+            .collect();
+        let copies = with(copies, ticked);
         at_one(&copies, "cadran-copies");
         let past = with(cadran_at(2540.0, 1400.0), [Message::TravelTo(3)]);
         at_one(&past, "cadran-past");
-        let flat = Window::new(&cadran_at(2540.0, 1400.0)).save_now("cadran-flat", 1.0);
-        let painted = at_one(&cadran_at(2540.0, 1400.0), "cadran-main");
+        // A size of its own: painted by another test of this process, the matter would
+        // be there at once.
+        let flat = Window::new(&cadran_at(2540.0, 1399.0)).save_now("cadran-flat", 1.0);
+        let painted = at_one(&cadran_at(2540.0, 1399.0), "cadran-main-1399");
+        at_one(&cadran_at(2540.0, 1400.0), "cadran-main");
         assert!(flat != painted, "the matter comes after a moment");
         at_one(&sized(reading_at(60), 2540.0, 1400.0), "cadran-live");
         let disk = with(sized(demo::cadran(), 2540.0, 1400.0), [Message::Up]);

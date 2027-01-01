@@ -291,8 +291,9 @@ fn buttons<'a>(basket: &Basket, look: &Look, kind: &Type, width: f32) -> Element
         let whole = wording::count("move_items", count);
         let letters = look.px(kind.main.0).round();
         let taken = |label: &str, font| measure(label, font, letters, f32::MAX).width;
-        let labels = taken(t("cancel"), look.typo.medium) + taken(&whole, look.typo.bold);
-        if labels + look.px(2.0 * kind.main.0 * 3.9 + BETWEEN) > width {
+        // The buttons go on two rows before the words are shortened.
+        let alone = taken(&whole, look.typo.bold) + look.px(kind.main.0 * 3.9);
+        if alone > width {
             t("move_short").to_string()
         } else {
             whole

@@ -25,18 +25,7 @@ fn key_of(message: &Message) -> Option<&'static str> {
     })
 }
 
-/// A line between the ways in, what goes, and what keeps.
-fn starts_a_group(message: &Message) -> bool {
-    matches!(
-        message,
-        Message::SetAside(_)
-            | Message::TakeOut(_)
-            | Message::Protect(_)
-            | Message::RemoveEntry(_)
-            | Message::ShowProtection
-            | Message::Uninstall(_)
-    )
-}
+use crate::app::group_of;
 
 pub fn view<'a>(app: &App, look: &Look) -> Option<Element<'a, Message>> {
     let (Some(menu), Screen::Ready(explorer)) = (&app.menu, &app.screen) else {
@@ -47,14 +36,18 @@ pub fn view<'a>(app: &App, look: &Look) -> Option<Element<'a, Message>> {
     let width = look.px(300.0).min(app.window.width - 16.0);
     let (around, line_height) = (look.px(8.0), look.px(36.0).round());
     let choices = app.menu_choices();
-    let rules = choices
+    let starts: Vec<bool> = choices
         .iter()
-        .skip(1)
-        .filter(|(_, message)| starts_a_group(message))
-        .count();
+        .enumerate()
+        .map(|(index, (_, message))| {
+            index > 0 && group_of(message) != group_of(&choices[index - 1].1)
+        })
+        .collect();
+    let rules = starts.iter().filter(|starts| **starts).count();
     let tree = explorer.tree();
     let node = tree.node(menu.node);
-    let is_folder = node.is_folder();
+    let left_out = explorer.left_out().get(&menu.node).copied();
+    let is_folder = node.is_folder() || left_out.is_some();
     // What the part is, when it is not like the others.
     let note = if explorer.left_out().contains_key(&menu.node) {
         Some(t("menu_left_out"))
@@ -74,7 +67,7 @@ pub fn view<'a>(app: &App, look: &Look) -> Option<Element<'a, Message>> {
         + look.px(6.0);
 
     let name = explorer.name_of(menu.node);
-    let size = wording::size(node.size);
+    let size = wording::size(left_out.unwrap_or(node.size));
     let size_width = look.px(80.0);
     let room = width - 2.0 * (around + look.px(12.0)) - look.px(30.0) - size_width;
     let icon = look.px(18.0).round();
@@ -101,7 +94,7 @@ pub fn view<'a>(app: &App, look: &Look) -> Option<Element<'a, Message>> {
     .center_y(head_height);
     let mut lines: Vec<Element<'a, Message>> = Vec::new();
     for (index, (label, message)) in choices.into_iter().enumerate() {
-        if index > 0 && starts_a_group(&message) {
+        if starts[index] {
             let line = tones.line;
             lines.push(
                 container(

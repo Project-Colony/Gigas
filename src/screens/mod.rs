@@ -481,7 +481,39 @@ fn the_page<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message> 
     {
         last.push(page::Command::second(label, icon, message));
     }
-    page::view(look, plan, at, content, foot)
+    let page = page::view(look, plan, at, content, foot);
+    // The mark of the leader on the edge of the page, at the sentence about growth, or
+    // on its top when it is under the dial (main.png: 6 by 52, half.png: 44 by 5).
+    match circle::leader_on_the_page(app, look, plan) {
+        Some(leader) => {
+            let tones = look.tones;
+            let color = if leader.grown {
+                tones.growth
+            } else {
+                mix(tones.soft, tones.plate, 0.2)
+            };
+            let k = plan.unit;
+            let (size, at) = if leader.under {
+                let size = Size::new(44.0 * k.max(0.8), 5.0);
+                (
+                    size,
+                    Point::new(leader.to.x - size.width / 2.0, leader.to.y - 2.5),
+                )
+            } else {
+                let size = Size::new(6.0, 52.0 * k.max(0.8));
+                (
+                    size,
+                    Point::new(leader.to.x - 3.0, leader.to.y - size.height / 2.0),
+                )
+            };
+            let mark = container(Space::new())
+                .width(size.width)
+                .height(size.height)
+                .style(move |_theme| container::background(color).border(border::rounded(2.0)));
+            stack![page, pin(mark).x(at.x).y(at.y)].into()
+        }
+        None => page,
+    }
 }
 
 /// The height of the explanation under a list, which scrolls. It goes away before

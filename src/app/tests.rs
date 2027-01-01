@@ -859,8 +859,9 @@ mod by_hand {
                 "nothing else changes"
             );
 
-            // Another part is chosen, by a click that only closes the menu.
-            live.point_at(place(&live, ".cache/colony-builds"));
+            // Another part is chosen, by a click that only closes the menu. It is one
+            // that the card of the menu does not cover.
+            live.point_at(place(&live, ".local"));
             assert_eq!(live.app.menu.as_ref().unwrap().node, menu.node);
             live.press(Button::Left);
             live.release(Button::Left);
