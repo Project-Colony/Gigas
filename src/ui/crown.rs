@@ -237,14 +237,7 @@ fn crown<'a, Message: Clone + 'a>(
                 } else {
                     ""
                 };
-                let words = words_of(look, &key.word, more, small);
-                let middle = polar(
-                    ring.centre,
-                    (ring.inner + ring.outer) / 2.0,
-                    (a.0 + a.1) / 2.0,
-                );
-                let shape = ring.shape(index, *a);
-                settle(&shape, ring.centre, middle, &words, look.typo.scale).1 >= air
+                settled(look, ring, index, *a, &key.word, more, small).1 >= air
             })
     };
     let said = [Said::All, Said::Word, Said::Small]
@@ -407,6 +400,74 @@ fn draw_words(
 
 /// The place of a block of words inside a key with the most air around it, near its
 /// middle (kit.py `settle`), and that air.
+/// Where the words of key `index` sit in it and the air they keep, as `settle` finds
+/// them. Kept for the next frames: it measures the key at 400 places, and the crown
+/// asks for the eight keys up to four times in each view (8.7 ms a view, in release).
+fn settled(
+    look: &Look,
+    ring: Ring,
+    index: usize,
+    (a0, a1): (f32, f32),
+    word: &str,
+    more: &str,
+    small: bool,
+) -> (Point, f32) {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::hash::{Hash, Hasher};
+    thread_local! {
+        static KEPT: RefCell<HashMap<u64, (Point, f32)>> = RefCell::new(HashMap::new());
+    }
+    let mut hasher = std::hash::DefaultHasher::new();
+    let Ring {
+        centre,
+        inner,
+        outer,
+        from,
+        edge,
+        key,
+        gap,
+        small: small_ring,
+    } = ring;
+    [
+        centre.x,
+        centre.y,
+        inner,
+        outer,
+        from,
+        edge,
+        key,
+        gap,
+        a0,
+        a1,
+        look.typo.scale,
+    ]
+    .map(f32::to_bits)
+    .hash(&mut hasher);
+    (small_ring, index, word, more, small, look.typo.bold).hash(&mut hasher);
+    let known = hasher.finish();
+    if let Some(found) = KEPT.with_borrow(|kept| kept.get(&known).copied()) {
+        return found;
+    }
+    let words = words_of(look, word, more, small);
+    let middle = polar(centre, (inner + outer) / 2.0, (a0 + a1) / 2.0);
+    let found = settle(
+        &ring.shape(index, (a0, a1)),
+        centre,
+        middle,
+        &words,
+        look.typo.scale,
+    );
+    KEPT.with_borrow_mut(|kept| {
+        // Windows of many sizes, one after the other: the oldest go at once.
+        if kept.len() >= 4096 {
+            kept.clear();
+        }
+        kept.insert(known, found);
+    });
+    found
+}
+
 fn settle(shape: &Shape, centre: Point, middle: Point, words: &Words, scale: f32) -> (Point, f32) {
     let air_at = |at: Point| {
         let mut least = f32::MAX;
@@ -517,17 +578,16 @@ fn crown_key<'a, Message: Clone + 'a>(
     let shape = ring.shape(index, (a0, a1));
     let bounds = sector_box(ring.centre, ring.inner, ring.outer, a0, a1);
     let area = bounds.expand(34.0);
-    let middle_angle = (a0 + a1) / 2.0;
-    let middle = polar(ring.centre, (ring.inner + ring.outer) / 2.0, middle_angle);
     let second = if said == Said::All {
         key.more.as_str()
     } else {
         ""
     };
-    let words = words_of(&look, &key.word, second, ring.small || said == Said::Small);
+    let small = ring.small || said == Said::Small;
+    let words = words_of(&look, &key.word, second, small);
     // At least 9 pixels of air to the edge (6 in a small crown), or only the icon:
     // `crown` measured it for all the keys.
-    let (middle, _) = settle(&shape, ring.centre, middle, &words, look.typo.scale);
+    let (middle, _) = settled(&look, ring, index, (a0, a1), &key.word, second, small);
     let icon_only = said == Said::Icon;
     let at = Point::new(middle.x - bounds.x, middle.y - bounds.y);
     let face = key.face;
