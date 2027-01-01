@@ -4,7 +4,7 @@
 
 use super::{not_read, start_name};
 use crate::app::explorer::Explorer;
-use crate::app::{App, Message, Screen};
+use crate::app::{App, Message, Screen, Side};
 use crate::i18n::{t, t_with};
 use crate::ui::controls::{
     Plate, button, double_key, double_key_width, link_in, plate_ring, words,
@@ -173,8 +173,10 @@ fn top_left<'a>(look: &Look, plan: &Plan, lines: &Lines) -> Element<'a, Message>
         unread: None,
         unread_count: 0,
     };
-    let size = if plan.corners.small { 12.0 } else { 14.4 };
-    let icon = look.px(if plan.corners.small { 16.8 } else { 18.4 });
+    // main.png's 18 px at the scale 1.25 it was drawn with, or the 15 px of half.png
+    // and short.png, drawn at 1.
+    let size = if plan.corners.small { 15.0 } else { 14.4 };
+    let icon = look.px(if plan.corners.small { 21.0 } else { 18.4 });
     let gap = icon + look.px(7.0);
     let look_copy = *look;
     let clock = Press::new(Space::new(), move |frame: &mut Frame, _| {
@@ -229,15 +231,15 @@ fn bottom_left<'a>(look: &Look, plan: &Plan, lines: Lines) -> Element<'a, Messag
                 look,
                 Some(if warns { "warn" } else { "count" }),
                 label,
-                12.0,
+                15.0,
                 Plate::Second,
                 Some(message),
             )
             .height(36.0 * s);
             block = block.push(press);
         } else {
-            let size = if small { 12.0 } else { 14.4 };
-            let icon = look.px(if small { 16.8 } else { 18.4 });
+            let size = if small { 15.0 } else { 14.4 };
+            let icon = look.px(if small { 21.0 } else { 18.4 });
             let gap = icon + look.px(7.0);
             let look_copy = *look;
             let sign = Press::new(Space::new(), move |frame: &mut Frame, _| {
@@ -354,6 +356,7 @@ fn disk_key<'a>(app: &App, look: &Look, plan: &Plan) -> Element<'a, Message> {
         "down",
         at.size(),
         corners.small,
+        app.choosing,
         open.then_some(Message::ChooseWhere(!app.choosing)),
     );
     pin(key).x(at.x).y(at.y).into()
@@ -390,18 +393,32 @@ fn bin<'a>(app: &App, look: &Look, corners: &Corners) -> Element<'a, Message> {
     let (value, empty) = bin_words(app);
     let off = app.is_asking();
     // What is ticked falls into it along the lane of the dial: its lid is up.
-    let opens = matches!(app.side, crate::app::Side::Caches(_))
-        && matches!(&app.screen, Screen::Ready(explorer) if explorer.ticked_gain() > 0);
+    let ticked = match (&app.side, &app.screen) {
+        (Side::Caches(_), Screen::Ready(explorer)) => explorer.ticked_gain(),
+        _ => 0,
+    };
+    let opens = ticked > 0;
     let short = corners.waiting_key.is_none();
-    let title_size = if short { 12.0 } else { 15.2 };
-    let more = if app.bin.items.is_empty() {
-        t("bin_nothing_back")
+    // main.png's 19 and 16 px at its scale 1.25; half.png 17 and 15, short.png 15.
+    let (title_size, more_size) = if short {
+        (15.0, 15.0)
+    } else if corners.small {
+        (17.0, 15.0)
     } else {
-        t("bin_can_come_back")
+        (15.2, 12.8)
+    };
+    // What is ticked is told under it, as go.png: "+ 95 Gio cochés".
+    let (title, more) = if opens {
+        let title = t_with("bin_ticked", &[("size", &wording::size(ticked))]);
+        (title, t("bin_nothing_moved_yet"))
+    } else if app.bin.items.is_empty() {
+        (t("bin").to_string(), t("bin_nothing_back"))
+    } else {
+        (t("bin").to_string(), t("bin_can_come_back"))
     };
     let mut labels = column![
         Space::new().height(176.0 * k),
-        text(t("bin"))
+        text(title)
             .size(look.px(title_size).round())
             .font(look.typo.bold)
             .color(look.tones.ink),
@@ -410,7 +427,7 @@ fn bin<'a>(app: &App, look: &Look, corners: &Corners) -> Element<'a, Message> {
     if !short {
         labels = labels.push(
             text(more)
-                .size(look.px(12.8).round())
+                .size(look.px(more_size).round())
                 .font(look.typo.regular)
                 .color(look.tones.soft),
         );
@@ -480,6 +497,7 @@ fn waiting_key<'a>(app: &App, look: &Look, at: Rectangle, small: bool) -> Elemen
         "right",
         at.size(),
         small,
+        matches!(app.side, Side::Waiting(_) | Side::Bin(_)),
         Some(Message::ShowBin),
     );
     pin(key).x(at.x).y(at.y).into()

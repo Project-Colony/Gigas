@@ -40,6 +40,9 @@ pub struct Chart<'a, Message> {
     pub grown: bool,
     /// Of the drawing, in pixels of the design.
     pub height: f32,
+    /// How much larger its words are than main.png's: half.png and short.png write
+    /// the same 15 px at a text scale of 1, 1.25 times main.png's at 1.25.
+    pub words: f32,
     pub now: i64,
     /// The analysis on screen. The last one is today.
     pub shown: usize,
@@ -92,7 +95,7 @@ fn scale_of(most: u64) -> (Vec<(f64, String)>, f64) {
 impl<Message> Chart<'_, Message> {
     /// The drawing: the room of the numbers at the left, then the days.
     fn plot(&self, width: f32) -> (f32, f32) {
-        let left = self.look.px(AXIS).min(width * 0.3);
+        let left = (self.look.px(AXIS) * self.words).min(width * 0.3);
         // The dot of today stays whole at the right end.
         let right = self.look.px(7.0);
         (left, (width - left - right).max(1.0))
@@ -167,7 +170,7 @@ impl<Message> Chart<'_, Message> {
                 content: label,
                 position: Point::new(left - look.px(9.6), y),
                 color: t.soft,
-                size: look.px(12.0).round().into(),
+                size: (look.px(12.0) * self.words).round().into(),
                 font: look.typo.regular,
                 align_x: Alignment::Right,
                 align_y: Vertical::Center,
@@ -253,7 +256,7 @@ impl<Message> Chart<'_, Message> {
         let is_today = index + 1 == self.marks.len();
         let hint = t(if is_today { "hint_today" } else { "chart_go" });
         let whole = format!("{text} ({hint})");
-        let (font, size) = (self.look.typo.regular, self.look.px(12.0));
+        let (font, size) = (self.look.typo.regular, self.look.px(12.0) * self.words);
         if measure(&whole, font, size, f32::MAX).width <= width {
             whole
         } else {
@@ -275,7 +278,7 @@ impl<Message> Chart<'_, Message> {
             content,
             position: at,
             color,
-            size: look.px(13.6).round().into(),
+            size: (look.px(13.6) * self.words).round().into(),
             font: look.typo.bold,
             align_x,
             align_y: Vertical::Bottom,
@@ -333,7 +336,8 @@ impl<Message> Chart<'_, Message> {
             self.number(frame, amount, at, t.ink, Alignment::Left);
         } else {
             let color = if self.grown { t.grown_text } else { t.ink };
-            let words = measure(&amount, look.typo.bold, look.px(13.6).round(), f32::MAX);
+            let size = (look.px(13.6) * self.words).round();
+            let words = measure(&amount, look.typo.bold, size, f32::MAX);
             let right = x - look.px(20.8);
             let back = Path::rounded_rectangle(
                 Point::new(right - words.width - look.px(6.0), point.y - look.px(20.0)),
@@ -409,7 +413,7 @@ impl<Message> Chart<'_, Message> {
         let t = &look.tones;
         let width = frame.width();
         let (left, _) = self.plot(width);
-        let size = look.px(12.0).round();
+        let size = (look.px(12.0) * self.words).round();
         let y = height + look.px(DATES) - look.px(2.0);
         let last = points.len() - 1;
         let is_past = self.shown < last;
@@ -671,7 +675,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Chart<'_, Message> {
                         content: text,
                         position: Point::new(width / 2.0, height + look.px(DATES) - look.px(2.0)),
                         color: t.ink,
-                        size: look.px(12.0).round().into(),
+                        size: (look.px(12.0) * self.words).round().into(),
                         font: look.typo.regular,
                         align_x: Alignment::Center,
                         align_y: Vertical::Bottom,

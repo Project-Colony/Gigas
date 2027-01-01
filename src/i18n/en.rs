@@ -367,6 +367,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("filter_age", "Age"),
     ("mostly", "mostly {name}, {size}"),
     ("mostly_short", "mostly {name}"),
+    ("bin_ticked", "+ {size} ticked"),
+    ("bin_nothing_moved_yet", "nothing has moved yet"),
     ("at_the_root", "directly in this folder"),
     ("other_disk_short", "another disk"),
     ("free_left", "{free} left."),

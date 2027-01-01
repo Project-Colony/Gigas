@@ -503,11 +503,9 @@ fn middle<'a>(
             ]
             .align_y(Vertical::Top)
         });
-        column = column.push(
-            row![button, space().width(look.px(kind.main.0 * 1.6))]
-                .push(note)
-                .align_y(Vertical::Center),
-        );
+        // The short form's button takes the whole width (short.png).
+        let air = (!short).then(|| space().width(look.px(kind.main.0 * 1.6)));
+        column = column.push(row![button].push(air).push(note).align_y(Vertical::Center));
     }
     if let Some(foot) = inline {
         column = column.push(space().height(look.px(gaps.button)));
@@ -1375,6 +1373,10 @@ fn curve<'a>(
         marks,
         grown: about.grown,
         height,
+        words: match super::page_type(app, look).form {
+            Form::Stacked | Form::Short => 1.25,
+            Form::Wide | Form::Narrow => 1.0,
+        },
         now: app.now,
         on_move: Box::new(|mark| Message::TravelTo(mark.column)),
     }

@@ -783,14 +783,67 @@ pub fn button<'a, Message: Clone + 'a>(
 
 /// How wide a [`double_key`] has to be for its words to be whole.
 pub fn double_key_width(look: &Look, title: &str, detail: &str, small: bool) -> f32 {
-    let z = if small { 12.0 } else { 13.6 };
-    let left = look.px(if small { 35.2 } else { 41.6 });
-    let title = super::fit::measure(title, look.typo.bold, look.px(z).round(), f32::MAX);
-    let detail = super::fit::measure(detail, look.typo.regular, look.px(12.0).round(), f32::MAX);
-    left + title.width.max(detail.width).ceil() + look.px(26.0) + 2.0
+    let sizes = DoubleKey::of(small);
+    let left = look.px(sizes.left);
+    let title = super::fit::measure(
+        title,
+        look.typo.bold,
+        look.px(sizes.title).round(),
+        f32::MAX,
+    );
+    let detail = super::fit::measure(
+        detail,
+        look.typo.regular,
+        look.px(sizes.detail).round(),
+        f32::MAX,
+    );
+    left + title.width.max(detail.width).ceil() + look.px(sizes.end_room) + 2.0
 }
 
-/// A key with two lines beside an icon and a chevron: the disk, what waits.
+/// The sizes of a [`double_key`]: main.png's at the scale 1.25 it was drawn with, or
+/// those of half.png and short.png (`small`), drawn at 1.
+#[derive(Debug, Clone, Copy)]
+struct DoubleKey {
+    title: f32,
+    detail: f32,
+    icon: f32,
+    icon_x: f32,
+    left: f32,
+    end: f32,
+    end_x: f32,
+    end_room: f32,
+}
+
+impl DoubleKey {
+    fn of(small: bool) -> Self {
+        if small {
+            Self {
+                title: 15.0,
+                detail: 15.0,
+                icon: 24.0,
+                icon_x: 24.0,
+                left: 44.0,
+                end: 20.0,
+                end_x: 19.0,
+                end_room: 32.0,
+            }
+        } else {
+            Self {
+                title: 13.6,
+                detail: 12.0,
+                icon: 21.6,
+                icon_x: 22.4,
+                left: 41.6,
+                end: 16.0,
+                end_x: 15.2,
+                end_room: 26.0,
+            }
+        }
+    }
+}
+
+/// A key with two lines beside an icon and a chevron: the disk, what waits. `open`:
+/// what it opens is on screen, and its edge is lit (details.png, "page open").
 #[expect(clippy::too_many_arguments, reason = "two texts, two icons and a size")]
 pub fn double_key<'a, Message: Clone + 'a>(
     look: &Look,
@@ -800,14 +853,16 @@ pub fn double_key<'a, Message: Clone + 'a>(
     end: &'static str,
     size: Size,
     small: bool,
+    open: bool,
     message: Option<Message>,
 ) -> Press<'a, Message> {
     let look = *look;
     let off = message.is_none();
-    let z = if small { 12.0 } else { 13.6 };
-    let icon_size = look.px(if small { 19.2 } else { 21.6 });
-    let left = look.px(if small { 35.2 } else { 41.6 });
-    let room = (size.width - left - look.px(26.0)).max(20.0);
+    let sizes = DoubleKey::of(small);
+    let z = sizes.title;
+    let icon_size = look.px(sizes.icon);
+    let left = look.px(sizes.left);
+    let room = (size.width - left - look.px(sizes.end_room)).max(20.0);
     let texts = column![
         one_line(
             &look,
@@ -820,7 +875,7 @@ pub fn double_key<'a, Message: Clone + 'a>(
         one_line(
             &look,
             &detail,
-            12.0,
+            sizes.detail,
             look.tones.soft_on(look.tones.raised),
             room,
             false
@@ -832,7 +887,7 @@ pub fn double_key<'a, Message: Clone + 'a>(
         move |frame: &mut Frame, status: Status| {
             let middle = frame.height() / 2.0;
             let color = plate_icon(&look, Plate::Second, off);
-            let x = look.px(if small { 19.2 } else { 22.4 });
+            let x = look.px(sizes.icon_x);
             super::icons::draw(
                 frame,
                 icon,
@@ -841,8 +896,17 @@ pub fn double_key<'a, Message: Clone + 'a>(
                 look.px(1.6),
                 color,
             );
-            let end_at = Point::new(frame.width() - look.px(15.2), middle);
-            super::icons::draw(frame, end, end_at, look.px(16.0), look.px(1.8), color);
+            let end_at = Point::new(frame.width() - look.px(sizes.end_x), middle);
+            super::icons::draw(frame, end, end_at, look.px(sizes.end), look.px(1.8), color);
+            if open {
+                let inside = Size::new(frame.width() - 2.6, frame.height() - 2.6);
+                let edge =
+                    Path::rounded_rectangle(Point::new(1.3, 1.3), inside, border::radius(corner));
+                let stroke = Stroke::default()
+                    .with_color(look.tones.accent)
+                    .with_width(2.6);
+                frame.stroke(&edge, stroke);
+            }
             if status.focused {
                 plate_ring(frame, &look, corner);
             }
