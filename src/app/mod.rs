@@ -15,6 +15,8 @@ pub mod copies;
 mod copies_tests;
 #[cfg(test)]
 pub mod demo;
+#[cfg(test)]
+mod dial_tests;
 pub mod explorer;
 pub mod finder;
 mod hand;

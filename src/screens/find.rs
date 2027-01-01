@@ -6,8 +6,8 @@ use crate::app::finder::Finder;
 use crate::app::{App, Message};
 use crate::i18n::{t, t_with};
 use crate::ui::Look;
-use crate::ui::circle::Centre;
 use crate::ui::controls::{link, words};
+use crate::ui::dial::Centre;
 use crate::wording;
 use iced::alignment::Vertical;
 use iced::widget::{column, row, space};
@@ -31,6 +31,7 @@ pub fn centre(finder: &Finder) -> Centre {
         size,
         note,
         hint: hint.to_string(),
+        ..Centre::default()
     }
 }
 

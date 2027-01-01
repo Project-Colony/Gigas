@@ -1412,16 +1412,14 @@ pub struct CanGo {
 }
 
 impl CanGo {
+    /// How much of it is in this folder.
+    pub fn in_folder(&self, node: NodeId) -> u64 {
+        self.sizes.get(&node).copied().unwrap_or(0)
+    }
+
     /// Whether some of it is in this part, or around it.
     pub fn is_about(&self, tree: &Tree, node: NodeId) -> bool {
         self.sizes.contains_key(&node) || self.is_inside(tree, node)
-    }
-
-    /// Whether the part is made of it, or nearly: not when it holds much more.
-    pub fn is_most_of(&self, tree: &Tree, node: NodeId) -> bool {
-        let part = self.sizes.get(&node).copied().unwrap_or(0);
-        self.is_inside(tree, node)
-            || part > 0 && u128::from(part) * 10 >= u128::from(tree.node(node).size) * 9
     }
 
     fn is_inside(&self, tree: &Tree, node: NodeId) -> bool {

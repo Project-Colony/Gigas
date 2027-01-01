@@ -12,11 +12,11 @@ use crate::engine::copies::{Group, Stays, Twin};
 use crate::engine::tree::NodeId;
 use crate::i18n::{t, t_with};
 use crate::ui::Look;
-use crate::ui::circle::{Centre, Tie};
 use crate::ui::controls::{
     self, Tick, choice, detail, link, links, lock, one_line, outline, pill, tick, waits,
     whole_detail, words,
 };
+use crate::ui::dial::{Centre, Tie};
 use crate::ui::fit::{fit_in, measure};
 use crate::ui::ring::Slice;
 use crate::ui::rows::{Heights, Rows};

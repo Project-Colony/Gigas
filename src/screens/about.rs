@@ -16,7 +16,7 @@ use crate::ui::controls::{
     scroll, words,
 };
 use crate::ui::fit::{fit, fit_in, measure};
-use crate::ui::{Look, chart};
+use crate::ui::{Look, Plan, chart};
 use crate::wording;
 use iced::alignment::Vertical;
 use iced::widget::{column, container, rich_text, row, space, span, text};
@@ -39,6 +39,20 @@ pub fn view<'a>(
         None => (empty(explorer, look), Vec::new()),
     };
     (scroll(look, content).height(Length::Fill).into(), foot)
+}
+
+/// The middle of the sentence about growth on the page beside the dial, in the
+/// window: where the leader ends. It follows the head of [`chosen`].
+pub fn growth_line(app: &App, explorer: &Explorer, look: &Look, plan: &Plan) -> Option<f32> {
+    let about = explorer.about()?;
+    if find::instead(app, look).is_some() {
+        return None;
+    }
+    let margins = super::page::margins(look, plan);
+    let width = super::page::inner(look, plan, plan.side, true).width - look.px(LINK_SIDE);
+    let (_, title_height) = title(explorer, about, look, width);
+    let sentence = look.px(16.0).round() * 1.3;
+    Some(plan.side.y + margins.top + title_height + look.px(6.0) + sentence / 2.0)
 }
 
 /// Nothing to choose: an empty folder, or no file for the filters.

@@ -126,6 +126,11 @@ impl<'a> Window<'a> {
     /// The same at `scale` pixels for one, as the mock-ups were drawn at 1.
     fn save_at(mut self, name: &str, scale: f32) -> Vec<u8> {
         self.settle();
+        self.save_now(name, scale)
+    }
+
+    /// Draws it as it is, without waiting for what comes after a moment.
+    fn save_now(mut self, name: &str, scale: f32) -> Vec<u8> {
         let theme = self.app.theme();
         let style = Style {
             text_color: Color::BLACK,
@@ -619,9 +624,9 @@ fn shots_of_the_way_to_the_bin_for_all_eyes() {
     });
 }
 
-/// The window of the design with `.cache` chosen.
+/// The window of the cadran's mock-ups, with their numbers, and `.cache` chosen.
 fn cadran_at(width: f32, height: f32) -> App {
-    let mut app = sized(main_screen(), width, height);
+    let mut app = sized(demo::cadran(), width, height);
     let cache = node(&app, ".cache");
     if explorer(&app).chosen() != Some(cache) {
         drop(app.update(Message::Press(cache)));
@@ -683,6 +688,52 @@ fn shots_of_the_cadran() {
         let calm = change(cadran_at(2540.0, 1400.0), [Change::ReduceMotion(true)]);
         at_one(&calm, "cadran-reduced-motion");
         crate::preferences::Prefs::default().standard.apply();
+    });
+}
+
+/// The dial in each of its modes, at one pixel for one, to put next to go.png,
+/// bin.png, copies.png and past.png. Then the flat drawing before the matter comes,
+/// an analysis that runs, the disk around an analysis and a search.
+#[test]
+fn shots_of_the_dial() {
+    with_globals(|| {
+        let mut go = cadran_at(2540.0, 1400.0);
+        let gigas = node(&go, ".cache/colony-builds/Gigas-target");
+        let paru = node(&go, ".cache/paru/clone");
+        go = with(
+            go,
+            [
+                Message::ShowAllCaches,
+                Message::Tick(gigas),
+                Message::Tick(paru),
+            ],
+        );
+        at_one(&go, "cadran-go");
+        let mut bin = cadran_at(2540.0, 1400.0);
+        let items =
+            ["Jeux/Skyrim", ".cache/paru", "Vidéos/clip 0.mkv"].map(|path| node(&bin, path));
+        bin = with(bin, [Message::SetAside(items.to_vec()), Message::ShowBin]);
+        at_one(&bin, "cadran-bin");
+        let copies = sized(copies_found("btrfs"), 2540.0, 1400.0);
+        at_one(&copies, "cadran-copies");
+        let past = with(cadran_at(2540.0, 1400.0), [Message::TravelTo(3)]);
+        at_one(&past, "cadran-past");
+        let flat = Window::new(&cadran_at(2540.0, 1400.0)).save_now("cadran-flat", 1.0);
+        let painted = at_one(&cadran_at(2540.0, 1400.0), "cadran-main");
+        assert!(flat != painted, "the matter comes after a moment");
+        at_one(&sized(reading_at(60), 2540.0, 1400.0), "cadran-live");
+        let disk = with(sized(demo::cadran(), 2540.0, 1400.0), [Message::Up]);
+        at_one(&disk, "cadran-disk");
+        at_one(
+            &searched(cadran_at(2540.0, 1400.0), "target"),
+            "cadran-search",
+        );
+        for (width, height, name) in [
+            (1270.0, 1400.0, "cadran-half"),
+            (1270.0, 700.0, "cadran-short"),
+        ] {
+            at_one(&cadran_at(width, height), name);
+        }
     });
 }
 

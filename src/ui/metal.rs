@@ -135,7 +135,30 @@ impl Shape {
     /// The box around it: left, top, right, bottom.
     pub fn bounds(&self, cx: f32, cy: f32) -> [f32; 4] {
         match *self {
-            Self::Sector { r1, .. } => [cx - r1, cy - r1, cx + r1, cy + r1],
+            // Tight around the sector: a piece is painted over its own place only.
+            Self::Sector { r0, r1, a0, a1, .. } => {
+                if a1 - a0 >= 359.99 {
+                    return [cx - r1, cy - r1, cx + r1, cy + r1];
+                }
+                let point = |r: f32, a: f32| {
+                    let a = a.to_radians();
+                    (cx + r * a.sin(), cy - r * a.cos())
+                };
+                let mut points = vec![point(r0, a0), point(r0, a1), point(r1, a0), point(r1, a1)];
+                let first = (a0 / 90.0).ceil() as i32;
+                let last = (a1 / 90.0).floor() as i32;
+                for quarter in first..=last {
+                    points.push(point(r1, quarter as f32 * 90.0));
+                }
+                let xs = points.iter().map(|point| point.0);
+                let ys = points.iter().map(|point| point.1);
+                [
+                    xs.clone().fold(f32::MAX, f32::min),
+                    ys.clone().fold(f32::MAX, f32::min),
+                    xs.fold(f32::MIN, f32::max),
+                    ys.fold(f32::MIN, f32::max),
+                ]
+            }
             Self::Box {
                 x,
                 y,

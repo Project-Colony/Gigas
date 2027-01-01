@@ -87,11 +87,11 @@ fn deep_folder() -> App {
 }
 
 /// With the three windows of the mock-ups: 2540 by 1400, 1270 by 1400, 1270 by 700.
-const WIDTHS: [f32; 14] = [
+pub(super) const WIDTHS: [f32; 14] = [
     806.0, 850.0, 950.0, 1000.0, 1100.0, 1160.0, 1266.0, 1270.0, 1400.0, 1700.0, 1900.0, 2540.0,
     2560.0, 3440.0,
 ];
-const HEIGHTS: [f32; 8] = [340.0, 420.0, 525.0, 560.0, 700.0, 1050.0, 1400.0, 1440.0];
+pub(super) const HEIGHTS: [f32; 8] = [340.0, 420.0, 525.0, 560.0, 700.0, 1050.0, 1400.0, 1440.0];
 
 fn in_every_window(mut check: impl FnMut(&str, &mut Live)) {
     let large = [
@@ -145,7 +145,7 @@ fn nothing_is_written_on_the_circle() {
             .any(|(text, _)| *text == long || *text == short);
         assert!(warning, "{name}: the folder that was not read is told");
         assert_eq!(overlap(&texts), None, "{name}");
-        let radius = ring::OUTERMOST * plan.unit;
+        let radius = ring::PLATE * plan.unit;
         for (text, bounds) in &texts {
             let corner = |x: f32, y: f32| Point::new(bounds.x + x, bounds.y + y);
             // Without the empty line around the letters.

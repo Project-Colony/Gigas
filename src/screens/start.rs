@@ -7,10 +7,10 @@ use crate::app::{App, Message, Reading, Screen};
 use crate::engine::disks::{Disk, Space};
 use crate::engine::scan::Request;
 use crate::i18n::{t, t_with};
-use crate::ui::circle::{Arc, Centre, Circle, Target};
 use crate::ui::controls::{
     self, beside_links, bold, link, link_in, links, one_line, outline, pill, scroll, words,
 };
+use crate::ui::dial::{Band, Centre, Dial, Mark, Mode, Piece, Target, Told};
 use crate::ui::ring::{self, Part};
 use crate::ui::{Look, Plan};
 use crate::wording;
@@ -21,22 +21,26 @@ use iced::{Element, Length, Point, Rectangle, Renderer, Theme, mouse};
 use std::collections::HashSet;
 use std::path::Path;
 
-/// The disks as a circle, or the analysis that runs, or the disk around the
+/// The disks as a dial, or the analysis that runs, or the disk around the
 /// analysis that the user went up from.
 pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message> {
-    let mut circle = Circle {
+    let mut dial = Dial {
         look: *look,
         at: plan.circle,
-        unit: plan.unit,
-        arcs: Vec::new(),
+        radius: plan.radius,
+        pieces: Vec::new(),
         chosen: None,
         popped: None,
         centre: Centre::default(),
         rest: Centre::default(),
+        rest_name: String::new(),
         hidden: None,
         is_hidden_chosen: false,
         is_rest_unknown: false,
+        band: None,
+        mode: Mode::Start,
         leader: None,
+        to_bin: None,
         motion: None,
         searching: false,
         growing: false,
@@ -49,31 +53,34 @@ pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
     let around = app.disk_above().zip(app.analysis_at_hand());
     match (&app.screen, around) {
         (Screen::Reading(reading), _) => {
-            circle.searching = true;
-            circle.growing = true;
-            circle.arcs = growing(reading, thinnest);
-            circle.centre = Centre {
+            dial.mode = Mode::Live;
+            dial.searching = true;
+            dial.growing = true;
+            dial.pieces = growing(reading, thinnest);
+            dial.centre = Centre {
                 label: folder_name(app, &reading.request.root),
                 size: wording::amount(reading.progress.size),
-                hint: t("hint_stop").to_string(),
+                note: wording::count("files", reading.progress.files),
+                pill: Some(("cross", t("stop").to_string())),
                 ..Centre::default()
             };
-            circle.rest = Centre {
+            dial.rest = Centre {
                 label: t("rest_of_reading").to_string(),
                 ..Centre::default()
             };
-            circle.on_press =
+            dial.band = live_band(app, reading);
+            dial.on_press =
                 Box::new(|target| (target == Target::Centre).then_some(Message::CancelAnalysis));
         }
         (Screen::Start, Some((disk, explorer))) => {
-            around_an_analysis(app, disk, explorer, &mut circle, thinnest);
+            around_an_analysis(app, disk, explorer, &mut dial, thinnest);
         }
         _ => {
             let disks = app.disks.as_deref().unwrap_or_default();
             let below = app
                 .analysis_at_hand()
                 .map(|explorer| &explorer.report().request);
-            circle.arcs = arcs(disks, thinnest);
+            dial.pieces = arcs(disks, thinnest);
             // Two parts of one disk without a folder around both are two lines, and
             // each has the space of the whole.
             let mut seen = HashSet::new();
@@ -81,7 +88,7 @@ pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
                 let Space { total, used, .. } = disk.space?;
                 seen.insert((&disk.name, total, used)).then_some(used)
             });
-            circle.centre = Centre {
+            dial.centre = Centre {
                 label: t("this_computer").to_string(),
                 size: if disks.is_empty() {
                     ("…".to_string(), "")
@@ -91,7 +98,7 @@ pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
                 hint: t("used").to_string(),
                 ..Centre::default()
             };
-            circle.on_press = Box::new(move |target| match target {
+            dial.on_press = Box::new(move |target| match target {
                 Target::Part(index) => {
                     let disk = disks.get(index)?;
                     // The one that was analysed opens as it is.
@@ -106,11 +113,32 @@ pub fn circle<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
             });
         }
     }
-    circle.into()
+    dial.into()
+}
+
+/// The band while a folder is read: what is read so far, on its disk.
+fn live_band(app: &App, reading: &Reading) -> Option<Band> {
+    let space = app.disk_holding(&reading.request.root)?.space?;
+    let here = reading.progress.size.min(space.used);
+    let told = |words: String| Told {
+        words,
+        ..Told::default()
+    };
+    Some(Band {
+        total: space.total,
+        here,
+        used: Some(space.used),
+        soon: 0,
+        parts: [
+            told(t_with("band_here", &[("size", &wording::size(here))])),
+            told(String::new()),
+            told(String::new()),
+        ],
+    })
 }
 
 /// The two rings as far as the analysis knows them.
-fn growing(reading: &Reading, thinnest: f32) -> Vec<Arc<usize>> {
+fn growing(reading: &Reading, thinnest: f32) -> Vec<Piece<usize>> {
     let mut all = Vec::new();
     let mut parts = Vec::new();
     for part in &reading.circle {
@@ -133,7 +161,7 @@ fn growing(reading: &Reading, thinnest: f32) -> Vec<Arc<usize>> {
         .filter_map(|slice| {
             let part = all.iter().find(|part| part.what as usize == slice.what)?;
             let name = wording::visible(&part.name);
-            Some(Arc::new(slice, name, wording::amount(part.size)))
+            Some(Piece::new(slice, name, wording::amount(part.size)))
         })
         .collect()
 }
@@ -150,12 +178,13 @@ fn around_an_analysis<'a>(
     app: &'a App,
     disk: &'a Disk,
     explorer: &'a Explorer,
-    circle: &mut Circle<'a, usize, Message>,
+    dial: &mut Dial<'a, usize, Message>,
     thinnest: f32,
 ) {
     let Some(space) = disk.space else {
         return;
     };
+    dial.mode = Mode::Disk;
     let tree = explorer.tree();
     let root = tree.root();
     let size = tree.node(root).size;
@@ -172,7 +201,7 @@ fn around_an_analysis<'a>(
     ];
     let parts = parts.map(|(what, size, inside)| Part { what, size, inside });
     let (slices, _) = ring::lay_out(parts, space.used + space.free, thinnest);
-    circle.arcs = slices
+    dial.pieces = slices
         .into_iter()
         .map(|slice| {
             let what = slice.what;
@@ -191,29 +220,80 @@ fn around_an_analysis<'a>(
                 FREE => space.free,
                 folder => tree.node(tree.children(root)[folder - FOLDERS]).size,
             };
-            Arc {
+            Piece {
                 hatched: what == NOT_ANALYSED,
-                dimmed: false,
-                shade: if what == FREE { 4 } else { slice.rank },
+                mark: if what == FREE { Mark::Free } else { Mark::None },
                 hint: match what {
                     NOT_ANALYSED => t("hint_analyse"),
                     FREE => "",
                     _ => t("hint_enter"),
                 },
-                ..Arc::new(slice, name, wording::amount(amount))
+                ..Piece::new(slice, name, wording::amount(amount))
             }
         })
         .collect();
-    circle.centre = Centre {
+    dial.centre = Centre {
         label: folder_label(&disk.root),
         size: wording::amount(space.used),
         note: t("used").to_string(),
         hint: t("hint_up").to_string(),
+        pill: Some(("up", t("way_up").to_string())),
+        ..Centre::default()
     };
-    circle.on_press = Box::new(move |target| match target {
+    let name = folder_name(app, &explorer.report().request.root);
+    let told = |words: String, label: String, bytes: u64| Told {
+        words,
+        centre: Centre {
+            label,
+            size: wording::amount(bytes),
+            ..Centre::default()
+        },
+    };
+    let (free, unit) = wording::amount(space.free);
+    let (total, total_unit) = wording::amount(space.total);
+    let total = if unit == total_unit {
+        total
+    } else {
+        format!("{total}\u{a0}{total_unit}")
+    };
+    dial.band = Some(Band {
+        total: space.total,
+        here: known,
+        used: Some(space.used),
+        soon: 0,
+        parts: [
+            told(
+                t_with(
+                    "band_named",
+                    &[("name", &name), ("size", &wording::size(known))],
+                ),
+                name.clone(),
+                known,
+            ),
+            told(
+                t_with("band_rest", &[("size", &wording::size(space.used - known))]),
+                t("band_rest_alone").to_string(),
+                space.used - known,
+            ),
+            told(
+                t_with(
+                    "band_free",
+                    &[("free", &format!("{free}\u{a0}{unit}")), ("total", &total)],
+                ),
+                t("band_free_label").to_string(),
+                space.free,
+            ),
+        ],
+    });
+    dial.on_press = Box::new(move |target| match target {
         Target::Centre => Some(Message::Up),
         Target::Part(NOT_ANALYSED) => Some(Message::Analyse(Request::disk(disk))),
-        Target::Part(FREE) | Target::Rest | Target::Hidden | Target::Tie(_) => None,
+        Target::Part(FREE)
+        | Target::Rest
+        | Target::Hidden
+        | Target::Tie(_)
+        | Target::Band(_)
+        | Target::Inside(_) => None,
         Target::Part(_) => Some(Message::GoDown),
     });
 }
@@ -224,7 +304,7 @@ fn is_nearly_full(space: Space) -> bool {
 }
 
 /// One arc for each disk, and above it what is used of it.
-fn arcs(disks: &[Disk], thinnest: f32) -> Vec<Arc<usize>> {
+fn arcs(disks: &[Disk], thinnest: f32) -> Vec<Piece<usize>> {
     let mut known: Vec<_> = disks
         .iter()
         .enumerate()
@@ -247,10 +327,10 @@ fn arcs(disks: &[Disk], thinnest: f32) -> Vec<Arc<usize>> {
                 _ => space.used,
             };
             let amount = wording::amount(disk.space.map_or(0, size));
-            Arc {
+            Piece {
                 hint: t("hint_analyse"),
                 grown: disk.space.is_some_and(is_nearly_full),
-                ..Arc::new(slice, folder_label(&disk.root), amount)
+                ..Piece::new(slice, folder_label(&disk.root), amount)
             }
         })
         .collect()

@@ -40,7 +40,7 @@ pub fn on_the_line_of(app: &App, number: u32) -> Point {
     let explorer = view(app);
     let (ties, _) = screens::copies::ties(app, explorer, &explorer.rings().slices);
     let tie = ties.iter().find(|tie| tie.number == number).unwrap();
-    let line = ring::across(tie.ends[0], tie.ends[1]);
+    let line = ring::lane_way(tie.ends[0], tie.ends[1]);
     let (x, y) = line[line.len() / 2];
     plan.circle + Vector::new(x * plan.unit, y * plan.unit)
 }

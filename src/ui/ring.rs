@@ -1,22 +1,23 @@
-//! The geometry of the circle: which part goes where, and what is under a
-//! point. Angles are in radians, clockwise, from where the first part starts.
+//! The geometry of the dial: which part goes where, and what is under a point.
+//! Angles are in radians, clockwise from the top, where the first part starts.
 
 use std::f32::consts::{PI, TAU};
 
-/// Distances from the centre in the design, in pixels for a window of 1160 by
-/// 560. The space between two of them is the gap that the design shows.
-pub const CENTRE: f32 = 98.0;
-const RINGS: [(f32, f32); 2] = [(104.0, 176.0), (181.0, 222.0)];
-/// How far the chosen part goes.
-pub const OUTERMOST: f32 = 250.0;
-/// A part of the first ring that holds nothing in the second one.
-const CHOSEN_ALONE: f32 = 196.0;
-
-/// The first part starts a little before the top.
-const FIRST: f32 = -20.0 * PI / 180.0;
+/// Distances from the centre in pixels of the cadran's mock-up, whose rim is 624 from
+/// the centre: the sunk well in the middle, the two rings of folders, the empty lane
+/// where lines run, the plate, the band of the disk in its hollow, and the rim.
+pub const CENTRE: f32 = 188.0;
+pub const RINGS: [(f32, f32); 2] = [(202.0, 378.0), (384.0, 540.0)];
+/// Where the folders end.
+pub const OUTERMOST: f32 = 540.0;
+pub const LANE: f32 = 556.0;
+pub const PLATE: f32 = 569.0;
+pub const BAND: (f32, f32) = (573.0, 607.0);
+pub const FREE: (f32, f32) = (570.0, 610.0);
+pub const CASE: f32 = 624.0;
 
 /// Thinner parts are hard to point at: they go together. `unit` is the size of the
-/// design's pixel: a small circle has fewer parts.
+/// design's pixel: a small dial has fewer parts.
 pub fn thinnest(unit: f32) -> f32 {
     const ANGLE: f32 = 1.5 * PI / 180.0;
     /// Of the screen, on the outer edge of the second ring.
@@ -36,6 +37,8 @@ pub struct Slice<What> {
     pub sweep: f32,
     /// Its place among its neighbours, the largest being 0.
     pub rank: usize,
+    /// A part of the first ring with nothing drawn inside: it crosses both rings.
+    pub alone: bool,
 }
 
 impl<What> Slice<What> {
@@ -89,6 +92,7 @@ pub fn lay_out<What>(
                 start: inner,
                 sweep,
                 rank: inner_rank,
+                alone: false,
             });
             inner += sweep;
         }
@@ -99,6 +103,7 @@ pub fn lay_out<What>(
             start,
             sweep,
             rank,
+            alone: inner == start,
         });
         start += sweep;
         left = left.saturating_sub(part.size);
@@ -136,19 +141,23 @@ pub fn rest<'a, What: 'a>(
 const LEAST_REST: f32 = 1.5 * PI / 180.0;
 
 /// The inner and outer distance of a slice.
-pub fn band<What>(slice: &Slice<What>, chosen: bool, has_outer: bool) -> (f32, f32) {
-    let (inner, outer) = RINGS[slice.ring];
-    match (chosen, slice.ring, has_outer) {
-        (true, 1, _) => (inner, OUTERMOST),
-        (true, _, false) => (inner, CHOSEN_ALONE),
-        _ => (inner, outer),
+pub fn band<What>(slice: &Slice<What>) -> (f32, f32) {
+    if slice.alone {
+        (RINGS[0].0, RINGS[1].1)
+    } else {
+        RINGS[slice.ring.min(1)]
     }
 }
 
 /// The band of a ring that slides: 1 is the second ring, 0 the first, and
 /// what is beyond each side is thin.
 pub fn sliding_band(ring: f32) -> (f32, f32) {
-    const STEPS: [(f32, f32); 4] = [(CENTRE, CENTRE), RINGS[0], RINGS[1], (222.0, 226.0)];
+    const STEPS: [(f32, f32); 4] = [
+        (CENTRE, CENTRE),
+        RINGS[0],
+        RINGS[1],
+        (OUTERMOST, OUTERMOST + 6.0),
+    ];
     let place = (ring + 1.0).clamp(0.0, 3.0);
     let below = place.floor() as usize;
     let above = (below + 1).min(3);
@@ -162,13 +171,13 @@ pub fn sliding_band(ring: f32) -> (f32, f32) {
 
 /// The direction of `angle` on the screen, as (x, y).
 pub fn direction(angle: f32) -> (f32, f32) {
-    let (sin, cos) = (angle + FIRST).sin_cos();
+    let (sin, cos) = angle.sin_cos();
     (sin, -cos)
 }
 
 /// The angle of a point from the centre, between 0 and a whole turn.
 pub fn angle_of(x: f32, y: f32) -> f32 {
-    (x.atan2(-y) - FIRST).rem_euclid(TAU)
+    x.atan2(-y).rem_euclid(TAU)
 }
 
 /// The shortest way from one angle to another, negative when it goes back.
@@ -184,38 +193,38 @@ pub fn hit<'a, What: 'a>(
     distance: f32,
     angle: f32,
 ) -> Option<usize> {
-    let middle = f32::midpoint(RINGS[0].1, RINGS[1].0);
-    let ring = if distance < CENTRE || distance > OUTERMOST {
+    if !(CENTRE..=OUTERMOST).contains(&distance) {
         return None;
-    } else {
-        usize::from(distance > middle)
-    };
+    }
+    let middle = f32::midpoint(RINGS[0].1, RINGS[1].0);
     slices.position(|slice| {
-        slice.ring == ring && (slice.start..slice.start + slice.sweep).contains(&angle)
+        let is_in = match (slice.alone, slice.ring) {
+            (true, _) => true,
+            (false, 0) => distance <= middle,
+            _ => distance > middle,
+        };
+        is_in && (slice.start..slice.start + slice.sweep).contains(&angle)
     })
 }
 
-/// The way of a line from one angle of the first ring to another, through the disk in
-/// the middle, as points from its centre. It takes the short side, around what is
-/// written in the centre.
-pub fn across(from: f32, to: f32) -> Vec<(f32, f32)> {
-    const STEPS: u8 = 40;
-    /// Right inside of the ring, where no name is written.
-    const RIM: f32 = RINGS[0].0 + 2.0;
-    /// Between two opposite parts, right outside of the texts.
-    const DEEPEST: f32 = 60.0;
+/// The way of a line in the lane, from a part at one angle to a part at another, as
+/// points from the centre: out of the first part, along the lane the short way, and
+/// into the other.
+pub fn lane_way(from: f32, to: f32) -> Vec<(f32, f32)> {
+    /// Where the line leaves a part, inside its outer edge.
+    const END: f32 = OUTERMOST - 12.0;
     let turn = turn(from, to);
-    // Neighbours are tied close to them, and each distance has a depth of its own.
-    let depth = (RIM - DEEPEST) * (turn.abs() / PI).powf(0.45);
-    let points = (0..=STEPS).map(|step| {
-        let part = f32::from(step) / f32::from(STEPS);
-        // It leaves and arrives straight.
-        let along = part * part * (3.0 - 2.0 * part);
-        let distance = RIM - depth * (part * PI).sin().max(0.0).powf(0.7);
-        let (x, y) = direction(from + turn * along);
+    let steps = (turn.abs() / 0.02).ceil().max(1.0) as u16;
+    let at = |distance: f32, angle: f32| {
+        let (x, y) = direction(angle);
         (x * distance, y * distance)
-    });
-    points.collect()
+    };
+    let mut points = vec![at(END, from)];
+    for step in 0..=steps {
+        points.push(at(LANE, from + turn * f32::from(step) / f32::from(steps)));
+    }
+    points.push(at(END, to));
+    points
 }
 
 /// How far a point is from a line made of points.
@@ -307,24 +316,56 @@ mod tests {
     }
 
     #[test]
-    fn a_line_goes_from_one_part_to_the_other_through_the_centre() {
+    fn a_line_goes_from_one_part_to_the_other_along_the_lane() {
         let far = |(x, y): &(f32, f32)| x.hypot(*y);
-        let nearest = |line: &[(f32, f32)]| line.iter().map(far).fold(f32::INFINITY, f32::min);
-        let line = across(0.5, 3.4);
+        let line = lane_way(0.5, 3.4);
         for (point, angle) in [(line[0], 0.5), (line[line.len() - 1], 3.4)] {
             assert!((angle_of(point.0, point.1) - angle).abs() < 0.001);
-            // In the first ring, below the names.
-            assert!((RINGS[0].0..RINGS[0].0 + 15.0).contains(&far(&point)));
+            // Inside the outer edge of the second ring.
+            assert!((RINGS[1].0..RINGS[1].1).contains(&far(&point)));
         }
-        // Around the texts of the centre, and well inside of the disk.
-        assert!((55.0..75.0).contains(&nearest(&line)));
-        for point in &line {
+        // Between the ends, the line stays in the lane, where no part is drawn.
+        for point in &line[1..line.len() - 1] {
+            assert!((far(point) - LANE).abs() < 0.01);
             assert!(distance_to(&line, *point) < 0.01);
         }
-        // Neighbours are tied by a small bend, near them.
-        let short = across(0.5, 0.7);
-        assert!(nearest(&short) > nearest(&line) + 15.0);
-        assert!(distance_to(&short, (0.0, 0.0)) > CENTRE / 2.0);
+        assert!(OUTERMOST < LANE && LANE < PLATE);
+        // The short way round.
+        let middle = |line: &[(f32, f32)]| {
+            let (x, y) = line[line.len() / 2];
+            angle_of(x, y)
+        };
+        assert!((0.5..3.4).contains(&middle(&line)));
+        let across_the_top = middle(&lane_way(0.2, 5.9));
+        assert!(!(0.2..5.9).contains(&across_the_top));
+    }
+
+    /// The radii of the mock-up, whose rim is at 624.
+    #[test]
+    fn the_rings_keep_the_proportions_of_the_mock_up() {
+        let ratio = |value: f32| value / CASE;
+        for (value, expected) in [
+            (CENTRE, 188.0),
+            (RINGS[0].0, 202.0),
+            (RINGS[0].1, 378.0),
+            (RINGS[1].0, 384.0),
+            (RINGS[1].1, 540.0),
+            (LANE, 556.0),
+            (PLATE, 569.0),
+            (BAND.0, 573.0),
+            (BAND.1, 607.0),
+            (FREE.0, 570.0),
+            (FREE.1, 610.0),
+        ] {
+            assert!((ratio(value) - expected / 624.0).abs() < 1e-6, "{value}");
+        }
+        // Each one inside the next, with the gaps of the mock-up.
+        let order = [
+            CENTRE, RINGS[0].0, RINGS[0].1, RINGS[1].0, RINGS[1].1, LANE, PLATE, BAND.0,
+        ];
+        assert!(order.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(FREE.0 < BAND.0 && BAND.1 < FREE.1 && FREE.1 < CASE);
+        assert_eq!(RINGS[1].0 - RINGS[0].1, 6.0, "the joint between the rings");
     }
 
     /// The past is drawn in the order of today, where a thin part can come first.
@@ -359,7 +400,7 @@ mod tests {
         ];
         let (slices, _) = lay_out(parts, 1000, THIN);
         for (index, slice) in slices.iter().enumerate() {
-            let (inner, outer) = band(slice, false, true);
+            let (inner, outer) = band(slice);
             let distance = f32::midpoint(inner, outer);
             let (x, y) = direction(slice.middle());
             let angle = angle_of(x * distance, y * distance);
@@ -370,9 +411,16 @@ mod tests {
             None,
             "the centre is not a slice"
         );
-        assert_eq!(hit(slices.iter(), 300.0, 1.0), None);
+        assert_eq!(hit(slices.iter(), 600.0, 1.0), None);
         let (x, y) = direction(0.0);
-        assert!(x < 0.0 && y < 0.0, "the first one starts left of the top");
+        assert!(x.abs() < 1e-6 && y < 0.0, "the first one starts at the top");
+        // A part with nothing inside crosses both rings.
+        let alone = slices.iter().position(|slice| slice.what == 3).unwrap();
+        assert!(slices[alone].alone && !slices[0].alone);
+        let (x, y) = direction(slices[alone].middle());
+        let outer = angle_of(x * 500.0, y * 500.0);
+        assert_eq!(hit(slices.iter(), 500.0, outer), Some(alone));
+        assert_eq!(band(&slices[alone]), (RINGS[0].0, RINGS[1].1));
     }
 
     #[test]
@@ -400,7 +448,7 @@ mod tests {
     fn a_small_circle_has_fewer_parts_and_a_hidden_part_comes_last() {
         assert!((thinnest(1.0).to_degrees() - 1.5).abs() < 0.1);
         assert!((thinnest(4.0).to_degrees() - 1.5).abs() < 1e-3);
-        assert!(thinnest(0.62) * 222.0 * 0.62 >= 5.99, "six pixels");
+        assert!(thinnest(0.3) * 540.0 * 0.3 >= 5.99, "six pixels");
 
         // 60% drawn, 10% too thin, 30% that nobody saw.
         let (slices, left) = lay_out([part(1, 600, &[])], 1000, THIN);
@@ -464,7 +512,7 @@ mod tests {
                         "round {round}"
                     );
                 }
-                let (inner, outer) = band(slice, false, true);
+                let (inner, outer) = band(slice);
                 let found = hit(slices.iter(), f32::midpoint(inner, outer), slice.middle());
                 assert_eq!(found, Some(index), "round {round}");
             }

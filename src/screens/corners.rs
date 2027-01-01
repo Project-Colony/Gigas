@@ -389,6 +389,9 @@ fn bin<'a>(app: &App, look: &Look, corners: &Corners) -> Element<'a, Message> {
     );
     let (value, empty) = bin_words(app);
     let off = app.is_asking();
+    // What is ticked falls into it along the lane of the dial: its lid is up.
+    let opens = matches!(app.side, crate::app::Side::Caches(_))
+        && matches!(&app.screen, Screen::Ready(explorer) if explorer.ticked_gain() > 0);
     let short = corners.waiting_key.is_none();
     let title_size = if short { 12.0 } else { 15.2 };
     let more = if app.bin.items.is_empty() {
@@ -437,7 +440,13 @@ fn bin<'a>(app: &App, look: &Look, corners: &Corners) -> Element<'a, Message> {
     .under(move |renderer, _bounds, status| {
         let flat = look.strong;
         let scale = metal::scale();
-        let state = if off { BinState::Off } else { BinState::Rest };
+        let state = if off {
+            BinState::Off
+        } else if opens {
+            BinState::Open
+        } else {
+            BinState::Rest
+        };
         let rest = metal::bin(look.tones, flat, k, state, empty, scale);
         let opacity = if off { 0.55 } else { 1.0 };
         metal::show(renderer, &rest, picture, opacity);

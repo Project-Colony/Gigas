@@ -95,7 +95,7 @@ pub struct Plan {
     pub circle: Point,
     /// The outer radius of the dial, its rim.
     pub radius: f32,
-    /// The size of the old circle's pixel, which fills the plate of the dial.
+    /// The size of the mock-up's pixel in this dial: its rim over 624.
     pub unit: f32,
     /// The height of the box of the dial in one column.
     pub box_height: f32,
@@ -536,10 +536,9 @@ impl Plan {
     }
 }
 
-/// The old circle fills the plate of the dial: its outermost part at the plate's
-/// edge, 569 of a rim of 624.
+/// The size of the mock-up's pixel in a dial whose rim is at `radius`.
 fn unit_of(radius: f32) -> f32 {
-    radius * 569.0 / 624.0 / ring::OUTERMOST
+    radius / ring::CASE
 }
 
 /// Where a rail ends.

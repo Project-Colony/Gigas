@@ -1,7 +1,6 @@
 //! What the pointer carries, above everything else, and the bin that opens to
 //! take it.
 
-use super::circle::draw_lock;
 use super::fit::{fit, measure};
 use super::look::{Look, mix};
 use super::metal::{self, BinState};
@@ -12,6 +11,7 @@ use iced::advanced::{Clipboard, Shell, mouse, renderer};
 use iced::widget::canvas::{self, Frame, Path, Stroke};
 use iced::{Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme};
 use iced::{alignment, border, touch, window};
+use std::f32::consts::TAU;
 
 pub struct Carry<'a, Message> {
     pub look: Look,
@@ -312,4 +312,28 @@ impl<'a, Message: 'a> From<Carry<'a, Message>> for Element<'a, Message> {
     fn from(carry: Carry<'a, Message>) -> Self {
         Self::new(carry)
     }
+}
+
+/// A small closed lock in the middle of `at`. `hole` is what is behind it.
+fn draw_lock(frame: &mut Frame, at: Point, width: f32, color: Color, hole: Color) {
+    let body = Size::new(width, width * 0.75);
+    let top = Point::new(at.x - width / 2.0, at.y - width * 0.15);
+    let radius = width * 0.29;
+    let shackle = Path::new(|path| {
+        path.move_to(Point::new(at.x - radius, top.y));
+        path.line_to(Point::new(at.x - radius, top.y - width * 0.16));
+        path.arc(canvas::path::Arc {
+            center: Point::new(at.x, top.y - width * 0.16),
+            radius,
+            start_angle: iced::Radians(std::f32::consts::PI),
+            end_angle: iced::Radians(TAU),
+        });
+        path.line_to(Point::new(at.x + radius, top.y));
+    });
+    let line = Stroke::default().with_color(color).with_width(width * 0.17);
+    frame.stroke(&shackle, line);
+    let corners = iced::border::radius(width * 0.14);
+    frame.fill(&Path::rounded_rectangle(top, body, corners), color);
+    let middle = Point::new(at.x, top.y + body.height / 2.0);
+    frame.fill(&Path::circle(middle, width * 0.11), hole);
 }

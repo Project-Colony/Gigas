@@ -663,3 +663,179 @@ pub fn app_with(report: Report) -> App {
     app.screen = Screen::Ready(Box::new(explorer(report)));
     app
 }
+
+/// The home folder of the cadran's mock-ups, with `.cache` at `cache` GiB: .cache
+/// (colony-builds, paru and thin things), Documents, .local, Jeux, Vidéos, Musique and
+/// thin folders at the top. 427 GiB when `.cache` is at 187.
+fn cadran_home(cache: u64) -> Vec<Item> {
+    fn thin(name: &'static str, count: usize, size: u64) -> Vec<Item> {
+        let names = (0..count).map(|index| &*format!("{name}-{index}").leak());
+        names.map(|name| Item(name, size, Vec::new())).collect()
+    }
+    let paru = 370;
+    let builds = (cache * 10).saturating_sub(paru + 340);
+    let mut inside = vec![
+        Item(
+            "colony-builds",
+            builds,
+            vec![
+                Item("Gigas-target", builds / 2, Vec::new()),
+                Item("Providence-target", builds * 35 / 116, Vec::new()),
+                Item(
+                    "Levoire-target",
+                    builds - builds / 2 - builds * 35 / 116,
+                    Vec::new(),
+                ),
+            ],
+        ),
+        Item("paru", paru, vec![Item("clone", paru, Vec::new())]),
+    ];
+    inside.extend(thin("cache", 34, 10));
+    let mut documents = vec![
+        Item("Repositories", 580, Vec::new()),
+        Item("Photos", 260, Vec::new()),
+    ];
+    documents.extend(thin("archive", 10, 12));
+    let shaders = vec![Item(
+        "steamapps",
+        60,
+        vec![Item("shadercache", 60, vec![Item::of("1091500", 60)])],
+    )];
+    let mut games = vec![Item("Skyrim", 370, Vec::new())];
+    games.extend(thin("save", 5, 14));
+    let clips = (0..10).map(|index| &*format!("clip {index}.mkv").leak());
+    let clips = clips.map(|name| Item(name, 15, Vec::new())).collect();
+    let songs = (0..10).map(|index| &*format!("piste {index}.flac").leak());
+    let songs = songs.map(|name| Item(name, 9, Vec::new())).collect();
+    vec![
+        Item(".cache", cache * 10, inside),
+        Item("Documents", 960, documents),
+        Item(
+            ".local",
+            710,
+            vec![
+                Item("share", 600, vec![Item("Steam", 60, shaders)]),
+                Item("lib", 110, Vec::new()),
+            ],
+        ),
+        Item("Jeux", 440, games),
+        Item("Vidéos", 150, clips),
+        Item("Musique", 95, songs),
+        Item("Téléchargements", 15, Vec::new()),
+        Item("Images", 12, Vec::new()),
+        Item(".config", 8, Vec::new()),
+        Item(".mozilla", 6, Vec::new()),
+        Item("Bureau", 4, Vec::new()),
+    ]
+}
+
+/// The curve of the mock-up's chart: days since the first analysis, and `.cache`
+/// then. The last one is today, the ones after the 55th are daily measures.
+const CURVE: [(i64, u64); 17] = [
+    (0, 118),
+    (5, 119),
+    (11, 121),
+    (17, 120),
+    (23, 121),
+    (30, 121),
+    (37, 123),
+    (43, 122),
+    (49, 124),
+    (55, 125),
+    (58, 127),
+    (61, 136),
+    (64, 139),
+    (67, 157),
+    (70, 161),
+    (73, 180),
+    (76, 187),
+];
+
+/// The computer of the cadran's mock-ups (cadran.py): the disk of 930 GiB with 654
+/// used, the home folder of 427 GiB, its history, its caches, two folders that could
+/// not be read and the bin with 4 GiB. Only for the pictures that are put next to
+/// the mock-ups; the other tests keep the computer of the first design.
+pub fn cadran() -> App {
+    let root = PathBuf::from(HOME);
+    let request = Request::folder(&root);
+    let mut history = History::new(&request);
+    let (today, _) = CURVE[CURVE.len() - 1];
+    for (day, cache) in &CURVE[..CURVE.len() - 1] {
+        let date = NOW - (today - day) * DAY;
+        let by = if *day > 55 {
+            Author::Timer
+        } else {
+            Author::Window
+        };
+        let tree = tree_of(&root, &cadran_home(*cache));
+        history.record(&tree, date, by, Missing::default());
+    }
+    let tree = tree_of(&root, &cadran_home(187));
+    history.record(&tree, NOW, Author::Window, Missing::default());
+    let cache = |rule, path: &str| {
+        let path = root.join(path);
+        Cache {
+            rule,
+            node: tree.find(&path).unwrap(),
+            path,
+            protected: None,
+            busy: false,
+            parts: Vec::new(),
+        }
+    };
+    let caches = vec![
+        cache(Rule::CargoTarget, ".cache/colony-builds/Gigas-target"),
+        cache(Rule::CargoTarget, ".cache/colony-builds/Providence-target"),
+        cache(Rule::CargoTarget, ".cache/colony-builds/Levoire-target"),
+        cache(Rule::Paru, ".cache/paru/clone"),
+        cache(
+            Rule::SteamShaders,
+            ".local/share/Steam/steamapps/shadercache/1091500",
+        ),
+    ];
+    let unreadable = [
+        (root.join(".local/share/containers"), Problem::NotAllowed),
+        (root.join("Documents/coffre"), Problem::NotAllowed),
+    ];
+    let report = Report {
+        request,
+        tops: Vec::new(),
+        date: NOW,
+        scan: Scan {
+            tree,
+            unreadable: unreadable.into(),
+            marks: Vec::new(),
+            is_partial: false,
+        },
+        caches,
+        advice: Vec::new(),
+        steam: Steam::default(),
+        rest: None,
+        kept: Kept::default(),
+        history,
+        history_problem: None,
+    };
+    let mut app = app_with(report);
+    let entry = |name: &str, size: u64, days: i64| {
+        let json = serde_json::json!({
+            "original": Path::new(HOME).join(name),
+            "trashed": Path::new(HOME).join("bin").join(name),
+            "size": size * GIB / 10,
+            "files": 1200,
+            "date": NOW - days * DAY,
+            "stamp": null,
+        });
+        Binned {
+            entry: serde_json::from_value(json).unwrap(),
+            measured: true,
+            by_gigas: true,
+        }
+    };
+    app.bin.items = vec![
+        entry("Documents/Repositories/Shift/target", 28, 0),
+        entry("Téléchargements/archlinux-2026.03.01-x86_64.iso", 9, 6),
+        entry("Images/Captures", 3, 18),
+    ];
+    app.window = Size::new(2540.0, 1400.0);
+    app
+}

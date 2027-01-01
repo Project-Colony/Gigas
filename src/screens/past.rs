@@ -1,14 +1,14 @@
 //! A day of the past in the place of today: the circle, the list and what is
 //! said next to them. Nothing can be chosen in it: what it shows may be gone.
 
-use super::{circle, folder_name};
+use super::folder_name;
 use crate::app::explorer::{About, Explorer, Stage};
 use crate::app::{App, Message, TABLE};
 use crate::engine::history::{Past, PastPart};
 use crate::engine::tree::NodeId;
 use crate::i18n::{t, t_with};
-use crate::ui::circle::{Arc, Centre, Circle, Target};
 use crate::ui::controls::{link, one_line, words};
+use crate::ui::dial::{Band, Centre, Dial, Mode, Piece, Target, Told};
 use crate::ui::ring::{self, Part};
 use crate::ui::rows::{Heights, Rows, SCROLLBAR};
 use crate::ui::{Look, Plan};
@@ -54,45 +54,82 @@ pub fn circle<'a>(
         let inside = slices.iter().position(|slice| slice.parent == Some(chosen));
         inside.unwrap_or(chosen)
     });
-    let arcs: Vec<_> = slices
+    let pieces: Vec<_> = slices
         .into_iter()
         .map(|slice| {
             let part = all[slice.what];
             let name = folder_name(app, &part.path);
-            Arc {
+            Piece {
                 hint: if part.node.is_some() {
                     ""
                 } else {
                     t("gone_since")
                 },
-                ..Arc::new(slice, name, wording::amount(part.size))
+                ..Piece::new(slice, name, wording::amount(part.size))
             }
         })
         .collect();
-    let has_leader = chosen.is_some() && plan.page_beside();
-    let path = explorer.tree().path(explorer.folder());
-    Circle {
+    // The band of that day: what the folder took then. Nobody knows what was free.
+    let total = app
+        .disk_holding(&explorer.report().request.root)
+        .and_then(|disk| disk.space)
+        .map(|space| space.total);
+    let band = total.map(|total| {
+        let day = wording::on_day(past.date, app.now);
+        let words = t_with(
+            "band_past",
+            &[("day", &day), ("size", &wording::size(past.size))],
+        );
+        Band {
+            total,
+            here: past.size,
+            used: None,
+            soon: 0,
+            parts: [
+                Told {
+                    words,
+                    centre: Centre {
+                        label: wording::moment(past.date, app.now),
+                        size: wording::amount(past.size),
+                        ..Centre::default()
+                    },
+                },
+                Told::default(),
+                Told {
+                    words: t("band_past_unknown").to_string(),
+                    ..Told::default()
+                },
+            ],
+        }
+    });
+    Dial {
         look: *look,
         at: plan.circle,
-        unit: plan.unit,
-        arcs,
+        radius: plan.radius,
+        pieces,
         chosen,
         popped,
         centre: Centre {
             label: wording::moment(past.date, app.now),
             size: wording::amount(past.size),
-            note: folder_name(app, &path),
             hint: t("hint_today").to_string(),
+            pill: Some(("undo", t("pill_today").to_string())),
+            ..Centre::default()
         },
         rest: Centre {
             label: t("not_recorded").to_string(),
             size: wording::amount(unknown),
             ..Centre::default()
         },
+        rest_name: String::new(),
         hidden: None,
         is_hidden_chosen: false,
         is_rest_unknown: true,
-        leader: has_leader.then(|| circle::leader(look, plan, false)),
+        band,
+        mode: Mode::Past,
+        // The mock-up of a past day has no line to the page.
+        leader: None,
+        to_bin: None,
         motion: None,
         searching: false,
         growing: false,

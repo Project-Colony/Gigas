@@ -5,7 +5,7 @@ mod about;
 mod basket;
 pub mod bin;
 pub mod caches;
-mod circle;
+pub mod circle;
 pub mod copies;
 mod corners;
 mod find;
@@ -35,7 +35,7 @@ use crate::ui::controls::{self, LINK_SIDE, bold, lines_of_links, link, link_in, 
 use crate::ui::crown::{self, Key};
 use crate::ui::fit::{fit, measure};
 use crate::ui::look::mix;
-use crate::ui::metal::{self, Paint, Shape, Sheet};
+use crate::ui::metal;
 use crate::ui::plan::{Keys, NARROW_MARGIN};
 use crate::ui::tones::Face;
 use crate::ui::{Look, Plan, Press, ring};
@@ -263,7 +263,6 @@ fn cadran<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message> {
     ));
     match &app.screen {
         Screen::Ready(explorer) if dial => {
-            layers = layers.push(dial_box(look, plan));
             layers = layers.push(circle::of_folder(app, explorer, look, plan));
         }
         Screen::Ready(explorer) => {
@@ -275,7 +274,6 @@ fn cadran<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message> {
             layers = layers.push(pin(table).x(place.x - link_side).y(place.y));
         }
         _ if dial => {
-            layers = layers.push(dial_box(look, plan));
             layers = layers.push(start::circle(app, look, plan));
         }
         _ => {}
@@ -285,65 +283,6 @@ fn cadran<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message> {
     layers = layers.push(corners::bin_corner(app, look, plan));
     layers = layers.push(where_to::view(app, look, plan));
     layers.into()
-}
-
-/// The frame of the dial: its rim, the hollow of the free space, the plate under the
-/// folders. What is on the plate is today's circle, until the dial itself comes.
-fn dial_box<'a>(look: &Look, plan: &Plan) -> Element<'a, Message> {
-    let tones = look.tones;
-    let flat = look.strong;
-    let scale = metal::scale();
-    let (centre, radius) = (plan.circle, plan.radius);
-    let k = radius / 624.0;
-    let margin = 66.0;
-    let area = Rectangle::new(
-        Point::new(centre.x - radius - margin, centre.y - radius - margin),
-        Size::new(2.0 * (radius + margin), 2.0 * (radius + margin)),
-    );
-    let key = (
-        metal::Kind::Dial,
-        tones.key(),
-        flat,
-        [centre.x, centre.y, radius].map(metal::quarter),
-        metal::quarter(scale),
-    );
-    let handle = metal::picture(key, || {
-        let mut sheet = Sheet::new(tones, flat, area, centre, scale);
-        let rim = Paint {
-            brush: 0.9,
-            shadow: 0.8,
-            reach: 26.0,
-            drop: 12.0,
-            bevel: 1.2,
-            ..Paint::default()
-        };
-        sheet.paint(&Shape::Disc { radius }, tones.case, rim);
-        let hollow = Paint {
-            brush: 0.0,
-            sunk: true,
-            reach: 5.0,
-            drop: 2.0,
-            ..Paint::default()
-        };
-        sheet.paint(
-            &Shape::sector(570.0 * k, 610.0 * k, 0.0, 360.0, 0.0, 1.0),
-            tones.free,
-            hollow,
-        );
-        let plate = Paint {
-            brush: 0.7,
-            bevel: 0.8,
-            ..Paint::default()
-        };
-        sheet.paint(&Shape::Disc { radius: 569.0 * k }, tones.plate, plate);
-        sheet
-    });
-    metal::Shown {
-        handle,
-        at: area,
-        opacity: 1.0,
-    }
-    .into()
 }
 
 /// The eight keys, in their four groups.
