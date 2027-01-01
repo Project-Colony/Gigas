@@ -143,6 +143,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("found_one", "{n} trouvé"),
     ("found_many", "{n} trouvés"),
     ("found_size", "{count}, {size}"),
+    ("found_for", "Les noms qui contiennent «\u{a0}{name}\u{a0}»"),
     ("found_nothing_title", "Introuvable"),
     (
         "found_nothing",

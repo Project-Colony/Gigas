@@ -556,7 +556,6 @@ fn file_middle<'a>(
     let height = look.px(kind.main.1 * 0.72);
     // The bars to scale; the words under them take the room they need.
     let gap = look.px(4.0);
-    let room = (width - gap * parts.len().saturating_sub(1) as f32).max(1.0);
     let portion = |share: f32| (share * 1000.0).round().max(1.0) as u16;
     let shares: Vec<f32> = parts
         .iter()
@@ -567,23 +566,13 @@ fn file_middle<'a>(
             .width(Length::FillPortion(portion(*share)))
             .into()
     });
-    let labels = parts.iter().zip(&shares).map(|((name, size, _), share)| {
-        let size = wording::size(*size);
-        let need = measure(
-            name,
-            look.typo.regular,
-            look.px(kind.note).round(),
-            f32::MAX,
-        )
-        .width
-        .max(measure(&size, look.typo.bold, look.px(kind.body).round(), f32::MAX).width)
-            + look.px(12.0);
+    // Each word under the bars as wide as it is: a small file has no room under its
+    // own bar.
+    let labels = parts.iter().map(|(name, size, _)| {
         column![
-            words(look, name.clone(), kind.note, tones.soft)
-                .wrapping(iced::widget::text::Wrapping::None),
-            words(look, size, kind.body, tones.ink).font(look.typo.bold),
+            words(look, name.clone(), kind.note, tones.soft),
+            words(look, wording::size(*size), kind.body, tones.ink).font(look.typo.bold),
         ]
-        .width(Length::FillPortion(portion(share.max(need / room))))
         .into()
     });
     let folder = wording::visible(tree.name(holder));
@@ -609,17 +598,26 @@ fn file_middle<'a>(
             (!locked).then_some(Message::Protect(about.node)),
         ),
     ];
+    let short = matches!(kind.form, Form::Short | Form::Narrow);
     let button_width = look.px(kind.main.2 * 0.7).min(width * 0.45);
     let rows = commands.into_iter().map(|(icon, label, why, message)| {
-        row![
-            page::second_button(look, kind, Some(icon), t(label), message)
-                .height(look.px(kind.main.1 * 0.89))
-                .width(button_width),
-            space().width(look.px(20.0)),
-            page::said(look, kind.body * 0.95, t(why), true),
-        ]
-        .align_y(Vertical::Center)
-        .into()
+        let button = page::second_button(look, kind, Some(icon), t(label), message)
+            .height(look.px(kind.main.1 * 0.89));
+        let why = page::said(look, kind.body * 0.95, t(why), true);
+        // A narrow page puts the sentence under its button.
+        if short {
+            column![button.width(Length::Fill), why]
+                .spacing(look.px(6.0))
+                .into()
+        } else {
+            row![
+                button.width(button_width),
+                space().width(look.px(20.0)),
+                why
+            ]
+            .align_y(Vertical::Center)
+            .into()
+        }
     });
     let _ = app;
     column![
