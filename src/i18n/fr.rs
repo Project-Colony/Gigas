@@ -1130,6 +1130,33 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     // Analysis
     ("scan_cancelled", "L’analyse a été annulée."),
+    // The caches, joined in one sentence
+    ("cache_of_cargo_target", "{size} de compilations Rust"),
+    (
+        "cache_of_cargo_registry",
+        "{size} de paquets Rust téléchargés",
+    ),
+    ("cache_of_node_modules", "{size} de paquets JavaScript"),
+    ("cache_of_npm", "{size} de téléchargements de npm"),
+    ("cache_of_pnpm", "{size} de paquets gardés par pnpm"),
+    ("cache_of_pip", "{size} de téléchargements de pip"),
+    ("cache_of_uv", "{size} de paquets Python gardés par uv"),
+    ("cache_of_go_build", "{size} de compilations Go"),
+    ("cache_of_ccache", "{size} de compilations C et C++"),
+    (
+        "cache_of_sccache",
+        "{size} de compilations gardées par sccache",
+    ),
+    ("cache_of_aur", "{size} de paquets AUR"),
+    ("cache_of_thumbnails", "{size} de miniatures"),
+    ("cache_of_shaders", "{size} de shaders graphiques"),
+    ("cache_of_steam_shaders", "{size} de shaders de Steam"),
+    ("cache_sources_two", "{one} et {two}."),
+    ("cache_all_remade", "Tout se refait au besoin."),
+    (
+        "cache_all_remade_build",
+        "Tout se refait au besoin. La prochaine compilation sera plus longue.",
+    ),
     (
         "scan_stopped_early",
         "L’analyse a été arrêtée. Voici ce qui a été lu.",

@@ -4,6 +4,7 @@ use crate::app::copies::Ask;
 use crate::app::explorer::{About, Explorer, Filter, Stage};
 use crate::app::{App, Message};
 use crate::engine::bin::Refusal;
+use crate::engine::caches::Rule;
 use crate::engine::culprit::Culprit;
 use crate::engine::history::{Change, RECORDED_SIZE, Why};
 use crate::engine::steam;
@@ -991,6 +992,43 @@ fn lines_of(
     lines
 }
 
+/// What the caches of a folder are, the two largest kinds in one sentence as in the
+/// mock-ups ("116 Gio de compilations Rust et 37 Gio de paquets AUR."), then what
+/// happens once they are gone.
+fn sources_of(caches: &[(Rule, u64)]) -> (String, String) {
+    let mut kinds: Vec<(Rule, u64)> = Vec::new();
+    for (rule, size) in caches {
+        match kinds
+            .iter_mut()
+            .find(|(kind, _)| kind.share_key() == rule.share_key())
+        {
+            Some((_, total)) => *total += size,
+            None => kinds.push((*rule, *size)),
+        }
+    }
+    kinds.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
+    let share =
+        |(rule, size): &(Rule, u64)| t_with(rule.share_key(), &[("size", &wording::size(*size))]);
+    match kinds.as_slice() {
+        [] => (String::new(), String::new()),
+        [(rule, size)] => (
+            t_with(rule.source_key(), &[("size", &wording::size(*size))]),
+            t(rule.remade_key()).to_string(),
+        ),
+        [one, two, ..] => {
+            let rules: Vec<Rule> = kinds.iter().map(|(rule, _)| *rule).collect();
+            let remade = Rule::remade_together_key(&rules).unwrap_or(one.0.remade_key());
+            (
+                t_with(
+                    "cache_sources_two",
+                    &[("one", &share(one)), ("two", &share(two))],
+                ),
+                t(remade).to_string(),
+            )
+        }
+    }
+}
+
 fn today(
     app: &App,
     explorer: &Explorer,
@@ -1034,20 +1072,10 @@ fn today(
     let shows_caches = matches!(button, Some((_, _, Message::ShowCaches)));
     let (heading, lines) = if shows_caches {
         let all: u64 = about.caches.iter().map(|(_, size)| size).sum();
-        let sources: Vec<String> = about
-            .caches
-            .iter()
-            .take(if kind.form == Form::Stacked { 1 } else { 2 })
-            .map(|(rule, size)| t_with(rule.source_key(), &[("size", &wording::size(*size))]))
-            .collect();
-        let remade = about
-            .caches
-            .first()
-            .map(|(rule, _)| t(rule.remade_key()).to_string())
-            .unwrap_or_default();
+        let (sources, remade) = sources_of(&about.caches);
         (
             t_with("can_go_from_here", &[("size", &wording::size(all))]),
-            vec![(sources.join(" "), false), (remade, true)],
+            vec![(sources, false), (remade, true)],
         )
     } else {
         (fact, vec![(follows, true)])
@@ -1574,4 +1602,46 @@ fn explanation(app: &App, explorer: &Explorer, about: &About) -> (String, String
         t_with("modified_on", &[("day", &day)]),
         t_with("that_is", &[("ago", &ago)]),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GIB: u64 = 1 << 30;
+
+    #[test]
+    fn two_kinds_of_caches_are_said_in_one_sentence() {
+        let size = |gib: u64| wording::size(gib * GIB);
+        let share = |rule: Rule, gib: u64| t_with(rule.share_key(), &[("size", &size(gib))]);
+        // Builds of two profiles are one kind; paru comes second (main.png).
+        let caches = [
+            (Rule::CargoTarget, 100),
+            (Rule::Paru, 37),
+            (Rule::CargoProfile, 16),
+        ]
+        .map(|(rule, gib)| (rule, gib * GIB));
+        let (sources, remade) = sources_of(&caches);
+        let two = [
+            ("one", share(Rule::CargoTarget, 116)),
+            ("two", share(Rule::Paru, 37)),
+        ];
+        let two = two.iter().map(|(key, words)| (*key, words.as_str()));
+        assert_eq!(
+            sources,
+            t_with("cache_sources_two", &two.collect::<Vec<_>>())
+        );
+        assert_eq!(remade, t("cache_all_remade_build"));
+        // A node_modules does not come back by itself.
+        let caches = [(Rule::NodeModules, 3 * GIB), (Rule::Thumbnails, GIB)];
+        assert_eq!(sources_of(&caches).1, t("cache_after_node_modules"));
+        // One kind keeps its own sentence.
+        let (sources, remade) = sources_of(&[(Rule::Paru, 37 * GIB)]);
+        let one = t_with(Rule::Paru.source_key(), &[("size", &size(37))]);
+        assert_eq!(
+            (sources, remade),
+            (one, t(Rule::Paru.remade_key()).to_string())
+        );
+        assert_eq!(sources_of(&[]), (String::new(), String::new()));
+    }
 }

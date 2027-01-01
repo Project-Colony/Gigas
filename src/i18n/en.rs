@@ -1032,6 +1032,30 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("cache_from_steam_shaders", "{size} are Steam shaders."),
     // Analysis
     ("scan_cancelled", "The analysis was cancelled."),
+    // The caches, joined in one sentence
+    ("cache_of_cargo_target", "{size} of Rust builds"),
+    (
+        "cache_of_cargo_registry",
+        "{size} of downloaded Rust packages",
+    ),
+    ("cache_of_node_modules", "{size} of JavaScript packages"),
+    ("cache_of_npm", "{size} of npm downloads"),
+    ("cache_of_pnpm", "{size} of packages kept by pnpm"),
+    ("cache_of_pip", "{size} of pip downloads"),
+    ("cache_of_uv", "{size} of Python packages kept by uv"),
+    ("cache_of_go_build", "{size} of Go builds"),
+    ("cache_of_ccache", "{size} of C and C++ builds"),
+    ("cache_of_sccache", "{size} of builds kept by sccache"),
+    ("cache_of_aur", "{size} of AUR packages"),
+    ("cache_of_thumbnails", "{size} of thumbnails"),
+    ("cache_of_shaders", "{size} of graphics shaders"),
+    ("cache_of_steam_shaders", "{size} of Steam shaders"),
+    ("cache_sources_two", "{one} and {two}."),
+    ("cache_all_remade", "All of it comes back when needed."),
+    (
+        "cache_all_remade_build",
+        "All of it comes back when needed. The next build takes longer.",
+    ),
     (
         "scan_stopped_early",
         "The analysis was stopped. This is what was read so far.",
