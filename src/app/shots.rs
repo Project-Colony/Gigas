@@ -940,6 +940,61 @@ fn shots_of_the_cadran_lists() {
     });
 }
 
+/// A whole frame of the cadran on the processor, as without a graphics card: the
+/// pointer moves over the dial, the window is drawn and made into pixels. At one pixel
+/// for one in the window of main.png, then at two for one in the window of half of it.
+///
+/// Run with `cargo test --release -- --ignored --nocapture a_frame_of_the_cadran`.
+#[test]
+#[ignore = "measures the time of a frame, which says something in release only"]
+fn a_frame_of_the_cadran_on_the_processor() {
+    with_globals(|| {
+        for (width, height, scale) in [(2540.0, 1400.0, 1.0), (1270.0, 700.0, 2.0)] {
+            let app = cadran_at(width, height);
+            let mut window = Window::new(&app);
+            window.settle();
+            let theme = app.theme();
+            let style = Style {
+                text_color: Color::BLACK,
+            };
+            let size = Size::new((width * scale) as u32, (height * scale) as u32);
+            let ground = theme.palette().background;
+            let look = crate::ui::Look::current(app.window);
+            let plan = crate::ui::Plan::new(app.window, &look);
+            let mut times: Vec<_> = (0..30)
+                .map(|step| {
+                    let start = Instant::now();
+                    let angle = step as f32 * 0.2;
+                    let far = plan.radius * 0.7;
+                    window.point_at(Point::new(
+                        plan.circle.x + far * angle.cos(),
+                        plan.circle.y + far * angle.sin(),
+                    ));
+                    window.frame(Instant::now());
+                    window
+                        .interface
+                        .draw(&mut window.renderer, &theme, &style, window.cursor);
+                    let pixels = window.renderer.screenshot(size, scale, ground);
+                    assert!(!pixels.is_empty());
+                    start.elapsed()
+                })
+                .collect();
+            times.sort();
+            println!(
+                "{width}x{height} at {scale}: half under {:?}, all under {:?}",
+                times[15], times[29]
+            );
+            // 80 and 120 ms on a processor of 2026 (the old circle: 10 ms): the
+            // painted pictures are blended at each frame. Twice that is a fault.
+            assert!(
+                times[15] < Duration::from_millis(250),
+                "{width}x{height} at {scale}: {:?}",
+                times[15]
+            );
+        }
+    });
+}
+
 /// The windows the cadran is drawn in: the three of the mock-ups, the usual screens,
 /// halves and quarters of them, and the smallest window.
 const SIZES: [(f32, f32); 10] = [
