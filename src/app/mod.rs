@@ -26,6 +26,8 @@ mod layout_tests;
 #[cfg(test)]
 mod live;
 #[cfg(test)]
+mod page_tests;
+#[cfg(test)]
 mod redraw_tests;
 #[cfg(test)]
 mod shots;
@@ -396,6 +398,9 @@ pub enum Message {
     /// What the bins hold, even when something waits.
     ShowContents,
     SideLine(usize),
+    /// The arrows go to a line of what waits, or of the bin: both are on one page.
+    WaitingLine(usize),
+    BinLine(usize),
     TableScrolled(f32),
     SideScrolled(f32),
 
@@ -403,6 +408,10 @@ pub enum Message {
     SetAside(Vec<NodeId>),
     /// The same with what is ticked, then shows what waits.
     SetTickedAside,
+    /// Puts parts next to the bin, then asks about moving what waits.
+    ToTheBin(Vec<NodeId>),
+    /// The same with what is ticked.
+    TickedToTheBin,
     TakeOut(PathBuf),
     TakeAllOut,
 
@@ -893,6 +902,17 @@ impl App {
             }
             Message::ShowBin if !self.waiting.items().is_empty() => {
                 self.open_side(Side::Waiting(0));
+                return self.read_bin();
+            }
+            Message::WaitingLine(index) => {
+                if matches!(self.side, Side::Waiting(_) | Side::Bin(_)) {
+                    self.side = Side::Waiting(index);
+                }
+            }
+            Message::BinLine(index) => {
+                if matches!(self.side, Side::Waiting(_) | Side::Bin(_)) {
+                    self.side = Side::Bin(index);
+                }
             }
             Message::ShowBin | Message::ShowContents => {
                 self.open_side(Side::Bin(0));
@@ -907,6 +927,29 @@ impl App {
             Message::SideScrolled(offset) => self.side_offset = offset,
 
             Message::SetAside(nodes) => return self.set_aside(&nodes),
+            Message::TickedToTheBin => {
+                let Screen::Ready(explorer) = &self.screen else {
+                    return Task::none();
+                };
+                let nodes = explorer.by_size(explorer.ticked().iter().copied());
+                self.explore_beside(Explorer::untick_all);
+                return self.update(Message::ToTheBin(nodes));
+            }
+            Message::ToTheBin(nodes) => {
+                let told = self.set_aside(&nodes);
+                // Only when they all wait now: a refusal has been told.
+                let Screen::Ready(explorer) = &self.screen else {
+                    return told;
+                };
+                let tree = explorer.tree();
+                let all_wait = nodes
+                    .iter()
+                    .all(|node| self.waiting.holding(&tree.path(*node)).is_some());
+                if !all_wait {
+                    return told;
+                }
+                return Task::batch([told, self.ask_to_move()]);
+            }
             Message::SetTickedAside => {
                 let Screen::Ready(explorer) = &self.screen else {
                     return Task::none();

@@ -376,10 +376,37 @@ impl App {
             (Side::Copies(_), Screen::Ready(explorer)) => self.copy_lines(explorer),
             _ => 0,
         };
+        let last = count.saturating_sub(1);
+        // What waits and the bin are one page: the arrows cross from one to the other.
+        let waiting = self.waiting.items().len();
+        let binned = self.bin.items.len();
+        let crossing = match (&self.side, key) {
+            (Side::Waiting(line), Named::ArrowDown | Named::PageDown | Named::End)
+                if binned > 0 && (*line >= last || key == Named::End) =>
+            {
+                Some(Side::Bin(if key == Named::End { binned - 1 } else { 0 }))
+            }
+            (Side::Bin(line), Named::ArrowUp | Named::PageUp | Named::Home)
+                if waiting > 0 && (*line == 0 || key == Named::Home) =>
+            {
+                Some(Side::Waiting(if key == Named::Home {
+                    0
+                } else {
+                    waiting - 1
+                }))
+            }
+            _ => None,
+        };
+        if let Some(side) = crossing {
+            self.side = side;
+            let look = Look::current(self.window);
+            let width = screens::content_width(self);
+            let heights = screens::waiting::heights(self, &look, width);
+            return rows::reveal(SIDE, heights.place(screens::waiting::index_of(self)));
+        }
         let Some(line) = self.side_line() else {
             return Task::none();
         };
-        let last = count.saturating_sub(1);
         let next = match key {
             Named::ArrowDown => line.saturating_add(1),
             Named::ArrowUp => line.saturating_sub(1),
@@ -398,6 +425,10 @@ impl App {
                 screens::caches::heights(self, explorer, &look, width)
             }
             (Side::Copies(_), Screen::Ready(explorer)) => screens::copies::heights(self, explorer),
+            (Side::Waiting(_) | Side::Bin(_), _) => {
+                let heights = screens::waiting::heights(self, &look, width);
+                return rows::reveal(SIDE, heights.place(screens::waiting::index_of(self)));
+            }
             _ => Heights::Same(count, screens::side_line_height(&look)),
         };
         rows::reveal(SIDE, heights.place(line))

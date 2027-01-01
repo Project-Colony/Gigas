@@ -11,7 +11,7 @@ use iced::keyboard::Modifiers;
 use iced::keyboard::key::Named;
 
 /// The name of a message, without what it carries.
-fn name_of(message: &Message) -> String {
+pub(super) fn name_of(message: &Message) -> String {
     let all = format!("{message:?}");
     all.split(['(', ' ', '{'])
         .next()
@@ -36,7 +36,7 @@ fn busy(width: f32, height: f32) -> App {
 
 /// What Enter does on each control that Tab stops at, in their order, once around. A
 /// message that carries a stage keeps it: the three views are told apart.
-fn what_tab_and_enter_do(app: App) -> Vec<String> {
+pub(super) fn what_tab_and_enter_do(app: App) -> Vec<String> {
     let mut live = Live::new(app);
     let mut all = Vec::new();
     for _ in 0..130 {

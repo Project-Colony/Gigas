@@ -1,34 +1,34 @@
 //! What can go below the chosen part: the known caches, grouped by kind, with
 //! what happens once they are gone. Nothing is ticked in advance.
 
-use super::list::foot;
-use super::{folder_name, list_line, short_path, side_title};
+use super::page::{self, Command, Foot, Type};
+use super::{folder_name, short_path};
 use crate::app::explorer::{CacheLine, Explorer};
 use crate::app::{App, Message, SIDE};
 use crate::engine::advice::{Advice, What};
 use crate::engine::caches::Rule;
 use crate::engine::tree::NodeId;
 use crate::i18n::{t, t_with};
-use crate::ui::Look;
-use crate::ui::controls::{
-    Tick, bold, command, detail, link_in, links, lock, one_line, outline, tick, unfold, waits,
-    words,
-};
-use crate::ui::fit::measure;
+use crate::ui::controls::{Tick, bold, command, lock, one_line, tick_sized, unfold, waits, words};
+use crate::ui::fit::{fit, measure};
 use crate::ui::rows::{Heights, Rows};
+use crate::ui::{Look, icons};
 use crate::wording;
 use iced::alignment::Vertical;
 use iced::widget::{Column, column, container, row, space};
 use iced::{Element, Length, Padding};
 use std::path::Path;
 
+/// The page of what can go, and its foot: what is ticked, what the disk will have, and
+/// the way to the bin.
 pub fn view<'a>(
     app: &'a App,
     explorer: &'a Explorer,
     look: &Look,
+    kind: &Type,
     width: f32,
     line: usize,
-) -> Element<'a, Message> {
+) -> (Element<'a, Message>, Foot) {
     let tree = explorer.tree();
     let below = explorer.caches_below();
     let is_everything = below == tree.root();
@@ -38,15 +38,13 @@ pub fn view<'a>(
     } else {
         t_with("what_can_go_in", &[("folder", &place)])
     };
-    let (kept, kept_size) = explorer.protected_caches();
-    let kept = (kept > 0).then(|| {
-        let count = wording::count("caches_kept", kept as u64);
-        let size = wording::size(kept_size);
-        let text = t_with("caches_kept_size", &[("count", &count), ("size", &size)]);
-        words(look, text, 12.0, look.faint)
-    });
-    let page = column![side_title(look, &title, width)].spacing(look.px(10.0));
-
+    let total = explorer.what_can_go().in_folder(below);
+    let total = wording::size(total);
+    let page = column![
+        scope(app, explorer, look, kind, width),
+        space().height(look.px(kind.title * 0.45)),
+        page::title_line(look, kind, &title, Some(&total), width),
+    ];
     let lines = explorer.cache_lines();
     if lines.is_empty() {
         let nothing = if is_everything {
@@ -54,12 +52,20 @@ pub fn view<'a>(
         } else {
             t_with("no_cache", &[("folder", &place)])
         };
-        let everywhere = outline(look, t("see_all_caches"), Some(Message::ShowAllCaches));
-        return page
-            .push(words(look, nothing, 15.0, look.muted))
-            .push(kept)
+        let everywhere = page::small_button(
+            look,
+            kind,
+            Some("go"),
+            t("see_all_caches"),
+            Some(Message::ShowAllCaches),
+        );
+        let page = page
+            .push(space().height(look.px(10.0)))
+            .push(page::said(look, kind.body, nothing, true))
+            .push(space().height(look.px(14.0)))
             .push((!is_everything).then_some(everywhere))
-            .into();
+            .push(protected(explorer, look, kind, width));
+        return (page.into(), Foot::default());
     }
 
     let rows = Rows {
@@ -70,49 +76,188 @@ pub fn view<'a>(
         has_head: false,
     };
     let look = *look;
+    let kind_copy = *kind;
     let list = rows.view(
         &look,
         |index| {
             let (top, bottom) = rows.heights.place(index);
             if lines[index] == CacheLine::ToOthers {
-                return to_others(&look, bottom - top);
+                return to_others(&look, &kind_copy, bottom - top);
             }
             let entry = Entry::new(app, explorer, &lines[index]);
-            entry.view(&look, width, bottom - top, index, index == line)
+            entry.view(&look, &kind_copy, width, bottom - top, index, index == line)
         },
         Message::SideScrolled,
     );
-    page.push(words(&look, t("nothing_ticked_first"), 13.0, look.muted))
-        .push(app.prefs.protected.is_empty().then(|| own_list(&look)))
+    let page = page
+        .push(space().height(look.px(kind.body * 0.5)))
+        .push(page::said(
+            &look,
+            kind.body,
+            t("nothing_ticked_first"),
+            true,
+        ))
+        .push(space().height(look.px(kind.body * 0.8)))
+        .push(page::rule(&look))
         .push(list)
-        .push(kept)
-        .push(foot(&look, explorer.ticked().len(), explorer.ticked_gain()))
+        .push(protected(explorer, &look, kind, width));
+    (page.into(), foot_of(app, explorer, kind))
+}
+
+/// The switch between the whole analysis and the chosen part, when the chosen part has
+/// caches of its own; otherwise where the page looks. Then the way back.
+fn scope<'a>(
+    app: &App,
+    explorer: &Explorer,
+    look: &Look,
+    kind: &Type,
+    width: f32,
+) -> Element<'a, Message> {
+    let tree = explorer.tree();
+    let root = tree.root();
+    let below = explorer.caches_below();
+    let chosen = explorer
+        .about()
+        .filter(|about| about.node != root && !about.caches.is_empty());
+    let close = page::small_button(
+        look,
+        kind,
+        Some("cross"),
+        t("close"),
+        Some(Message::CloseSide),
+    );
+    let Some(about) = chosen.filter(|_| explorer.travel().is_none()) else {
+        let place = super::in_place(app, &tree.path(below));
+        return page::closing(look, kind, &place, width);
+    };
+    let all = t_with(
+        "scope_of",
+        &[
+            ("folder", &folder_name(app, &tree.path(root))),
+            ("size", &wording::size(explorer.can_go_in_all())),
+        ],
+    );
+    let own: u64 = about.caches.iter().map(|(_, size)| size).sum();
+    let part = t_with(
+        "scope_of",
+        &[
+            ("folder", &explorer.name_of(about.node)),
+            ("size", &wording::size(own)),
+        ],
+    );
+    let room = (width - look.px(150.0)).max(look.px(200.0));
+    let switch = page::switch(
+        look,
+        kind,
+        [
+            (all, below == root, Message::ShowAllCaches),
+            (part, below == about.node, Message::ShowCaches),
+        ],
+        room,
+    );
+    row![switch, space().width(Length::Fill), close]
+        .align_y(Vertical::Center)
+        .width(width)
         .into()
 }
 
-/// Gigas cannot tell which caches the user wants to keep: their own list does.
-fn own_list<'a>(look: &Look) -> Element<'a, Message> {
-    let empty = container(words(look, t("own_list_empty"), 12.0, look.muted));
-    let empty = empty.padding(Padding::from([look.px(5.0), 0.0]));
-    let color = look.text_in(look.accent);
-    let fill = link_in(
+/// The protected folders are never offered, and the caches that a rule keeps.
+fn protected<'a>(
+    explorer: &Explorer,
+    look: &Look,
+    kind: &Type,
+    width: f32,
+) -> Element<'a, Message> {
+    let (kept, kept_size) = explorer.protected_caches();
+    let kept = (kept > 0).then(|| {
+        let count = wording::count("caches_kept", kept as u64);
+        let size = wording::size(kept_size);
+        let text = t_with("caches_kept_size", &[("count", &count), ("size", &size)]);
+        page::said(look, kind.note, text, true)
+    });
+    let which = page::small_button(
         look,
-        t("own_list_fill"),
-        color,
+        kind,
+        Some("list"),
+        t("which_ones"),
         Some(Message::ShowProtection),
     );
-    links(look, [empty.into(), fill.into()])
+    let icon = look.px(kind.body * 1.25).round();
+    let line = row![
+        icons::view("lock", icon, look.px(1.5), look.tones.soft),
+        space().width(look.px(kind.body * 0.9)),
+        words(
+            look,
+            t("protected_never_offered"),
+            kind.body,
+            look.tones.soft
+        )
+        .width(Length::Fill),
+        which,
+    ]
+    .align_y(Vertical::Center)
+    .width(width);
+    column![page::rule(look), space().height(look.px(14.0)), line]
+        .push(kept)
+        .spacing(look.px(4.0))
+        .into()
+}
+
+/// What is ticked, what the disk will have once the bin is emptied, and the two ways.
+fn foot_of(app: &App, explorer: &Explorer, kind: &Type) -> Foot {
+    let _ = kind;
+    let count = explorer.ticked().len();
+    let gain = explorer.ticked_gain();
+    let title = if count == 0 {
+        t("nothing_ticked").to_string()
+    } else {
+        let count = wording::count("ticked", count as u64);
+        t_with(
+            "ticked_total",
+            &[("count", &count), ("size", &wording::size(gain))],
+        )
+    };
+    let space = app
+        .disk_holding(&explorer.report().request.root)
+        .and_then(|disk| disk.space);
+    let sentence = space.filter(|_| gain > 0).map(|space| {
+        t_with(
+            "bin_emptied_free",
+            &[
+                ("after", &wording::size(space.free + gain)),
+                ("free", &wording::amount(space.free).0),
+            ],
+        )
+    });
+    let ticked = count > 0;
+    Foot {
+        title: Some(title),
+        sentence: sentence.or_else(|| Some(t("tick_to_see").to_string())),
+        rows: vec![vec![
+            Command::main(
+                t("put_in_the_bin"),
+                Some("bin"),
+                ticked.then_some(Message::TickedToTheBin),
+            ),
+            Command {
+                label: t("set_aside").to_string(),
+                icon: Some("later"),
+                message: ticked.then_some(Message::SetTickedAside),
+                main: false,
+            },
+        ]],
+    }
 }
 
 /// Above what other programs clean.
-fn to_others<'a>(look: &Look, height: f32) -> Element<'a, Message> {
+fn to_others<'a>(look: &Look, kind: &Type, height: f32) -> Element<'a, Message> {
     let texts = column![
-        bold(look, t("to_others"), 14.0, look.heading),
-        words(look, t("to_others_desc"), 11.0, look.muted),
+        bold(look, t("to_others"), kind.item.0 * 1.1, look.tones.ink),
+        words(look, t("to_others_desc"), kind.item.1, look.tones.soft),
     ]
-    .spacing(look.px(1.0));
+    .spacing(look.px(2.0));
     container(texts)
-        .padding(Padding::ZERO.left(look.px(9.0)).bottom(look.px(4.0)))
+        .padding(Padding::ZERO.bottom(look.px(8.0)))
         .align_bottom(height)
         .into()
 }
@@ -129,12 +274,13 @@ pub fn build_folder(explorer: &Explorer, line: &CacheLine) -> Option<NodeId> {
 
 /// The heights of the lines: what is written in them differs.
 pub fn heights(app: &App, explorer: &Explorer, look: &Look, width: f32) -> Heights {
+    let kind = super::page_type(app, look);
     let lines = explorer.cache_lines().iter();
     Heights::Each(
         lines
             .map(|line| match line {
-                CacheLine::ToOthers => look.px(56.0).round(),
-                line => Entry::new(app, explorer, line).height(look, width),
+                CacheLine::ToOthers => look.px(72.0).round(),
+                line => Entry::new(app, explorer, line).height(look, &kind, width),
             })
             .collect(),
     )
@@ -243,10 +389,11 @@ impl Entry {
                 if explorer.game_of(*node).is_some() {
                     name = game(explorer, *node);
                 }
-                let above = short_path(app, above);
+                // The kind above says where they are: the line says when it changed.
+                let _ = above;
                 Self {
                     name,
-                    details: vec![format!("{above}, {}", changed(*node))],
+                    details: vec![changed(*node)],
                     size: tree.node(*node).size,
                     nodes: explorer.with_ticked(*node),
                     sign: sign(node),
@@ -306,45 +453,60 @@ impl Entry {
     }
 
     fn indent(&self, look: &Look) -> f32 {
-        look.px(18.0) * f32::from(self.depth)
+        look.px(38.4) * f32::from(self.depth)
+    }
+
+    /// The sizes of the words: larger for a kind, as the mock-up.
+    fn sizes(&self, kind: &Type) -> (f32, f32) {
+        let (name, detail, _) = kind.item;
+        if self.depth == 0 {
+            (name * 1.2, detail * 1.06)
+        } else {
+            (name, detail)
+        }
     }
 
     /// The room of the texts: the tick and the margins are taken off.
     fn room(&self, look: &Look, width: f32) -> f32 {
-        width - look.px(32.0 + 26.0) - self.indent(look)
+        width - look.px(40.0 + 16.0) - self.indent(look)
     }
 
-    fn height(&self, look: &Look, width: f32) -> f32 {
-        let size = look.px(11.0).round();
+    fn height(&self, look: &Look, kind: &Type, width: f32) -> f32 {
+        let (name, detail) = self.sizes(kind);
+        let size = look.px(detail).round();
         let room = self.room(look, width);
-        let lines = self.details.iter().map(|text| {
+        // A folder of a kind says when it changed beside its name.
+        let details: &[String] = if self.depth > 0 { &[] } else { &self.details };
+        let lines = details.iter().map(|text| {
             let taken = measure(text, look.typo.regular, size, room).height;
-            (taken / (size * 1.3))
-                .round()
-                .clamp(1.0, f32::from(look.detail_lines))
+            (taken / (size * 1.3)).round().clamp(1.0, 2.0)
         });
         let more = if self.command.is_some() {
             let size = look.px(12.0).round();
             let room = room - look.px(20.0 + 12.0 + 60.0);
             let command = self.command.as_deref().unwrap_or_default();
             let taken = measure(command, look.typo.regular, size, room).height;
-            taken / look.typo.scale + 20.0
+            taken + look.px(20.0)
         } else {
             0.0
         };
-        look.px(31.0 + 15.0 * lines.sum::<f32>() + more).round()
+        let pad = if self.depth > 0 { 18.0 } else { 20.0 };
+        (look.px(2.0 * pad + name * 1.3) + lines.sum::<f32>() * (size * 1.3 + look.px(4.0)) + more)
+            .round()
     }
 
     fn view<'a>(
         &self,
         look: &Look,
+        kind: &Type,
         width: f32,
         height: f32,
         index: usize,
         is_chosen: bool,
     ) -> Element<'a, Message> {
+        let tones = look.tones;
         let room = self.room(look, width);
-        let size = if self.depth > 0 { 13.0 } else { 14.0 };
+        let (size, detail_size) = self.sizes(kind);
         let ways = self.parts.map(|(node, is_open, count)| {
             let label = wording::count("parts", count as u64);
             let taken = measure(&label, look.typo.regular, look.px(12.0).round(), f32::MAX).width;
@@ -353,32 +515,72 @@ impl Entry {
             (way, taken + look.px(12.0 + 16.0))
         });
         let taken = ways.as_ref().map_or(0.0, |(_, taken)| *taken);
-        let name_room = room - look.px(84.0) - taken;
-        let amount = words(look, wording::size(self.size), size, look.heading);
-        let amount = if self.depth > 0 {
-            amount
+        let is_deep = self.depth > 0;
+        let beside = if is_deep {
+            self.details.first().cloned().unwrap_or_default()
         } else {
-            amount.font(look.typo.bold)
+            String::new()
         };
+        let beside_width = measure(
+            &beside,
+            look.typo.regular,
+            look.px(detail_size).round(),
+            f32::MAX,
+        )
+        .width;
+        let name_room = (room - look.px(110.0) - taken - beside_width).max(look.px(60.0));
+        let font = if is_deep {
+            look.typo.medium
+        } else {
+            look.typo.bold
+        };
+        let amount = words(look, wording::size(self.size), size, tones.ink).font(font);
         let first = row![
-            one_line(look, &self.name, size, look.heading, name_room, true).width(Length::Fill),
+            one_line(look, &self.name, size, tones.ink, name_room, !is_deep)
+                .font(font)
+                .width(Length::Fill),
         ]
         .push(ways.map(|(way, _)| way))
+        .push(is_deep.then(|| {
+            container(one_line(
+                look,
+                &beside,
+                detail_size,
+                tones.soft,
+                beside_width + 2.0,
+                false,
+            ))
+            .padding(Padding::ZERO.right(look.px(24.0)))
+        }))
         .push(amount)
         .spacing(look.px(10.0))
         .align_y(Vertical::Center);
-        let details = self
-            .details
-            .iter()
-            .map(|text| detail(look, text, room).into());
-        let (sign, message) = match &self.sign {
+        let details = if is_deep { &[][..] } else { &self.details[..] };
+        let details = details.iter().map(|text| {
+            let text = fit(
+                text,
+                look.typo.regular,
+                look.px(detail_size).round(),
+                room,
+                2,
+            );
+            words(look, text, detail_size, tones.soft).into()
+        });
+        let box_size = kind.item.0 * 1.5;
+        let (sign, message, ticked) = match &self.sign {
             Sign::Box(state, message) => {
-                let sign = tick(look, *state, message.clone()).into();
-                (sign, message.clone())
+                let tick = tick_sized(look, *state, box_size, message.clone());
+                let sign: Element<'a, Message> = if is_deep {
+                    tick.into()
+                } else {
+                    // Level with the name, as in the mock-up.
+                    container(tick).height(look.px(size * 1.3)).into()
+                };
+                (sign, message.clone(), *state == Tick::Yes)
             }
-            Sign::Waits => (waits(look), Message::SideLine(index)),
-            Sign::Busy => (lock(look), Message::SideLine(index)),
-            Sign::Command => (terminal(look), Message::SideLine(index)),
+            Sign::Waits => (waits(look), Message::SideLine(index), false),
+            Sign::Busy => (lock(look), Message::SideLine(index), false),
+            Sign::Command => (terminal(look), Message::SideLine(index), false),
         };
         let command = self.command.as_ref().map(|text| {
             let copy = Message::CopyCommand(text.clone());
@@ -388,17 +590,43 @@ impl Entry {
         let line = row![
             space().width(self.indent(look)),
             sign,
+            space().width(look.px(12.0)),
             column![first, Column::with_children(details)]
                 .push(command)
-                .spacing(look.px(1.0))
+                .spacing(look.px(4.0))
                 .width(Length::Fill),
-            space().width(look.px(14.0)),
+            space().width(look.px(12.0)),
         ]
-        .align_y(Vertical::Center);
+        .align_y(if is_deep {
+            Vertical::Center
+        } else {
+            Vertical::Top
+        });
         let line = container(line)
             .height(Length::Fill)
-            .align_y(Vertical::Center);
-        let line = list_line(look, line, height, is_chosen, message);
+            .padding(Padding::ZERO.top(if is_deep { 0.0 } else { look.px(18.0) }))
+            .align_y(if is_deep {
+                Vertical::Center
+            } else {
+                Vertical::Top
+            });
+        let lit = ticked && is_deep;
+        // A kind starts with a rule, as in the mock-up: the first one has the rule of
+        // the page above it.
+        let line: Element<'a, Message> = if is_deep || index == 0 {
+            line.into()
+        } else {
+            column![page::rule(look), line].into()
+        };
+        let line = page::line(
+            look,
+            line,
+            height,
+            is_chosen,
+            lit,
+            self.indent(look),
+            message,
+        );
         match &self.sign {
             Sign::Box(..) => line
                 .on_drag(Message::Carry(self.nodes.clone()), Message::Drop(false))

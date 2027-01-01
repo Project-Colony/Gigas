@@ -19,7 +19,7 @@ pub mod preferences;
 mod rest;
 mod start;
 mod top;
-mod waiting;
+pub mod waiting;
 mod where_to;
 
 use crate::NAME;
@@ -31,9 +31,9 @@ use crate::engine::trash;
 use crate::engine::tree::NodeId;
 use crate::i18n::{t, t_with};
 use crate::ui::carry::Carry;
-use crate::ui::controls::{self, LINK_SIDE, bold, lines_of_links, link, link_in, links, words};
+use crate::ui::controls::{self, LINK_SIDE, lines_of_links, link, link_in, links, words};
 use crate::ui::crown::{self, Key};
-use crate::ui::fit::{fit, measure};
+use crate::ui::fit::measure;
 use crate::ui::look::mix;
 use crate::ui::metal;
 use crate::ui::plan::{Keys, NARROW_MARGIN};
@@ -54,20 +54,42 @@ pub fn side_line_height(look: &Look) -> f32 {
 /// Free space around a message.
 const NOTICE_MARGIN: f32 = 10.0;
 
+/// A message in two parts: its first sentence, as a title, and the rest.
+fn notice_parts(text: &str) -> (String, Option<String>) {
+    match text.find(". ") {
+        Some(end) if end + 2 < text.len() => (
+            text[..=end].to_string(),
+            Some(text[end + 2..].trim().to_string()),
+        ),
+        _ => (text.to_string(), None),
+    }
+}
+
+/// The label of the one button of a message.
+fn notice_button(notice: &Notice) -> &'static str {
+    if notice.can_undo {
+        t("undo")
+    } else {
+        t("dismiss")
+    }
+}
+
 /// The width of the text of a message, and the height of the whole of it.
 fn notice_size(look: &Look, notice: &Notice, window: Size) -> Size {
     let regular = look.typo.regular;
-    let small = look.px(12.0).round();
-    let button = measure(t("dismiss"), regular, small, f32::MAX).width;
-    let undo = if notice.can_undo {
-        measure(t("undo"), regular, small, f32::MAX).width + look.px(18.0 + 2.0 * LINK_SIDE)
-    } else {
-        0.0
-    };
-    let around = 2.0 * NOTICE_MARGIN + look.px(3.0 * 18.0) + button + undo + 4.0;
-    let most = look.px(620.0).min(window.width - around);
-    let text = measure(&notice.text, regular, look.px(13.0).round(), most);
-    let height = text.height + look.px(2.0 * 12.0) + 2.0 * NOTICE_MARGIN;
+    let small = look.px(13.6).round();
+    let button = measure(notice_button(notice), look.typo.medium, small, f32::MAX).width
+        + look.px(13.6 * 3.9);
+    let around =
+        2.0 * NOTICE_MARGIN + look.px(5.0 + 14.0 + 22.0 + 14.0 + 18.0 + 14.0) + button + 4.0;
+    let most = look.px(560.0).min(window.width - around);
+    let (title, line) = notice_parts(&notice.text);
+    let title = measure(&title, look.typo.bold, look.px(13.6).round(), most);
+    let line = line.map_or(Size::ZERO, |line| {
+        measure(&line, regular, look.px(12.0).round(), most)
+    });
+    let text = Size::new(title.width.max(line.width), title.height + line.height);
+    let height = text.height.max(look.px(35.2)) + look.px(2.0 * 12.0) + 2.0 * NOTICE_MARGIN;
     Size::new(text.width.ceil() + 1.0, height)
 }
 
@@ -99,13 +121,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
         if is_beside {
             // Over the head of the page, for seven seconds.
             let margins = page::margins(&look, &plan);
-            let width = (plan.side.width - 2.0 * margins.side).max(0.0);
+            let width = (plan.side.width - 2.0 * look.px(margins.side)).max(0.0);
             let text = notice_size(&look, notice, Size::new(width, app.window.height)).width;
             let toast = toast(&look, notice, text.min(width));
             let above = app.window.height - room.height;
             pin(container(toast).width(width).align_x(Horizontal::Right))
-                .x(plan.side.x + margins.side)
-                .y(above + plan.side.y + margins.top * 0.5)
+                .x(plan.side.x + look.px(margins.side))
+                .y(above + plan.side.y + look.px(margins.top) * 0.5)
                 .into()
         } else {
             let width = notice_size(&look, notice, app.window).width;
@@ -128,6 +150,24 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .into()
 }
 
+/// The sizes of the page in the window of `app`.
+pub fn page_type(app: &App, look: &Look) -> page::Type {
+    page::sizes(look, Plan::new(page_size(app), look).form)
+}
+
+/// "Dans le dossier personnel", "Dans Jeux": where a page looks.
+pub(super) fn in_place(app: &App, path: &FilePath) -> String {
+    let is_home = app
+        .places
+        .as_ref()
+        .is_some_and(|places| places.home == path);
+    if is_home {
+        t("in_the_home_folder").to_string()
+    } else {
+        t_with("in_folder", &[("folder", &folder_name(app, path))])
+    }
+}
+
 /// The inner width of the page, where its lists are.
 pub fn content_width(app: &App) -> f32 {
     let look = Look::current(app.window);
@@ -135,7 +175,7 @@ pub fn content_width(app: &App) -> f32 {
     if plan.narrow {
         plan.side.width
     } else {
-        page::inner(&look, &plan, plan.side, false).width
+        page::inner(&look, &plan, plan.side, &page::Foot::default()).width
     }
 }
 
@@ -398,7 +438,7 @@ fn key_list(app: &App, plan: &Plan) -> Vec<Key<Message>> {
 }
 
 /// An icon for a command of the foot of the page.
-fn icon_of(message: &Message) -> Option<&'static str> {
+pub(super) fn icon_of(message: &Message) -> Option<&'static str> {
     Some(match message {
         Message::Enter(_) => "enter",
         Message::OpenFolder(_) => "explorer",
@@ -416,6 +456,8 @@ fn icon_of(message: &Message) -> Option<&'static str> {
         Message::ShowCaches | Message::ShowAllCaches => "go",
         Message::Up => "up",
         Message::ShowBin => "later",
+        Message::TakeOut(_) => "cross",
+        Message::Uninstall(_) | Message::ToTheBin(_) | Message::AskToMove => "bin",
         _ => return None,
     })
 }
@@ -423,24 +465,21 @@ fn icon_of(message: &Message) -> Option<&'static str> {
 /// The page, with what it holds for the side that is open.
 fn the_page<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message> {
     let at = plan.side;
-    let mut room = page::inner(look, plan, at, true);
     let lines = corners::lines_for_the_page(app, look, plan);
+    let mut room = at;
     if lines.is_some() {
         room.height -= look.px(12.0).round() * 1.3 + look.px(10.0) + look.px(8.0);
     }
-    let (content, foot) = side(app, look, plan, room, true);
+    let (content, mut foot) = side(app, look, plan, room, true);
     let content = match lines {
         Some(lines) => column![lines, content].spacing(look.px(8.0)).into(),
         None => content,
     };
-    let mut foot: Vec<_> = foot
-        .into_iter()
-        .map(|(label, message)| (label, icon_of(&message), message))
-        .collect();
     if plan.corners.waiting_key.is_none()
-        && let Some(waiting) = corners::waiting_in_foot(app)
+        && let Some((label, icon, message)) = corners::waiting_in_foot(app)
+        && let Some(last) = foot.rows.last_mut()
     {
-        foot.push(waiting);
+        last.push(page::Command::second(label, icon, message));
     }
     page::view(look, plan, at, content, foot)
 }
@@ -517,34 +556,38 @@ fn rule<'a>(look: &Look) -> Element<'a, Message> {
         .into()
 }
 
-/// What the page holds, and the commands of its foot when `in_foot`.
+/// What the page at `at` holds, and the commands of its foot when `in_foot`.
 fn side<'a>(
     app: &'a App,
     look: &Look,
     plan: &Plan,
-    size: Size,
+    at: Rectangle,
     in_foot: bool,
-) -> (Element<'a, Message>, Vec<(String, Message)>) {
-    let width = size.width;
-    let only = |element| (element, Vec::new());
+) -> (Element<'a, Message>, page::Foot) {
+    let inner = page::inner(look, plan, at, &page::Foot::default());
+    let kind = page::sizes(look, plan.form);
+    let width = inner.width;
+    let size = inner;
+    let only = |element| (element, page::Foot::default());
     match (&app.side, &app.screen) {
-        (Side::Waiting(line), _) => only(waiting::view(app, look, width, *line)),
-        (Side::Bin(line), _) => only(bin::view(app, look, width, *line)),
-        (Side::About, Screen::Ready(explorer)) => about::view(app, explorer, look, size, in_foot),
+        (Side::Waiting(_) | Side::Bin(_), _) => waiting::view(app, look, &kind, width),
+        (Side::About, Screen::Ready(explorer)) => {
+            about::view(app, explorer, look, plan, at, in_foot)
+        }
         (Side::Rest, Screen::Ready(explorer)) if let Some(rest) = explorer.rest() => {
-            only(rest::view(explorer, rest, look, width))
+            only(rest::view(explorer, rest, look, &kind, width))
         }
         (Side::Caches(line), Screen::Ready(explorer)) => {
-            only(caches::view(app, explorer, look, width, *line))
+            caches::view(app, explorer, look, &kind, width, *line)
         }
         (Side::NotRead(line), Screen::Ready(explorer)) => {
-            only(not_read::view(app, explorer, look, width, *line))
+            not_read::view(app, explorer, look, &kind, width, *line)
         }
         (Side::Copies(line), Screen::Ready(explorer)) => {
-            only(copies::view(app, explorer, look, size, *line))
+            copies::view(app, explorer, look, &kind, size, *line)
         }
-        (Side::Basket(basket), _) => only(basket::view(app, basket, look, size)),
-        _ => only(start::view(app, look, width, plan.circle_fits)),
+        (Side::Basket(basket), _) => only(basket::view(app, basket, look, &kind, size)),
+        _ => start::view(app, look, &kind, width, plan.circle_fits),
     }
 }
 
@@ -558,7 +601,7 @@ fn one_column<'a>(app: &'a App, look: &Look, plan: &Plan) -> Element<'a, Message
     };
     let boxed = |circle: Element<'a, Message>| container(circle).height(plan.box_height);
     let gap = look.px(8.0);
-    let about_of = |size: Size| side(app, look, plan, size, false).0;
+    let about_of = |size: Size| side(app, look, plan, Rectangle::with_size(size), false).0;
 
     let body: Element<'a, Message> = match (&app.screen, &app.side) {
         (Screen::Ready(explorer), Side::About) => {
@@ -764,17 +807,6 @@ fn bin_size(app: &App) -> u64 {
     app.bin.size()
 }
 
-/// The title of a list on the right, with the way back.
-fn side_title<'a>(look: &Look, title: &str, width: f32) -> Element<'a, Message> {
-    let close = link(look, t("close"), Some(Message::CloseSide));
-    let room = width - look.px(70.0);
-    let title = fit(title, look.typo.bold, look.px(22.0).round(), room, 2);
-    let title = bold(look, title, 22.0, look.heading).width(room);
-    row![title, space().width(Length::Fill), close]
-        .align_y(Vertical::Center)
-        .into()
-}
-
 /// A line of a list: lit under the pointer, and marked when the arrows are on
 /// it.
 fn list_line<'a>(
@@ -816,36 +848,82 @@ fn list_line<'a>(
     .height(height)
 }
 
+/// A message on a card of the page's colour, with a bar of its colour at the left: the
+/// accent for news, the colour of errors for what failed (details.png "Les messages").
 fn toast<'a>(look: &Look, notice: &Notice, width: f32) -> Element<'a, Message> {
     let look = *look;
+    let tones = look.tones;
     let edge = if notice.is_error {
         look.text_in(look.error)
     } else {
-        look.accent
+        tones.accent
     };
-    let undo = notice.can_undo.then(|| {
-        link_in(
+    let icon = if notice.is_error {
+        "warn"
+    } else if notice.can_undo {
+        "bin"
+    } else {
+        "tick"
+    };
+    let (title, line) = notice_parts(&notice.text);
+    let button = if notice.can_undo {
+        controls::button(
             &look,
+            Some("undo"),
             t("undo"),
-            look.on_card(look.accent),
+            13.6,
+            controls::Plate::Second,
             Some(Message::Undo),
         )
-    });
-    let content = row![words(&look, notice.text.clone(), 13.0, look.heading).width(width)]
-        .push(undo)
-        .push(words(&look, t("dismiss"), 12.0, look.muted))
-        .spacing(look.px(18.0))
-        .align_y(Vertical::Center);
+    } else {
+        controls::button(
+            &look,
+            Some("cross"),
+            t("dismiss"),
+            13.6,
+            controls::Plate::Second,
+            Some(Message::DismissNotice),
+        )
+    }
+    .height(look.px(35.2));
+    let texts = column![controls::bold(&look, title, 13.6, tones.ink).width(width)]
+        .push(line.map(|line| words(&look, line, 12.0, tones.soft).width(width)))
+        .spacing(look.px(2.0));
+    let content = row![
+        space().width(look.px(5.0 + 14.0)),
+        crate::ui::icons::view(icon, look.px(22.0), look.px(1.7), edge),
+        space().width(look.px(14.0)),
+        texts,
+        space().width(look.px(18.0)),
+        button,
+        space().width(look.px(14.0)),
+    ]
+    .align_y(Vertical::Center);
     Press::new(content, move |frame: &mut Frame, status| {
         use iced::widget::canvas::Stroke;
         let size = Size::new(frame.width() - 2.0, frame.height() - 2.0);
-        let radius = border::radius(10.0);
+        let radius = border::radius(look.px(10.0));
         let shape = Path::rounded_rectangle(Point::new(1.0, 1.0), size, radius);
-        frame.fill(&shape, mix(look.surface, look.accent, 0.1 * status.hover));
-        let width = if status.focused { 3.0 } else { 1.5 };
-        frame.stroke(&shape, Stroke::default().with_color(edge).with_width(width));
+        frame.fill(
+            &shape,
+            mix(tones.surface, tones.raised, 0.35 + 0.3 * status.hover),
+        );
+        let bar = Path::rounded_rectangle(
+            Point::new(1.0, 1.0),
+            Size::new(look.px(5.0), frame.height() - 2.0),
+            border::radius(look.px(2.5)),
+        );
+        frame.fill(&bar, edge);
+        let line = if status.focused {
+            Stroke::default().with_color(tones.ink).with_width(3.0)
+        } else {
+            Stroke::default()
+                .with_color(mix(tones.line, tones.ink, 0.15))
+                .with_width(1.5)
+        };
+        frame.stroke(&shape, line);
     })
     .on_press(Message::DismissNotice)
-    .padding(Padding::from([look.px(12.0), look.px(18.0)]))
+    .padding(Padding::from([look.px(12.0), 0.0]))
     .into()
 }

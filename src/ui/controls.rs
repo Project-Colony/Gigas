@@ -296,43 +296,75 @@ pub fn tick<'a, Message: Clone + 'a>(
     tick: Tick,
     message: Message,
 ) -> Press<'a, Message> {
+    tick_sized(look, tick, 16.0, message)
+}
+
+/// The same, `side` pixels of the design square (kit.py `tick`): a yellow plate when
+/// ticked, a hollow otherwise.
+pub fn tick_sized<'a, Message: Clone + 'a>(
+    look: &Look,
+    tick: Tick,
+    side: f32,
+    message: Message,
+) -> Press<'a, Message> {
     let look = *look;
-    let side = look.px(16.0);
-    let margin = look.px(8.0);
+    let side = look.px(side);
+    let margin = look.px(4.0);
     Press::new(space(), move |frame: &mut Frame, status: Status| {
+        let t = &look.tones;
         let at = Point::new(margin, (frame.height() - side) / 2.0);
-        let shape =
-            Path::rounded_rectangle(at, Size::new(side, side), border::radius(look.px(4.0)));
+        let radius = border::radius(side * 0.24);
+        let shape = Path::rounded_rectangle(at, Size::new(side, side), radius);
         if tick == Tick::No {
-            let fill = mix(look.ground, look.accent, 0.2 * status.hover);
-            frame.fill(&shape, fill);
-            let edge = mix(look.muted, look.accent, status.hover);
-            let line = Stroke::default().with_color(edge).with_width(1.5);
-            frame.stroke(&shape, line);
-            return;
-        }
-        frame.fill(&shape, mix(look.accent, look.heading, 0.25 * status.hover));
-        let point = |x: f32, y: f32| Point::new(at.x + side * x, at.y + side * y);
-        let sign = Path::new(|path| {
-            if tick == Tick::Yes {
-                path.move_to(point(0.24, 0.52));
-                path.line_to(point(0.43, 0.71));
-                path.line_to(point(0.77, 0.31));
+            let fill = if status.pressed {
+                mix(t.field, t.accent, 0.5)
             } else {
-                path.move_to(point(0.27, 0.5));
-                path.line_to(point(0.73, 0.5));
-            }
-        });
-        frame.stroke(
-            &sign,
-            Stroke {
-                line_cap: LineCap::Round,
-                line_join: LineJoin::Round,
-                ..Stroke::default()
-                    .with_color(contrast_on(look.accent))
-                    .with_width(look.px(2.0))
-            },
-        );
+                mix(t.field, t.accent, 0.25 * status.hover)
+            };
+            frame.fill(&shape, fill);
+            let calm = mix(t.soft, t.surface, 0.25);
+            let edge = mix(
+                calm,
+                t.accent,
+                status.hover.max(f32::from(u8::from(status.pressed))),
+            );
+            let line = Stroke::default()
+                .with_color(edge)
+                .with_width(look.px(1.6).max(1.5));
+            frame.stroke(&shape, line);
+        } else {
+            frame.fill(&shape, mix(t.accent, Color::WHITE, 0.2 * status.hover));
+            let point = |x: f32, y: f32| Point::new(at.x + side * x, at.y + side * y);
+            let sign = Path::new(|path| {
+                if tick == Tick::Yes {
+                    path.move_to(point(0.24, 0.52));
+                    path.line_to(point(0.43, 0.71));
+                    path.line_to(point(0.77, 0.31));
+                } else {
+                    path.move_to(point(0.27, 0.5));
+                    path.line_to(point(0.73, 0.5));
+                }
+            });
+            frame.stroke(
+                &sign,
+                Stroke {
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    ..Stroke::default()
+                        .with_color(t.on_accent)
+                        .with_width((side * 0.1).max(2.0))
+                },
+            );
+        }
+        if status.focused {
+            let around = look.px(4.8);
+            let ring = Path::rounded_rectangle(
+                Point::new(at.x - around, at.y - around),
+                Size::new(side + 2.0 * around, side + 2.0 * around),
+                border::radius(side * 0.24 + around),
+            );
+            frame.stroke(&ring, Stroke::default().with_color(t.ink).with_width(2.4));
+        }
     })
     .on_press(message)
     .tab_stop(false)
@@ -563,36 +595,6 @@ pub fn unfold<'a, Message: Clone + 'a>(
     })
     .on_press(message)
     .padding([0.0, side])
-}
-
-/// Takes a line out of its list.
-pub fn cross<'a, Message: Clone + 'a>(look: &Look, message: Message) -> Press<'a, Message> {
-    let look = *look;
-    let side = look.px(26.0);
-    Press::new(space(), move |frame: &mut Frame, status: Status| {
-        let strength = if status.pressed {
-            0.3
-        } else {
-            0.18 * status.hover
-        };
-        if strength > 0.0 {
-            fill_rounded(frame, 0.0, 7.0, mix(look.ground, look.accent, strength));
-        }
-        let color = mix(look.muted, look.heading, status.hover);
-        let line = Stroke {
-            line_cap: LineCap::Round,
-            ..Stroke::default().with_color(color).with_width(look.px(1.7))
-        };
-        let (near, far) = (side * 0.32, side * 0.68);
-        for (from, to) in [((near, near), (far, far)), ((far, near), (near, far))] {
-            let line_at = Path::line(Point::new(from.0, from.1), Point::new(to.0, to.1));
-            frame.stroke(&line_at, line);
-        }
-    })
-    .on_press(message)
-    .tab_stop(false)
-    .width(side)
-    .height(side)
 }
 
 /// In the place of a tick box: this line stays where it is.

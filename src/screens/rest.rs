@@ -1,7 +1,8 @@
 //! Why the files of a whole disk do not add up to what it uses, one cause after the
 //! other, each with what can be done about it.
 
-use super::{side_title, wording};
+use super::page::{self, Type};
+use super::wording;
 use crate::app::explorer::Explorer;
 use crate::app::{Message, SIDE};
 use crate::engine::btrfs::Allocation;
@@ -12,15 +13,25 @@ use crate::ui::controls::{beside_links, bold, command, link, links, scroll, word
 use iced::widget::{Column, column, container, row, space};
 use iced::{Element, Length, Padding};
 
-pub fn view<'a>(explorer: &Explorer, rest: &Rest, look: &Look, width: f32) -> Element<'a, Message> {
+pub fn view<'a>(
+    explorer: &Explorer,
+    rest: &Rest,
+    look: &Look,
+    kind: &Type,
+    width: f32,
+) -> Element<'a, Message> {
     let tree = explorer.tree();
     let found = tree.node(tree.root()).size;
     let used = rest.space.used;
     let sum = |key, size: u64, is_total: bool| {
-        let size = words(look, wording::size(size), 14.0, look.heading);
-        let color = if is_total { look.heading } else { look.muted };
+        let size = words(look, wording::size(size), kind.body, look.tones.ink);
+        let color = if is_total {
+            look.tones.ink
+        } else {
+            look.tones.soft
+        };
         let line = row![
-            words(look, t(key), 14.0, color).width(Length::Fill),
+            words(look, t(key), kind.body, color).width(Length::Fill),
             if is_total {
                 size.font(look.typo.bold)
             } else {
@@ -46,11 +57,13 @@ pub fn view<'a>(explorer: &Explorer, rest: &Rest, look: &Look, width: f32) -> El
     let causes = Column::with_children(causes).spacing(look.px(16.0));
     let content = column![sums, causes].spacing(look.px(20.0));
     let content = container(content).padding(Padding::ZERO.right(look.px(8.0)));
+    let used = wording::size(rest.space.used);
     column![
-        side_title(look, t("rest_title"), width),
+        page::closing(look, kind, t("rest_where"), width),
+        page::title_line(look, kind, t("rest_title"), Some(&used), width),
         scroll(look, content).id(SIDE).height(Length::Fill),
     ]
-    .spacing(look.px(14.0))
+    .spacing(look.px(10.0))
     .into()
 }
 

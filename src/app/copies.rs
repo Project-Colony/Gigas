@@ -26,6 +26,9 @@ pub enum Ask {
     Open,
     /// The same with this folder alone, chosen already.
     LookIn(PathBuf),
+    /// The copies of one file: the analysed folder is searched for files of its length,
+    /// then its group is pointed at.
+    CopiesOf(PathBuf, u64),
     /// Adds a folder to look into, or takes it out.
     Folder(PathBuf),
     /// The least length of a file.
@@ -51,6 +54,9 @@ pub enum Ask {
     Share,
     StopSharing,
     SetAside,
+    /// The copies in too much of every ticked group, next to the bin: the kept file of
+    /// each stays.
+    SetTickedAside,
 }
 
 #[derive(Debug)]
@@ -59,6 +65,8 @@ pub struct Copies {
     pub minimum: u64,
     /// The folders are on screen, though there may be results.
     is_choosing: bool,
+    /// The file whose group is pointed at once the search ends.
+    wanted: Option<PathBuf>,
     search: Option<Searching>,
     results: Option<Results>,
 }
@@ -73,6 +81,7 @@ impl Default for Copies {
             folders: Vec::new(),
             minimum: Self::MINIMA[0],
             is_choosing: true,
+            wanted: None,
             search: None,
             results: None,
         }
@@ -409,6 +418,16 @@ impl App {
                 }
                 return self.point_at_place(&folder);
             }
+            Ask::CopiesOf(file, length) => {
+                let root = explorer.report().request.root.clone();
+                self.show_copies();
+                if let Some(copies) = self.copies_mut().filter(|copies| copies.search.is_none()) {
+                    copies.folders = vec![root];
+                    copies.minimum = length.max(1);
+                    copies.wanted = Some(file);
+                }
+                return self.ask_copies(Ask::Search);
+            }
             Ask::Folder(folder) => {
                 if let Some(copies) = self.copies_mut() {
                     copies.choose(folder.clone());
@@ -481,6 +500,7 @@ impl App {
                 }
             }
             Ask::SetAside => return self.set_copies_aside(),
+            Ask::SetTickedAside => return self.set_ticked_copies_aside(),
         }
         Task::none()
     }
@@ -693,6 +713,19 @@ impl App {
             }
             Some(search::Event::Found(found)) => {
                 explorer.take_found(found);
+                if let Some(file) = explorer.copies.wanted.take() {
+                    let results = explorer.copies.results.iter();
+                    let mut groups = results.flat_map(|results| &results.found.groups);
+                    let group =
+                        groups.find(|group| group.twins.iter().any(|twin| twin.path == file));
+                    let number = group.map(|group| group.number);
+                    if is_seen {
+                        return match number {
+                            Some(number) => self.point_at_group(number),
+                            None => self.tell(t("copies_of_none").to_string()),
+                        };
+                    }
+                }
                 let results = explorer.copies.results.iter();
                 let groups = results.flat_map(|results| &results.found.groups);
                 let count = groups.clone().count();
@@ -874,6 +907,46 @@ impl App {
             Some(next) => self.open_group(next),
             None => self.close_group(),
         }
+    }
+
+    /// The same for every ticked group of the list: its files that can go, beside the one
+    /// to keep.
+    fn set_ticked_copies_aside(&mut self) -> Task<Message> {
+        let Screen::Ready(explorer) = &self.screen else {
+            return Task::none();
+        };
+        let Page::Groups(results) = explorer.copies.page() else {
+            return Task::none();
+        };
+        let mut items = Vec::new();
+        let mut kept_waits = None;
+        for group in &results.found.groups {
+            if !results.ticked.contains(&group.number) {
+                continue;
+            }
+            let kept = group.kept();
+            if let Some(holder) = self.waiting.holding(&kept.path) {
+                kept_waits = Some(wording::short(holder));
+                continue;
+            }
+            let original = Original {
+                path: kept.path.clone(),
+                stamp: kept.stamp.clone(),
+            };
+            items.extend(self.free_to_go(group).filter_map(|twin| {
+                let node = twin.node?;
+                let candidate = explorer.candidate(node);
+                Some((node, candidate.in_place_of(original.clone())))
+            }));
+        }
+        let refused = if items.is_empty() {
+            None
+        } else {
+            self.set_candidates_aside(items)
+        };
+        let told = refused
+            .or_else(|| kept_waits.map(|path| t_with("copies_kept_waits", &[("path", &path)])));
+        told.map_or(Task::none(), |text| self.tell(text))
     }
 
     pub fn copies_that_wait(&self) -> u64 {

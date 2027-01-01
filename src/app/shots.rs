@@ -737,6 +737,76 @@ fn shots_of_the_dial() {
     });
 }
 
+/// The pages of the cadran and the cards of details.png, at one pixel for one: the page
+/// of a file (large.png), the menus of a folder, of one protected by the user and of one
+/// left out, a message that can be undone, an error and a notice.
+#[test]
+fn shots_of_the_page() {
+    with_globals(|| {
+        let mut large = cadran_at(2540.0, 1400.0);
+        let clip = node(&large, "Vidéos/clip 0.mkv");
+        large = with(
+            large,
+            [Message::Show(Stage::LargeFiles), Message::Press(clip)],
+        );
+        at_one(&large, "cadran-large");
+        let menu_at = Point::new(1100.0, 360.0);
+        let app = cadran_at(2540.0, 1400.0);
+        let jeux = node(&app, "Jeux");
+        at_one(
+            &with(app, [Message::OpenMenu(jeux, menu_at)]),
+            "cadran-states-menu",
+        );
+        let app = cadran_at(2540.0, 1400.0);
+        let photos = node(&app, "Documents/Photos");
+        let own = with(
+            app,
+            [Message::Protect(photos), Message::OpenMenu(photos, menu_at)],
+        );
+        at_one(&own, "cadran-states-menu-own");
+        let app = cadran_at(2540.0, 1400.0);
+        let lib = node(&app, ".local/lib");
+        let out = with(app, [Message::DoNotCount(lib)]);
+        let lib = node(&out, ".local/lib");
+        at_one(
+            &with(out, [Message::CloseMenu, Message::OpenMenu(lib, menu_at)]),
+            "cadran-states-menu-left-out",
+        );
+        let mut failed = cadran_at(2540.0, 1400.0);
+        drop(failed.update(Message::EditPath));
+        drop(failed.update(Message::TypePath("/nowhere/that/is/not/there".into())));
+        drop(failed.update(Message::GoToPath));
+        at_one(&failed, "cadran-states-error");
+        let mut told = cadran_at(2540.0, 1400.0);
+        drop(told.tell(crate::wording::count("was_put_back", 2)));
+        at_one(&told, "cadran-states-notice");
+        let file = with(cadran_at(1270.0, 700.0), [Message::Press(clip)]);
+        at_one(&file, "cadran-file-short");
+        let results = searched(cadran_at(2540.0, 1400.0), "target");
+        at_one(&results, "cadran-search-results");
+        let large_text = [
+            Change::FontSize(FontSize::Large),
+            Change::TextSize(TextSize::XLarge),
+        ];
+        for (width, height, name) in [
+            (2540.0, 1400.0, "cadran-page-168"),
+            (1270.0, 1400.0, "cadran-half-168"),
+        ] {
+            at_one(&change(cadran_at(width, height), large_text), name);
+        }
+        crate::preferences::Prefs::default().standard.apply();
+        let light = change(
+            cadran_at(2540.0, 1400.0),
+            [Change::Theme {
+                family: "parchment",
+                variant: "light",
+            }],
+        );
+        at_one(&with(light, [Message::ShowAllCaches]), "cadran-go-light");
+        crate::preferences::Prefs::default().standard.apply();
+    });
+}
+
 #[test]
 fn shots_of_the_accessibility() {
     with_globals(|| {

@@ -1,15 +1,14 @@
 //! Before an analysis: the disks of this computer, and what to read. Then the
 //! counts while it runs, and what went wrong when it stops.
 
-use super::{folder_name, list_line, short_path, start_name};
+use super::page::{self, Command, Foot, Type};
+use super::{folder_name, short_path, start_name};
 use crate::app::explorer::Explorer;
 use crate::app::{App, Message, Reading, Screen};
 use crate::engine::disks::{Disk, Space};
 use crate::engine::scan::Request;
 use crate::i18n::{t, t_with};
-use crate::ui::controls::{
-    self, beside_links, bold, link, link_in, links, one_line, outline, pill, scroll, words,
-};
+use crate::ui::controls::{self, one_line, scroll, words};
 use crate::ui::dial::{Band, Centre, Dial, Mark, Mode, Piece, Target, Told};
 use crate::ui::ring::{self, Part};
 use crate::ui::{Look, Plan};
@@ -340,19 +339,25 @@ fn folder_label(path: &Path) -> String {
     wording::visible(path.file_name().unwrap_or(path.as_os_str()))
 }
 
-pub fn view<'a>(app: &'a App, look: &Look, width: f32, circle: bool) -> Element<'a, Message> {
-    let content = match &app.screen {
-        Screen::Reading(reading) => reading_view(app, reading, look, width),
+pub fn view<'a>(
+    app: &'a App,
+    look: &Look,
+    kind: &Type,
+    width: f32,
+    circle: bool,
+) -> (Element<'a, Message>, Foot) {
+    let (content, foot) = match &app.screen {
+        Screen::Reading(reading) => reading_view(app, reading, look, kind, width),
         Screen::Failed { request, reason } => {
             let path = start_name(app, &request.root);
-            failed(&path, reason, look, width)
+            failed(&path, reason, look, kind, width)
         }
         Screen::Start | Screen::Ready(_) => match app.disk_above().zip(app.analysis_at_hand()) {
-            Some((disk, explorer)) => disk_view(app, disk, explorer, look, width),
-            None => choose(app, look, width, circle),
+            Some((disk, explorer)) => disk_view(app, disk, explorer, look, kind, width),
+            None => choose(app, look, kind, width, circle),
         },
     };
-    scroll(look, content).height(Length::Fill).into()
+    (scroll(look, content).height(Length::Fill).into(), foot)
 }
 
 /// The disk around the analysis: what is known of it, and the way to know the rest.
@@ -361,8 +366,9 @@ fn disk_view<'a>(
     disk: &Disk,
     explorer: &Explorer,
     look: &Look,
+    kind: &Type,
     width: f32,
-) -> Element<'a, Message> {
+) -> (Element<'a, Message>, Foot) {
     let tree = explorer.tree();
     let size = tree.node(tree.root()).size;
     let root = &explorer.report().request.root;
@@ -373,69 +379,85 @@ fn disk_view<'a>(
     );
     let is_more = disk.space.is_some_and(|space| size > space.used);
     let name = wording::visible(&disk.root);
+    let used = disk.space.map(|space| wording::size(space.used));
     let texts = column![
-        one_line(look, &name, 26.0, look.heading, width, true),
-        words(look, disk_detail(disk), 14.0, look.muted),
-        space().height(look.px(2.0)),
-        words(look, known, 15.0, look.heading)
-            .line_height(iced::widget::text::LineHeight::Relative(1.5)),
+        page::head_line(
+            look,
+            kind,
+            "drive",
+            look.tones.soft,
+            &disk.format,
+            "",
+            width
+        ),
+        space().height(look.px(4.0)),
+        page::title_line(look, kind, &name, used.as_deref(), width),
+        space().height(look.px(6.0)),
+        page::said(look, kind.body, disk_detail(disk), true),
+        space().height(look.px(14.0)),
+        page::said(look, kind.body, known, false),
     ]
-    .push(is_more.then(|| words(look, t("compressed_disk"), 12.0, look.faint)))
-    .push(space().height(look.px(4.0)))
-    .push(pill(
-        look,
-        t("analyse_disk"),
-        Some(Message::Analyse(Request::disk(disk))),
-    ))
-    .spacing(look.px(10.0));
+    .push(is_more.then(|| page::said(look, kind.note, t("compressed_disk"), true)));
     let down = t_with("back_to", &[("place", &place)]);
-    let ways = [
-        link(look, down, Some(Message::GoDown)).into(),
-        link(look, t("all_disks"), Some(Message::Start)).into(),
-    ];
-    column![beside_links(look, texts), links(look, ways)]
-        .spacing(look.px(10.0))
-        .into()
+    let foot = Foot::of(vec![
+        Command::main(
+            t("analyse_disk"),
+            Some("again"),
+            Some(Message::Analyse(Request::disk(disk))),
+        ),
+        Command::second(down, Some("undo"), Message::GoDown),
+        Command::second(t("all_disks"), Some("drive"), Message::Start),
+    ]);
+    (texts.into(), foot)
 }
 
-fn choose<'a>(app: &'a App, look: &Look, width: f32, circle: bool) -> Element<'a, Message> {
+fn choose<'a>(
+    app: &'a App,
+    look: &Look,
+    kind: &Type,
+    width: f32,
+    circle: bool,
+) -> (Element<'a, Message>, Foot) {
     let Some(places) = &app.places else {
         let texts = column![
-            bold(look, t("no_home_title"), 26.0, look.heading),
-            words(look, t("no_home"), 15.0, look.muted),
-        ]
-        .spacing(look.px(10.0));
-        return beside_links(look, texts);
+            page::title_line(look, kind, t("no_home_title"), None, width),
+            space().height(look.px(6.0)),
+            page::said(look, kind.body, t("no_home"), true),
+        ];
+        return (texts.into(), Foot::default());
     };
     let last = app.prefs.last_folder.as_ref().map(|folder| {
         let path = t_with("last_folder", &[("path", &short_path(app, folder))]);
         let path = crate::ui::fit::fit(
             &path,
             look.typo.regular,
-            look.px(12.0).round(),
-            width - look.px(6.0),
+            look.px(kind.small.0).round(),
+            width - look.px(60.0),
             1,
         );
-        link(look, path, Some(Message::Analyse(Request::folder(folder)))).into()
+        Command::second(
+            path,
+            Some("open"),
+            Message::Analyse(Request::folder(folder)),
+        )
     });
-    let pick = link(look, t("choose_folder"), Some(Message::PickFolder)).into();
+    let pick = Command::second(t("choose_folder"), Some("open"), Message::PickFolder);
     let down = app.analysis_at_hand().map(|explorer| {
         let place = start_name(app, &explorer.report().request.root);
         let text = t_with("back_to", &[("place", &place)]);
-        link_in(look, text, look.text_in(look.accent), Some(Message::GoDown)).into()
+        Command::second(text, Some("undo"), Message::GoDown)
     });
     let home = Message::Analyse(Request::folder(&places.home));
     let start = column![
-        bold(look, t("start_title"), 26.0, look.heading),
-        words(look, t("start_desc"), 14.0, look.muted)
-            .line_height(iced::widget::text::LineHeight::Relative(1.5)),
-        space().height(look.px(4.0)),
-        pill(look, t("analyse_home"), Some(home)),
-    ]
-    .spacing(look.px(10.0));
+        page::title_line(look, kind, t("start_title"), None, width),
+        space().height(look.px(6.0)),
+        page::said(look, kind.body, t("start_desc"), true),
+        space().height(look.px(18.0)),
+        page::main_button(look, kind, Some("again"), t("analyse_home"), Some(home)),
+    ];
 
     let mut content = column![].spacing(look.px(10.0));
-    let says = |key| words(look, t(key), 13.0, look.faint);
+    let says = |key| page::said(look, kind.note, t(key), true);
     match app.disks.as_deref() {
         None => content = content.push(says("listing_disks")),
         Some([]) => content = content.push(says("no_disk")),
@@ -444,25 +466,25 @@ fn choose<'a>(app: &'a App, look: &Look, width: f32, circle: bool) -> Element<'a
             let mut disks: Vec<_> = disks.iter().collect();
             disks.sort_by_key(|disk| std::cmp::Reverse(disk.space.map_or(0, |space| space.total)));
             let is_compressed = disks.iter().any(|disk| disk.compressed);
-            let lines = disks.into_iter().map(|disk| disk_line(disk, look, width));
+            let lines = disks
+                .into_iter()
+                .map(|disk| disk_line(disk, look, kind, width));
             let key = if circle {
                 "or_a_disk_of_the_circle"
             } else {
                 "or_a_disk"
             };
-            content = content.push(says(key));
+            content = content.push(page::rule(look));
+            content = content.push(page::section(look, kind, t(key)));
             content = content.push(iced::widget::Column::with_children(lines));
-            content = content
-                .push(is_compressed.then(|| words(look, t("compressed_disk"), 11.0, look.faint)));
+            content = content.push(is_compressed.then(|| says("compressed_disk")));
         }
     }
-    column![
-        beside_links(look, start),
-        links(look, down.into_iter().chain([pick]).chain(last)),
-        beside_links(look, content),
-    ]
-    .spacing(look.px(10.0))
-    .into()
+    let foot = Foot::of(down.into_iter().chain([pick]).chain(last).collect());
+    (
+        column![start, space().height(look.px(24.0)), content].into(),
+        foot,
+    )
 }
 
 fn disk_detail(disk: &Disk) -> String {
@@ -481,34 +503,50 @@ fn disk_detail(disk: &Disk) -> String {
     )
 }
 
-fn disk_line<'a>(disk: &Disk, look: &Look, width: f32) -> Element<'a, Message> {
+fn disk_line<'a>(disk: &Disk, look: &Look, kind: &Type, width: f32) -> Element<'a, Message> {
     let part = disk
         .space
         .map_or(0.0, |space| space.used as f32 / space.total.max(1) as f32);
+    let (name_size, detail_size, _) = kind.item;
     let room = width - look.px(24.0);
     let name = wording::visible(&disk.root);
     let content = row![
         space().width(look.px(12.0)),
         column![
-            one_line(look, &name, 14.0, look.heading, room, true),
-            one_line(look, &disk_detail(disk), 11.0, look.muted, room, false),
+            one_line(look, &name, name_size, look.tones.ink, room, true),
+            one_line(
+                look,
+                &disk_detail(disk),
+                detail_size,
+                look.tones.soft,
+                room,
+                false
+            ),
             Canvas::new(Usage {
                 look: *look,
                 part,
                 is_nearly_full: disk.space.is_some_and(is_nearly_full),
             })
             .width(Length::Fill)
-            .height(look.px(4.0)),
+            .height(look.px(6.0)),
         ]
-        .spacing(look.px(3.0))
+        .spacing(look.px(4.0))
         .width(Length::Fill),
         space().width(look.px(12.0)),
     ]
     .align_y(Vertical::Center);
     let message = Message::Analyse(Request::disk(disk));
-    list_line(look, content, look.px(58.0), false, message)
-        .tab_stop(true)
-        .into()
+    page::line(
+        look,
+        content,
+        look.px(kind.item.2 + 6.0),
+        false,
+        false,
+        0.0,
+        message,
+    )
+    .tab_stop(true)
+    .into()
 }
 
 /// How full a disk is.
@@ -537,23 +575,30 @@ impl Program<Message> for Usage {
     }
 }
 
-fn reading_view<'a>(app: &App, reading: &Reading, look: &Look, width: f32) -> Element<'a, Message> {
+fn reading_view<'a>(
+    app: &App,
+    reading: &Reading,
+    look: &Look,
+    kind: &Type,
+    width: f32,
+) -> (Element<'a, Message>, Foot) {
     let progress = &reading.progress;
     let path = start_name(app, &reading.request.root);
-    let line = |key, value| words(look, wording::count(key, value), 15.0, look.heading);
+    let line = |key, value| page::said(look, kind.body, wording::count(key, value), false);
+    let size = wording::size(progress.size);
     let mut content = column![
-        bold(look, t("reading_title"), 26.0, look.heading),
-        one_line(look, &path, 14.0, look.muted, width, false),
-        space().height(look.px(8.0)),
+        page::head_line(look, kind, "folder", look.tones.soft, &path, "", width),
+        space().height(look.px(4.0)),
+        page::title_line(look, kind, t("reading_title"), Some(&size), width),
+        space().height(look.px(14.0)),
         // The circle says it too, when there is room for one.
-        words(look, wording::size(progress.size), 15.0, look.heading).font(look.typo.bold),
         line("files", progress.files),
         line("folders", progress.folders),
     ]
-    .spacing(look.px(8.0));
+    .spacing(look.px(6.0));
     if progress.unreadable > 0 {
         let text = wording::count("closed_folders", progress.unreadable);
-        content = content.push(words(look, text, 15.0, look.text_in(look.grown)));
+        content = content.push(words(look, text, kind.body, look.tones.grown_text));
     }
     let after = if reading.is_known() {
         t("stop_keeps").to_string()
@@ -563,27 +608,35 @@ fn reading_view<'a>(app: &App, reading: &Reading, look: &Look, width: f32) -> El
     } else {
         t("stop_shows").to_string()
     };
-    let content = content.push(space().height(look.px(8.0))).push(outline(
-        look,
-        t("stop"),
-        Some(Message::CancelAnalysis),
-    ));
-    let content = content.push(words(look, after, 12.0, look.faint));
-    beside_links(look, content)
+    let foot = Foot {
+        title: None,
+        sentence: Some(after),
+        rows: vec![vec![Command::second(
+            t("stop"),
+            Some("cross"),
+            Message::CancelAnalysis,
+        )]],
+    };
+    (content.into(), foot)
 }
 
-fn failed<'a>(path: &str, reason: &str, look: &Look, width: f32) -> Element<'a, Message> {
+fn failed<'a>(
+    path: &str,
+    reason: &str,
+    look: &Look,
+    kind: &Type,
+    width: f32,
+) -> (Element<'a, Message>, Foot) {
     let texts = column![
-        bold(look, t("failed_title"), 26.0, look.heading),
-        one_line(look, path, 14.0, look.muted, width, false),
-        words(look, reason, 15.0, look.text_in(look.error))
-            .line_height(iced::widget::text::LineHeight::Relative(1.5)),
-        space().height(look.px(8.0)),
-        pill(look, t("try_again"), Some(Message::AnalyseAgain)),
-    ]
-    .spacing(look.px(10.0));
-    let other = link(look, t("choose_other"), Some(Message::Start));
-    column![beside_links(look, texts), other]
-        .spacing(look.px(10.0))
-        .into()
+        page::head_line(look, kind, "warn", look.tones.growth, path, "", width),
+        space().height(look.px(4.0)),
+        page::title_line(look, kind, t("failed_title"), None, width),
+        space().height(look.px(10.0)),
+        words(look, reason, kind.body, look.text_in(look.error)).width(Length::Fill),
+    ];
+    let foot = Foot::of(vec![
+        Command::main(t("try_again"), Some("again"), Some(Message::AnalyseAgain)),
+        Command::second(t("choose_other"), Some("open"), Message::Start),
+    ]);
+    (texts.into(), foot)
 }

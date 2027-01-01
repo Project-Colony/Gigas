@@ -110,7 +110,7 @@ pub fn view<'a>(app: &App, look: &Look, plan: &Plan) -> Option<Element<'a, Messa
     let per_row = if plan.narrow { 1 } else { 3 };
     let rows = all.len().div_ceil(per_row);
     let at = place(look, plan, rows);
-    let room = page::inner(look, plan, at, false).width;
+    let room = page::inner(look, plan, at, &page::Foot::default()).width;
     let close = button(
         look,
         Some("cross"),
@@ -162,7 +162,13 @@ pub fn view<'a>(app: &App, look: &Look, plan: &Plan) -> Option<Element<'a, Messa
             move |_| container::background(line)
         });
     let content = column![head, grid, rule, foot].spacing(look.px(16.0));
-    Some(page::view(look, plan, at, content.into(), Vec::new()))
+    Some(page::view(
+        look,
+        plan,
+        at,
+        content.into(),
+        page::Foot::default(),
+    ))
 }
 
 fn card_view<'a>(look: &Look, card: Card, width: f32) -> Element<'a, Message> {

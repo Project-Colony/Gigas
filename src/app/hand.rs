@@ -116,8 +116,17 @@ impl App {
             choices.push((t("uninstall"), Message::Uninstall(game)));
         }
         match (explorer.locked(node), self.waiting.holding(path)) {
-            (Some(Refusal::Protected(Reason::Own(_))), _) => {
-                choices.push((t("own_list_show"), Message::ShowProtection));
+            (Some(Refusal::Protected(Reason::Own(entry))), _) => {
+                let home = self.places.as_ref().map(|places| places.home.clone());
+                let exact = home.is_some_and(|home| {
+                    crate::engine::protection::Protection::names_exactly(&entry, &home, path)
+                });
+                // Taking a pattern away would free other folders.
+                if exact {
+                    choices.push((t("stop_protecting"), Message::RemoveEntry(entry)));
+                } else {
+                    choices.push((t("own_list_show"), Message::ShowProtection));
+                }
             }
             (Some(_), _) => {}
             (None, Some(waiting)) => {
