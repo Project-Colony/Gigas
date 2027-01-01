@@ -715,9 +715,10 @@ fn shots_of_the_dial() {
             ],
         );
         at_one(&go, "cadran-go");
-        let mut bin = cadran_at(2540.0, 1400.0);
+        // The computer of the lists: its Vidéos hold the film of 8 GiB of bin.png.
+        let mut bin = sized(demo::cadran_lists(), 2540.0, 1400.0);
         let items =
-            ["Jeux/Skyrim", ".cache/paru", "Vidéos/clip 0.mkv"].map(|path| node(&bin, path));
+            ["Jeux/Skyrim", ".cache/paru", "Vidéos/vacances 2024.mkv"].map(|path| node(&bin, path));
         bin = with(bin, [Message::SetAside(items.to_vec()), Message::ShowBin]);
         at_one(&bin, "cadran-bin");
         let copies = sized(copies_found("btrfs"), 2540.0, 1400.0);
