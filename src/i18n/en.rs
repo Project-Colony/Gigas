@@ -77,7 +77,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("status_free", "{free} free of {total}"),
     // Under the name
-    ("analysed_today", "Analysed today at {time}"),
+    ("analysed_today", "Analysed today at\u{a0}{time}"),
     ("analysed", "Analysed {day} at {time}"),
     ("not_read_one", "{n} folder not counted"),
     ("not_read_many", "{n} folders not counted"),
@@ -306,7 +306,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("can_go_from_here", "{size} can go from here"),
     (
         "keeps_this_folder",
-        "Gigas keeps this folder. Part of what it holds can go.",
+        "Gigas keeps this folder.\nPart of what it holds can go.",
     ),
     ("past_title", "You are looking at a past day"),
     (

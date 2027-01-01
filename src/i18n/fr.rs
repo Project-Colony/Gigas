@@ -85,7 +85,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ),
     ("status_free", "{free} libres sur {total}"),
     // Under the name
-    ("analysed_today", "Analysé aujourd’hui à {time}"),
+    ("analysed_today", "Analysé aujourd’hui à\u{a0}{time}"),
     ("analysed", "Analysé\u{a0}: {day} à {time}"),
     ("not_read_one", "{n} dossier pas compté"),
     ("not_read_many", "{n} dossiers pas comptés"),
@@ -329,7 +329,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("can_go_from_here", "{size} peuvent partir d’ici"),
     (
         "keeps_this_folder",
-        "Gigas garde ce dossier. Une partie de son contenu peut partir.",
+        "Gigas garde ce dossier.\nUne partie de son contenu peut partir.",
     ),
     ("past_title", "Vous regardez un jour passé"),
     (
