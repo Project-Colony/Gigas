@@ -1612,36 +1612,39 @@ mod tests {
 
     #[test]
     fn two_kinds_of_caches_are_said_in_one_sentence() {
-        let size = |gib: u64| wording::size(gib * GIB);
-        let share = |rule: Rule, gib: u64| t_with(rule.share_key(), &[("size", &size(gib))]);
-        // Builds of two profiles are one kind; paru comes second (main.png).
-        let caches = [
-            (Rule::CargoTarget, 100),
-            (Rule::Paru, 37),
-            (Rule::CargoProfile, 16),
-        ]
-        .map(|(rule, gib)| (rule, gib * GIB));
-        let (sources, remade) = sources_of(&caches);
-        let two = [
-            ("one", share(Rule::CargoTarget, 116)),
-            ("two", share(Rule::Paru, 37)),
-        ];
-        let two = two.iter().map(|(key, words)| (*key, words.as_str()));
-        assert_eq!(
-            sources,
-            t_with("cache_sources_two", &two.collect::<Vec<_>>())
-        );
-        assert_eq!(remade, t("cache_all_remade_build"));
-        // A node_modules does not come back by itself.
-        let caches = [(Rule::NodeModules, 3 * GIB), (Rule::Thumbnails, GIB)];
-        assert_eq!(sources_of(&caches).1, t("cache_after_node_modules"));
-        // One kind keeps its own sentence.
-        let (sources, remade) = sources_of(&[(Rule::Paru, 37 * GIB)]);
-        let one = t_with(Rule::Paru.source_key(), &[("size", &size(37))]);
-        assert_eq!(
-            (sources, remade),
-            (one, t(Rule::Paru.remade_key()).to_string())
-        );
-        assert_eq!(sources_of(&[]), (String::new(), String::new()));
+        // The texts are global: one test at a time.
+        crate::app::demo::with_globals(|| {
+            let size = |gib: u64| wording::size(gib * GIB);
+            let share = |rule: Rule, gib: u64| t_with(rule.share_key(), &[("size", &size(gib))]);
+            // Builds of two profiles are one kind; paru comes second (main.png).
+            let caches = [
+                (Rule::CargoTarget, 100),
+                (Rule::Paru, 37),
+                (Rule::CargoProfile, 16),
+            ]
+            .map(|(rule, gib)| (rule, gib * GIB));
+            let (sources, remade) = sources_of(&caches);
+            let two = [
+                ("one", share(Rule::CargoTarget, 116)),
+                ("two", share(Rule::Paru, 37)),
+            ];
+            let two = two.iter().map(|(key, words)| (*key, words.as_str()));
+            assert_eq!(
+                sources,
+                t_with("cache_sources_two", &two.collect::<Vec<_>>())
+            );
+            assert_eq!(remade, t("cache_all_remade_build"));
+            // A node_modules does not come back by itself.
+            let caches = [(Rule::NodeModules, 3 * GIB), (Rule::Thumbnails, GIB)];
+            assert_eq!(sources_of(&caches).1, t("cache_after_node_modules"));
+            // One kind keeps its own sentence.
+            let (sources, remade) = sources_of(&[(Rule::Paru, 37 * GIB)]);
+            let one = t_with(Rule::Paru.source_key(), &[("size", &size(37))]);
+            assert_eq!(
+                (sources, remade),
+                (one, t(Rule::Paru.remade_key()).to_string())
+            );
+            assert_eq!(sources_of(&[]), (String::new(), String::new()));
+        });
     }
 }

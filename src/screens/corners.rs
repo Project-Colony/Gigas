@@ -7,7 +7,7 @@ use crate::app::explorer::Explorer;
 use crate::app::{App, Message, Screen, Side};
 use crate::i18n::{t, t_with};
 use crate::ui::controls::{
-    Plate, button, double_key, double_key_width, link_in, plate_ring, words,
+    Plate, bold, button, double_key, double_key_width, link_in, plate_ring, words,
 };
 use crate::ui::metal::{self, BinState};
 use crate::ui::plan::{Corners, Form};
@@ -178,7 +178,7 @@ fn top_left<'a>(look: &Look, plan: &Plan, lines: &Lines, key: Rectangle) -> Elem
             (Form::Short, Some(time)) => t_with("at_time", &[("time", time)]),
             _ => lines.when.clone(),
         },
-        today_at: None,
+        today_at: lines.today_at.clone(),
         rest: None,
         unread: None,
         unread_count: 0,
@@ -203,7 +203,24 @@ fn top_left<'a>(look: &Look, plan: &Plan, lines: &Lines, key: Rectangle) -> Elem
     .tab_stop(false)
     .width(gap)
     .height(icon * 1.4);
-    let when = words(look, lines.when.clone(), size, look.tones.soft).width(width - gap);
+    // main.png, half.png and short.png write the hour on a line of its own, brighter.
+    let split = lines.today_at.as_ref().and_then(|time| {
+        let hour = t_with("at_time", &[("time", time)]);
+        let head = lines
+            .when
+            .strip_suffix(hour.as_str())?
+            .trim_end()
+            .to_string();
+        Some((head, hour))
+    });
+    let (head, hour) = split.map_or((lines.when.clone(), None), |(head, hour)| {
+        (head, Some(hour))
+    });
+    let when = column![]
+        .push(
+            (!head.is_empty()).then(|| words(look, head, size, look.tones.soft).width(width - gap)),
+        )
+        .push(hour.map(|hour| bold(look, hour, size, look.tones.ink).width(width - gap)));
     let mut block = column![row![clock, when]].spacing(look.px(4.0));
     for (words_of, message) in &lines.top {
         let link = link_in(

@@ -257,8 +257,9 @@ fn the_pages_are_never_written_over_at_168() {
     });
 }
 
-/// The hour of the analysis as each mock-up writes it: "Analysé aujourd'hui à 13 h 00"
-/// in main.png, "Analysé / à 13 h 00" in half.png, "à 13 h 00" in short.png.
+/// The hour of the analysis as each mock-up writes it, on a line of its own:
+/// "Analysé aujourd'hui / à 13 h 00" in main.png, "Analysé / à 13 h 00" in half.png,
+/// "à 13 h 00" in short.png.
 #[test]
 fn the_hour_of_the_analysis_is_said_as_in_each_mock_up() {
     with_globals(|| {
@@ -269,10 +270,14 @@ fn the_hour_of_the_analysis_is_said_as_in_each_mock_up() {
                 let app = cadran(width, height);
                 let time = wording::clock(view(&app).report().date);
                 let said = i18n::t_with(key, &[("time", &time)]);
+                let hour = i18n::t_with("at_time", &[("time", &time)]);
+                let head = said.strip_suffix(hour.as_str()).unwrap().trim_end();
                 let texts = texts(&mut Live::new(app));
+                let shown = |words: &str| texts.iter().any(|(text, _)| text == words);
+                assert!(shown(&hour), "{width}x{height} {locale:?}: no {hour:?}");
                 assert!(
-                    texts.iter().any(|(text, _)| *text == said),
-                    "{width}x{height} {locale:?}: no {said:?}"
+                    head.is_empty() || shown(head),
+                    "{width}x{height} {locale:?}: no {head:?}"
                 );
             }
         }

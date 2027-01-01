@@ -651,16 +651,18 @@ mod tests {
     /// run into the key hint.
     #[test]
     fn the_search_field_never_shows_a_word_cut_short() {
-        let width = |words: &str| 10.0 * words.chars().count() as f32;
-        let (long, short) = (t("find_a_name"), t("find"));
-        let (long_width, short_width) = (width(long), width(short));
-        assert_eq!(search_words(width, long_width, 60.0), (long, true));
-        assert_eq!(search_words(width, short_width, 60.0), (short, true));
-        assert_eq!(
-            search_words(width, short_width - 30.0, 60.0),
-            (short, false)
-        );
-        assert_eq!(search_words(width, short_width - 70.0, 60.0), ("", false));
+        with_globals(|| {
+            let width = |words: &str| 10.0 * words.chars().count() as f32;
+            let (long, short) = (t("find_a_name"), t("find"));
+            let (long_width, short_width) = (width(long), width(short));
+            assert_eq!(search_words(width, long_width, 60.0), (long, true));
+            assert_eq!(search_words(width, short_width, 60.0), (short, true));
+            assert_eq!(
+                search_words(width, short_width - 30.0, 60.0),
+                (short, false)
+            );
+            assert_eq!(search_words(width, short_width - 70.0, 60.0), ("", false));
+        });
     }
 
     #[test]
