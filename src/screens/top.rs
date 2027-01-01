@@ -523,14 +523,10 @@ fn search<'a>(app: &'a App, look: &Look, top: &Top) -> Element<'a, Message> {
         - 3.0 * look.px(6.0)
         - 2.0 * look.px(6.0)
         - hint_width;
-    let long = t("find_a_name");
     let width =
         |words: &str| crate::ui::fit::measure(words, look.typo.regular, size, f32::MAX).width;
-    let fits = width(long) <= room;
-    // The key hint goes before "Chercher" does: it wrapped on two lines at 400 pixels
-    // and 168 %.
-    let has_hint = width(t("find")) <= room;
-    let field = text_input(if fits { long } else { t("find") }, typed)
+    let (placeholder, has_hint) = search_words(width, room, hint_width);
+    let field = text_input(placeholder, typed)
         .id(FIELD)
         .on_input_maybe(is_ready.then_some(Message::TypeToFind))
         .on_submit(Message::FindNext(Step::Next))
@@ -591,6 +587,23 @@ fn search<'a>(app: &'a App, look: &Look, top: &Top) -> Element<'a, Message> {
     pin(press).x(at.x).y(at.y).into()
 }
 
+/// The words of the empty search field and whether the key hint is beside them, when
+/// `room` is left for them beside a hint `hint` wide. The hint goes before "Chercher"
+/// does (it wrapped on two lines at 400 pixels and 168 %); without room for "Chercher"
+/// either, the magnifier says it alone (it showed "Che").
+fn search_words(width: impl Fn(&str) -> f32, room: f32, hint: f32) -> (&'static str, bool) {
+    let (long, short) = (t("find_a_name"), t("find"));
+    let has_hint = width(short) <= room;
+    let words = if width(long) <= room {
+        long
+    } else if width(short) <= room + hint {
+        short
+    } else {
+        ""
+    };
+    (words, has_hint)
+}
+
 fn close_search<'a>(look: &Look) -> Element<'a, Message> {
     let look = *look;
     let side = look.px(28.0);
@@ -636,6 +649,20 @@ mod tests {
 
     /// The crumbs fit in their field, at every width, text size and font: they never
     /// run into the key hint.
+    #[test]
+    fn the_search_field_never_shows_a_word_cut_short() {
+        let width = |words: &str| 10.0 * words.chars().count() as f32;
+        let (long, short) = (t("find_a_name"), t("find"));
+        let (long_width, short_width) = (width(long), width(short));
+        assert_eq!(search_words(width, long_width, 60.0), (long, true));
+        assert_eq!(search_words(width, short_width, 60.0), (short, true));
+        assert_eq!(
+            search_words(width, short_width - 30.0, 60.0),
+            (short, false)
+        );
+        assert_eq!(search_words(width, short_width - 70.0, 60.0), ("", false));
+    }
+
     #[test]
     fn the_path_never_runs_into_its_hint() {
         with_globals(|| {
