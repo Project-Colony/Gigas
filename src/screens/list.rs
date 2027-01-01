@@ -13,8 +13,8 @@ use crate::screens::{circle, corners, find, past, short_path};
 use crate::ui::controls::{self, Plate, Tick, bold, one_line, words};
 use crate::ui::fit::measure;
 use crate::ui::hovered::Hovered;
-use crate::ui::plan::Form;
 use crate::ui::look::mix;
+use crate::ui::plan::Form;
 use crate::ui::rows::{Heights, Rows, SCROLLBAR};
 use crate::ui::{Look, Press, icons, unroll};
 use crate::wording;
@@ -365,9 +365,12 @@ fn filters<'a>(
             .spacing(gap)
             .align_y(Vertical::Center);
         let bar = crate::ui::controls::scrollbar().spacing(4.0);
-        return controls::scroll(look, container(line).padding(iced::Padding::ZERO.bottom(8.0)))
-            .direction(iced::widget::scrollable::Direction::Horizontal(bar))
-            .into();
+        return controls::scroll(
+            look,
+            container(line).padding(iced::Padding::ZERO.bottom(8.0)),
+        )
+        .direction(iced::widget::scrollable::Direction::Horizontal(bar))
+        .into();
     }
     let sizes = row![
         label(t("list_size")),
@@ -863,8 +866,7 @@ fn entry<'a>(
         row![
             tick_of(app, explorer, look, &columns, id, true),
             icon_of(look, &columns, icon(node.kind), icon_color),
-            container(two_lines(look, kind, name_of(name_room), under, name_room))
-                .width(before),
+            container(two_lines(look, kind, name_of(name_room), under, name_room)).width(before),
             container(commands(
                 app,
                 look,
@@ -1166,13 +1168,12 @@ pub fn below<'a>(
         .and_then(|disk| disk.space)
         .map(|space| t_with("free_left", &[("free", &wording::size(space.free))]));
     // What is left goes when the line has no room for it.
-    let taken = |text: &str, font, size: f32| {
-        measure(text, font, look.px(size).round(), f32::MAX).width
-    };
+    let taken =
+        |text: &str, font, size: f32| measure(text, font, look.px(size).round(), f32::MAX).width;
     let needed = taken(&title, look.typo.bold, kind.row)
-        + left
-            .as_deref()
-            .map_or(0.0, |left| 22.0 * u + taken(left, look.typo.regular, kind.head))
+        + left.as_deref().map_or(0.0, |left| {
+            22.0 * u + taken(left, look.typo.regular, kind.head)
+        })
         + command_width(look, &kind, t("change_disk"))
         + 24.0 * u;
     let left = left.filter(|_| needed <= zone.width);
