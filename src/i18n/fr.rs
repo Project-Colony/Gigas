@@ -468,7 +468,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("copies_groups_one", "{n} fichier en double"),
     ("copies_groups_many", "{n} fichiers en double"),
     ("copies_take", "Les copies en trop prennent {size}."),
-    ("copies_double", "En trop"),
+    ("copies_double", "Copies en trop"),
     ("same_files_one", "{n} copie"),
     ("same_files_many", "{n} copies"),
     ("copies_shared", "partagé"),

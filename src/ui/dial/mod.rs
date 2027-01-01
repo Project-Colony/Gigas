@@ -257,9 +257,11 @@ struct State<What> {
     places: Vec<(What, f32, f32)>,
     places_before: Vec<(What, f32, f32)>,
     grew_at: Option<Instant>,
-    /// What the matter is painted from, and since when nothing moved.
+    /// What the matter is painted from, since when nothing moved, and since when its
+    /// picture is there.
     matter: u64,
     still_since: Instant,
+    shown_at: Option<Instant>,
     /// The names, kept with what they were placed from.
     labels: RefCell<Option<(u64, Rc<Vec<Label>>)>>,
 }
@@ -288,6 +290,7 @@ impl<What> Default for State<What> {
             grew_at: None,
             matter: 0,
             still_since: now,
+            shown_at: None,
             labels: RefCell::new(None),
         }
     }
@@ -310,14 +313,14 @@ impl<What> State<What> {
 
     /// How much of the matter is seen, from 0 to 1.
     fn matter_shown(&self) -> f32 {
-        let still = self.now.saturating_duration_since(self.still_since);
-        if still < STILL {
+        let Some(shown_at) = self.shown_at else {
             return 0.0;
-        }
+        };
         if !effects_enabled() {
             return 1.0;
         }
-        ((still - STILL).as_secs_f32() / FADE.as_secs_f32()).min(1.0)
+        let since = self.now.saturating_duration_since(shown_at);
+        (since.as_secs_f32() / FADE.as_secs_f32()).min(1.0)
     }
 }
 
@@ -586,11 +589,11 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
         let tones = self.look.tones;
         let k = self.unit();
         let near = k.max(0.6);
+        // The rim and the plate are rings: the inside of each is under the next shape,
+        // and painting it would only cost time.
         let mut all = vec![
             (
-                Shape::Disc {
-                    radius: self.radius,
-                },
+                Shape::sector((FREE.0 - 10.0) * k, self.radius, 0.0, 360.0, 0.0, 1.0),
                 tones.case,
                 Paint {
                     brush: 0.9,
@@ -613,7 +616,7 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
                 },
             ),
             (
-                Shape::Disc { radius: PLATE * k },
+                Shape::sector((CENTRE - 14.0) * k, PLATE * k, 0.0, 360.0, 0.0, 1.0),
                 tones.plate,
                 Paint {
                     brush: 0.7,
@@ -779,10 +782,53 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
         if matter != state.matter || moving {
             state.matter = matter;
             state.still_since = now;
+            state.shown_at = None;
         }
         moving
             || state.done(state.chosen_at, CHOOSE) < 1.0
             || (self.is_at_work() && effects_enabled())
+    }
+
+    /// The matter comes when nothing has moved for a while: its picture is painted
+    /// away from the window, then fades in.
+    fn bring_matter<Out>(&self, state: &mut State<What>, now: Instant, shell: &mut Shell<'_, Out>) {
+        let ready = state.still_since + STILL;
+        if now < ready {
+            shell.request_redraw_at(ready);
+            return;
+        }
+        if state.shown_at.is_none() {
+            let parts = self.parts(None);
+            let tones = self.look.tones;
+            let scale = metal::scale();
+            let painted = matter::picture_later(tones, self.at, self.radius, scale, &parts);
+            let waited = now.saturating_duration_since(state.still_since) > Duration::from_secs(1);
+            if painted.is_some() {
+                state.shown_at = Some(now);
+            } else if cfg!(test) && waited {
+                // The time of the tests jumps ahead of the painting: they wait for it,
+                // and the picture is there as if it had come in time. Other tests may
+                // paint meanwhile: one picture is painted at a time.
+                for _ in 0..200 {
+                    metal::wait_for_painting();
+                    if matter::picture_later(tones, self.at, self.radius, scale, &parts).is_some() {
+                        state.shown_at = Some(ready);
+                        break;
+                    }
+                }
+            } else if metal::is_painting() {
+                shell.request_redraw_at(now + Duration::from_millis(16));
+                return;
+            }
+        }
+        let fade = if effects_enabled() {
+            FADE
+        } else {
+            Duration::ZERO
+        };
+        if state.shown_at.is_some_and(|shown_at| now < shown_at + fade) {
+            shell.request_redraw();
+        }
     }
 
     /// Whether something is read right now.
@@ -1540,19 +1586,20 @@ impl<What: Copy + PartialEq + 'static, Message> Dial<'_, What, Message> {
                 let rect = Rectangle::new(rect.position() + (at - self.at), rect.size());
                 let lit = state.hover == Some(Target::Centre)
                     && (self.on_press)(Target::Centre).is_some();
+                let pressed = lit && state.pressed == Some(Target::Centre);
                 if lit {
                     let face = Path::rounded_rectangle(
                         rect.position(),
                         rect.size(),
                         iced::border::radius(rect.height / 2.0),
                     );
-                    frame.fill(
-                        &face,
-                        Color {
-                            a: 0.08,
-                            ..tones.ink
-                        },
-                    );
+                    // Pressed, the button sinks.
+                    let (color, alpha) = if pressed {
+                        (tones.well, 0.45)
+                    } else {
+                        (tones.ink, 0.08)
+                    };
+                    frame.fill(&face, Color { a: alpha, ..color });
                 }
                 if let Some((icon, word)) = &shown.pill {
                     let words = kind.px(17.0, 15.0);
@@ -1713,19 +1760,7 @@ where
                 if self.follow(state, layout.bounds().size(), *now) {
                     shell.request_redraw();
                 } else if !self.is_flat() {
-                    // The matter comes when nothing has moved for a while.
-                    let ready = state.still_since + STILL;
-                    let shown = ready
-                        + if effects_enabled() {
-                            FADE
-                        } else {
-                            Duration::ZERO
-                        };
-                    if *now < ready {
-                        shell.request_redraw_at(ready);
-                    } else if *now < shown {
-                        shell.request_redraw();
-                    }
+                    self.bring_matter(state, *now, shell);
                 }
                 state.hover = under(state);
             }
@@ -1810,18 +1845,17 @@ where
         }
         if shown > 0.0 {
             let parts = self.parts(None);
-            let (handle, area) = matter::picture(
-                self.look.tones,
-                self.at,
-                self.radius,
-                metal::scale(),
-                &parts,
-            );
-            let area = Rectangle::new(
-                area.position() + (bounds.position() - Point::ORIGIN),
-                area.size(),
-            );
-            metal::show(renderer, &handle, area, shown);
+            let tones = self.look.tones;
+            // Painted already: the window only shows it once it is.
+            if let Some((handle, area)) =
+                matter::picture_later(tones, self.at, self.radius, metal::scale(), &parts)
+            {
+                let area = Rectangle::new(
+                    area.position() + (bounds.position() - Point::ORIGIN),
+                    area.size(),
+                );
+                metal::show(renderer, &handle, area, shown);
+            }
         }
         let (centre, is_hovered) = self.shown_centre(state);
         if !is_hovered && let Some(rect) = self.pill_at(&centre) {

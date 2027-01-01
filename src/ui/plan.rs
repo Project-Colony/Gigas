@@ -131,11 +131,6 @@ impl Plan {
         best
     }
 
-    /// Whether the page stands beside the dial.
-    pub fn page_beside(&self) -> bool {
-        matches!(self.form, Form::Wide | Form::Short)
-    }
-
     /// The page beside, the crown around the dial. `None` when the dial is too
     /// small for the crown.
     fn wide(window: Size, s: f32) -> Option<Self> {
@@ -685,7 +680,7 @@ mod tests {
                             plan.keys_edge()
                         );
                         let page = plan.side;
-                        if plan.page_beside() {
+                        if matches!(plan.form, Form::Wide | Form::Short) {
                             assert!(dial.x + dial.width < page.x, "{name}: dial and page");
                         } else {
                             assert!(dial.y + dial.height < page.y, "{name}: dial and page");

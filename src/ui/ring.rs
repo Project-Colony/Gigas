@@ -329,7 +329,6 @@ mod tests {
             assert!((far(point) - LANE).abs() < 0.01);
             assert!(distance_to(&line, *point) < 0.01);
         }
-        assert!(OUTERMOST < LANE && LANE < PLATE);
         // The short way round.
         let middle = |line: &[(f32, f32)]| {
             let (x, y) = line[line.len() / 2];

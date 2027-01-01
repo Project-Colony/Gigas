@@ -69,24 +69,24 @@ fn hash_shape(shape: &Shape, hasher: &mut DefaultHasher) {
     }
 }
 
-/// The picture of `parts`, painted when it is not kept yet.
-pub fn picture(
+/// The picture of `parts` when it is painted; otherwise it starts to be painted away
+/// from the window and `None` says to draw flat meanwhile.
+pub fn picture_later(
     tones: Tones,
     centre: Point,
     radius: f32,
     scale: f32,
     parts: &[Part],
-) -> (raster::Handle, Rectangle) {
+) -> Option<(raster::Handle, Rectangle)> {
     let area = area(centre, radius);
     let key = key(&tones, centre, radius, scale, parts);
-    let handle = metal::picture(key, || paint(tones, centre, radius, scale, parts));
-    (handle, area)
+    let parts = parts.to_vec();
+    let handle = metal::picture_later(key, move || paint(tones, centre, radius, scale, &parts))?;
+    Some((handle, area))
 }
 
 pub fn paint(tones: Tones, centre: Point, radius: f32, scale: f32, parts: &[Part]) -> Sheet {
     let mut sheet = Sheet::new(tones, false, area(centre, radius), centre, scale);
-    for (shape, colour, paint) in parts {
-        sheet.paint(shape, *colour, *paint);
-    }
+    sheet.paint_all(parts);
     sheet
 }

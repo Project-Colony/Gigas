@@ -55,17 +55,29 @@ pub fn circle<'a>(
         inside.unwrap_or(chosen)
     });
     let pieces: Vec<_> = slices
-        .into_iter()
-        .map(|slice| {
+        .iter()
+        .enumerate()
+        .map(|(index, slice)| {
             let part = all[slice.what];
             let name = folder_name(app, &part.path);
+            // What it held that is too thin to be drawn: "le reste".
+            let drawn: u64 = slices
+                .iter()
+                .filter(|other| other.parent == Some(index))
+                .map(|other| all[other.what].size)
+                .sum();
+            let rest = (slice.ring == 0 && !slice.alone)
+                .then_some(part.size.saturating_sub(drawn))
+                .filter(|rest| *rest > 0)
+                .map(wording::amount);
             Piece {
                 hint: if part.node.is_some() {
                     ""
                 } else {
                     t("gone_since")
                 },
-                ..Piece::new(slice, name, wording::amount(part.size))
+                rest,
+                ..Piece::new(slice.clone(), name, wording::amount(part.size))
             }
         })
         .collect();

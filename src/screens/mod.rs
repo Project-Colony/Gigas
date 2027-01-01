@@ -203,7 +203,11 @@ pub fn place_of(app: &App, explorer: &Explorer, node: NodeId) -> Point {
         let slices = explorer.rings().slices;
         let place = slices.iter().find(|slice| slice.what == node);
         let (x, y) = place.map_or((0.0, 0.0), |slice| ring::direction(slice.middle()));
-        let far = 150.0 * plan.unit;
+        // In the middle of the part, in its ring.
+        let far = place.map_or(0.0, |slice| {
+            let (inner, outer) = ring::band(slice);
+            f32::midpoint(inner, outer)
+        }) * plan.unit;
         let (dx, dy) = if plan.narrow {
             (NARROW_MARGIN, plan.side.y)
         } else {

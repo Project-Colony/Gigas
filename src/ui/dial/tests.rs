@@ -168,11 +168,12 @@ fn the_pieces_start_at_the_top_and_the_radii_follow_the_rim() {
         assert_eq!(first.start, 0.0, "the first part starts at the top");
         let parts = dial.parts(None);
         // The rim, the free hollow, the plate, then the band.
-        assert_eq!(parts[0].0, Shape::Disc { radius });
+        // The rim and the plate are rings whose inside is under the next shape.
+        assert!(matches!(parts[0].0, Shape::Sector { r1, .. } if r1 == radius));
         assert!(
             matches!(parts[1].0, Shape::Sector { r0, r1, .. } if (r0 - 570.0 * k).abs() < 1e-3 && (r1 - 610.0 * k).abs() < 1e-3)
         );
-        assert_eq!(parts[2].0, Shape::Disc { radius: 569.0 * k });
+        assert!(matches!(parts[2].0, Shape::Sector { r1, .. } if (r1 - 569.0 * k).abs() < 1e-3));
         assert!(
             matches!(parts[3].0, Shape::Sector { r0, r1, a0, .. } if (r0 - 573.0 * k).abs() < 1e-3 && (r1 - 607.0 * k).abs() < 1e-3 && a0 == 0.0)
         );
@@ -224,6 +225,22 @@ fn the_matter_is_painted_again_only_when_its_key_changes() {
         start + Duration::from_millis(500),
     );
     assert_eq!(state.still_since, since);
+    assert_eq!(state.matter_shown(), 0.0, "not painted yet");
+    // The picture is painted away from the window, then comes.
+    let mut messages: Vec<u32> = Vec::new();
+    let mut shell = Shell::new(&mut messages);
+    for step in 0..200 {
+        chosen.bring_matter(
+            &mut state,
+            start + Duration::from_millis(500 + step),
+            &mut shell,
+        );
+        if state.shown_at.is_some() {
+            break;
+        }
+        metal::wait_for_painting();
+    }
+    state.now = start + Duration::from_millis(900);
     assert_eq!(state.matter_shown(), 1.0);
     grown.follow(
         &mut state,
@@ -239,7 +256,13 @@ fn a_kept_picture_is_not_painted_twice() {
     let dial = dial(200.0);
     let parts = dial.parts(None);
     let tones = dial.look.tones;
-    let first = matter::picture(tones, Point::new(3.0, 7.0), 200.0, 1.0, &parts);
+    let first = loop {
+        if let Some(first) = matter::picture_later(tones, Point::new(3.0, 7.0), 200.0, 1.0, &parts)
+        {
+            break first;
+        }
+        metal::wait_for_painting();
+    };
     let key = matter::key(&tones, Point::new(3.0, 7.0), 200.0, 1.0, &parts);
     let again = metal::picture(key, || panic!("painted again"));
     assert_eq!(first.0, again);
@@ -251,6 +274,8 @@ fn a_kept_picture_is_not_painted_twice() {
 fn the_dial_is_painted_in_time() {
     let dial = dial(624.0);
     let parts = dial.parts(None);
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let mut late = Vec::new();
     for (scale, most) in [(1.0, 40), (2.0, 120)] {
         let mut times: Vec<_> = (0..5)
             .map(|_| {
@@ -262,15 +287,17 @@ fn the_dial_is_painted_in_time() {
             .collect();
         times.sort();
         println!(
-            "scale {scale}: {:?} at best, {:?} at worst",
-            times[0], times[4]
+            "scale {scale}, {threads} threads: {:?} at best, {:?} in the middle, {:?} at worst",
+            times[0], times[2], times[4]
         );
-        assert!(
-            times[2] < Duration::from_millis(most),
-            "scale {scale}: {:?}",
-            times[2]
-        );
+        if times[2] >= Duration::from_millis(most) {
+            late.push(format!(
+                "scale {scale}: {:?}, more than {most} ms",
+                times[2]
+            ));
+        }
     }
+    assert!(late.is_empty(), "{late:?}");
 }
 
 #[test]

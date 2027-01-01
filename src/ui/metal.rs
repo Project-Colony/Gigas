@@ -19,6 +19,9 @@ use std::sync::{Mutex, OnceLock};
 
 /// How many pictures are kept at most.
 const KEPT: usize = 160;
+/// And at most this many bytes: a dial of a large window is 8 MB, 30 at twice the
+/// pixels.
+const KEPT_BYTES: usize = 160 << 20;
 /// Painting uses at most this many threads.
 const THREADS: usize = 8;
 
@@ -78,6 +81,12 @@ impl Shape {
     /// The distance from `(x, y)` to the edge, negative inside. `(cx, cy)` is the
     /// centre of the sectors and discs.
     pub fn distance(&self, cx: f32, cy: f32, x: f32, y: f32) -> f32 {
+        self.distance_at(cx, cy, x, y, (x - cx).atan2(cy - y))
+    }
+
+    /// The same, with the angle of the point from the centre, clockwise from the top,
+    /// already known.
+    pub fn distance_at(&self, cx: f32, cy: f32, x: f32, y: f32, th: f32) -> f32 {
         match *self {
             Self::Sector {
                 r0,
@@ -90,7 +99,6 @@ impl Shape {
                 let (a0, a1) = (a0.to_radians(), a1.to_radians());
                 let (dx, dy) = (x - cx, y - cy);
                 let r = dx.hypot(dy);
-                let th = dx.atan2(-dy);
                 let side = |d: f32| {
                     if d.abs() < PI / 2.0 {
                         r * d.sin()
@@ -126,9 +134,9 @@ impl Shape {
                 qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner
             }
             Self::Disc { radius } => (x - cx).hypot(y - cy) - radius,
-            Self::Meet(ref one, ref two) => {
-                one.distance(cx, cy, x, y).max(two.distance(cx, cy, x, y))
-            }
+            Self::Meet(ref one, ref two) => one
+                .distance_at(cx, cy, x, y, th)
+                .max(two.distance_at(cx, cy, x, y, th)),
         }
     }
 
@@ -266,8 +274,66 @@ impl Sheet {
 
     /// Puts a shape on the picture.
     pub fn paint(&mut self, shape: &Shape, colour: Color, paint: Paint) {
+        self.paint_all(std::slice::from_ref(&(shape.clone(), colour, paint)));
+    }
+
+    /// Puts shapes on the picture, in their order. Each thread paints all of them on
+    /// its own rows.
+    pub fn paint_all(&mut self, parts: &[(Shape, Color, Paint)]) {
+        let prepared: Vec<Prepared> = parts
+            .iter()
+            .filter_map(|(shape, colour, paint)| self.prepare(shape, *colour, *paint))
+            .collect();
+        if prepared.is_empty() {
+            return;
+        }
+        let (width, height) = (self.width, self.height);
+        let threads = std::thread::available_parallelism()
+            .map_or(1, std::num::NonZero::get)
+            .clamp(1, THREADS);
+        let work: usize = prepared
+            .iter()
+            .map(|part| (part.right - part.left) * (part.bottom - part.top))
+            .sum();
+        let place = Place {
+            origin: self.origin,
+            centre: self.centre,
+            scale: self.scale,
+            dark: self.tones.dark,
+            shade: self.tones.shade,
+        };
+        // Small pictures are painted at once.
+        if threads == 1 || work < 40_000 {
+            for part in &prepared {
+                paint_rows(&place, part, &mut self.pixels, 0, width);
+            }
+            return;
+        }
+        // The middle rows of a disc hold most of the work: many small bands, taken in
+        // turn by each thread, keep the threads equally busy.
+        let band = (height / (threads * 6)).max(8);
+        let mut bands: Vec<Bands> = (0..threads).map(|_| Vec::new()).collect();
+        for (index, chunk) in self.pixels.chunks_mut(band * width).enumerate() {
+            bands[index % threads].push((index * band, chunk));
+        }
+        std::thread::scope(|scope| {
+            for chunks in bands {
+                let (prepared, place) = (&prepared, &place);
+                scope.spawn(move || {
+                    for (first, chunk) in chunks {
+                        for part in prepared {
+                            paint_rows(place, part, chunk, first, width);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    /// What painting a shape needs: its paint, its box on the picture and, in each row
+    /// of the box, where it can change something.
+    fn prepare<'a>(&self, shape: &'a Shape, colour: Color, paint: Paint) -> Option<Prepared<'a>> {
         let t = self.tones;
-        let dark = t.dark;
         let mut p = paint;
         if self.flat {
             p.brush = 0.0;
@@ -284,124 +350,71 @@ impl Sheet {
         let (cx, cy, s) = (self.centre.x, self.centre.y, self.scale);
         let [x0, y0, x1, y1] = shape.bounds(cx, cy);
         let margin = p.reach * 2.0 + 14.0;
-        let to_px = |v: f32, o: f32| (v - o) * s;
-        let left = (to_px(x0 - margin, self.origin.x).floor().max(0.0) as usize).min(self.width);
-        let top = (to_px(y0 - margin, self.origin.y).floor().max(0.0) as usize).min(self.height);
-        let right = (to_px(x1 + margin, self.origin.x).ceil().max(0.0) as usize).min(self.width);
-        let bottom = (to_px(y1 + margin, self.origin.y).ceil().max(0.0) as usize).min(self.height);
-        if left >= right || top >= bottom {
-            return;
-        }
-        let (w, h) = (right - left, bottom - top);
-        let (ox, oy) = (self.origin.x, self.origin.y);
-        let point = |i: usize, j: usize| {
-            (
-                ox + (left + i) as f32 / s + 0.5 / s,
-                oy + (top + j) as f32 / s + 0.5 / s,
-            )
+        // Nothing is painted further than the glow, the shadow or the edge reach.
+        let border = if p.glow.is_some() {
+            margin
+        } else if p.shadow > 0.0 {
+            p.reach * 1.1 + p.drop + 2.0
+        } else {
+            3.0
         };
-        // The distance first: the bevel needs the slope between neighbours.
-        let mut distances = vec![0.0f32; w * h];
-        in_bands(&mut distances, w, |j, row| {
-            for (i, d) in row.iter_mut().enumerate() {
-                let (x, y) = point(i, j);
-                *d = shape.distance(cx, cy, x, y);
-            }
-        });
-        let shade = t.shade;
-        let base = colour;
-        let grain = grain();
-        let width = self.width;
-        let mut window: Vec<[f32; 4]> = (0..h)
-            .flat_map(|j| {
-                let row = (top + j) * width;
-                self.pixels[row + left..row + right].iter().copied()
-            })
-            .collect();
-        let distances = &distances;
-        in_bands(&mut window, w, |j, row| {
-            for (i, out) in row.iter_mut().enumerate() {
-                let (x, y) = point(i, j);
-                let d = distances[j * w + i];
-                let cover = (0.5 - d * s).clamp(0.0, 1.0);
-                if p.shadow > 0.0 {
-                    let ds = shape.distance(cx, cy, x, y - p.drop);
-                    let fall = 1.0 - ((ds + p.reach * 0.5) / (p.reach * 1.6)).clamp(0.0, 1.0);
-                    let alpha = p.shadow * fall * fall * if dark { 1.0 } else { 0.55 };
-                    over(out, alpha, rgb(shade));
+        let to_px = |v: f32, o: f32| (v - o) * s;
+        let left = (to_px(x0 - border, self.origin.x).floor().max(0.0) as usize).min(self.width);
+        let top = (to_px(y0 - border, self.origin.y).floor().max(0.0) as usize).min(self.height);
+        let right = (to_px(x1 + border, self.origin.x).ceil().max(0.0) as usize).min(self.width);
+        let bottom = (to_px(y1 + border, self.origin.y).ceil().max(0.0) as usize).min(self.height);
+        if left >= right || top >= bottom {
+            return None;
+        }
+        let w = right - left;
+        let (ox, oy) = (self.origin.x, self.origin.y);
+        // A disc or a whole ring touches only a band of each row: the rest of its box
+        // is left alone. Each row keeps two pixels more on each side, so that the slope
+        // of every pixel that is painted is measured between computed neighbours.
+        let annulus = match *shape {
+            Shape::Disc { radius } => Some((0.0, radius)),
+            Shape::Sector { r0, r1, a0, a1, .. } if a1 - a0 >= 359.99 => Some((r0, r1)),
+            _ => None,
+        };
+        let column = |x: f32| (x - ox) * s - left as f32 - 0.5;
+        let spans = (top..bottom)
+            .map(|row| {
+                let Some((r0, r1)) = annulus else {
+                    return [(0, w), (0, 0)];
+                };
+                let (inner, outer) = ((r0 - border - 2.0 / s).max(0.0), r1 + border + 2.0 / s);
+                let dy = (oy + row as f32 / s + 0.5 / s - cy).abs();
+                if dy > outer {
+                    return [(0, 0), (0, 0)];
                 }
-                if let Some((glow, strength, reach)) = p.glow {
-                    let alpha = strength
-                        * (-d.max(0.0) / reach).exp()
-                        * (1.0 - d / (margin - 6.0)).clamp(0.0, 1.0)
-                        * (1.0 - cover);
-                    over(out, alpha, rgb(glow));
-                }
-                if cover <= 0.0 {
-                    continue;
-                }
-                let (dx, dy) = (x - cx, y - cy);
-                let r = dx.hypot(dy);
-                let th = dx.atan2(-dy);
-                let mut c = rgb(base);
-                if let Some((g0, g1, lit, soft)) = p.second {
-                    let turn = |v: f32| ((v + PI).rem_euclid(2.0 * PI) - PI).clamp(-1.5, 1.5);
-                    let (a0, a1) = (g0.to_radians(), g1.to_radians());
-                    let q = (r * turn(th - a0).sin()).min(r * turn(a1 - th).sin());
-                    let q = (q / soft + 0.5).clamp(0.0, 1.0);
-                    let q = q * q * (3.0 - 2.0 * q);
-                    c = blend(c, rgb(lit), q);
-                }
-                if let Some((stripe, period, strength)) = p.hatch {
-                    let b = ((x + y) * 2.0 * PI / period).sin() * period / 6.0 + 0.5;
-                    c = blend(c, rgb(stripe), b.clamp(0.0, 1.0) * strength);
-                }
-                if p.brush != 0.0 || p.light != 0.0 {
-                    let lobes = 0.62 * (2.0 * (th + 38f32.to_radians())).cos()
-                        + 0.38 * (4.0 * (th + 20f32.to_radians())).cos().powi(3);
-                    let g = sample(grain, (r * 1.7) % 11990.0);
-                    let (fan, fine) = if dark { (0.085, 0.016) } else { (0.030, 0.007) };
-                    let factor = 1.0 + p.brush * (fan * lobes + fine * g) + p.light;
-                    c = c.map(|v| v * factor);
-                }
-                if p.bevel != 0.0 {
-                    let slope = |a: usize, b: usize, step: f32| step / ((b - a) as f32 / s);
-                    let gx = {
-                        let (a, b) = (i.saturating_sub(1), (i + 1).min(w - 1));
-                        slope(a, b, distances[j * w + b] - distances[j * w + a])
-                    };
-                    let gy = {
-                        let (a, b) = (j.saturating_sub(1), (j + 1).min(h - 1));
-                        slope(a, b, distances[b * w + i] - distances[a * w + i])
-                    };
-                    let n = (gx * -0.50 + gy * -0.86) * if p.sunk { -1.0 } else { 1.0 };
-                    let e = ((d + 2.6) / 2.1).clamp(0.0, 1.0) * p.bevel;
-                    if n > 0.0 {
-                        let up = n * e * if dark { 0.20 } else { 0.30 };
-                        c = c.map(|v| v + up * (1.0 - v) * 1.2);
-                    } else if n < 0.0 {
-                        let down = -n * e * if dark { 0.45 } else { 0.20 };
-                        c = c.map(|v| v * (1.0 - down));
+                let reach = (outer * outer - dy * dy).sqrt();
+                let clamp = |v: f32| (v.max(0.0) as usize).min(w);
+                let from = clamp(column(cx - reach).floor());
+                let to = clamp(column(cx + reach).ceil() + 1.0);
+                if dy < inner {
+                    let hole = (inner * inner - dy * dy).sqrt();
+                    let (a, b) = (
+                        clamp(column(cx - hole).ceil()),
+                        clamp(column(cx + hole).floor()),
+                    );
+                    if from < a && a < b && b < to {
+                        return [(from, a), (b, to)];
                     }
                 }
-                if p.sunk {
-                    let di = shape.distance(cx, cy, x, y - p.drop);
-                    let deep = ((di + p.reach) / p.reach).clamp(0.0, 1.0);
-                    let factor = 1.0 - if dark { 0.5 } else { 0.16 } * deep * deep;
-                    c = c.map(|v| v * factor);
-                }
-                if let Some(line) = p.line {
-                    let lw = p.line_width * s;
-                    let q = (lw / 2.0 + 0.5 - (d * s + lw / 2.0).abs()).clamp(0.0, 1.0);
-                    c = blend(c, rgb(line), q);
-                }
-                over(out, cover * p.alpha, c.map(|v| v.clamp(0.0, 1.0)));
-            }
-        });
-        for j in 0..h {
-            let row = (top + j) * width;
-            self.pixels[row + left..row + right].copy_from_slice(&window[j * w..(j + 1) * w]);
-        }
+                [(from, to), (0, 0)]
+            })
+            .collect();
+        Some(Prepared {
+            shape,
+            colour,
+            p,
+            margin,
+            left,
+            right,
+            top,
+            bottom,
+            spans,
+        })
     }
 
     /// The picture in straight RGBA bytes, as iced takes it.
@@ -433,6 +446,173 @@ fn over(pixel: &mut [f32; 4], alpha: f32, color: [f32; 3]) {
         };
     }
     pixel[3] = out;
+}
+
+/// The rows a thread paints: where each band starts, and its pixels.
+type Bands<'a> = Vec<(usize, &'a mut [[f32; 4]])>;
+
+/// A shape ready to be painted: see [`Sheet::prepare`].
+struct Prepared<'a> {
+    shape: &'a Shape,
+    colour: Color,
+    p: Paint,
+    margin: f32,
+    left: usize,
+    right: usize,
+    top: usize,
+    bottom: usize,
+    /// For each row of the box, the columns where something can change.
+    spans: Vec<[(usize, usize); 2]>,
+}
+
+/// Where a picture is, for the painters.
+struct Place {
+    origin: Point,
+    centre: Point,
+    scale: f32,
+    dark: bool,
+    shade: Color,
+}
+
+/// Paints `part` on the rows of `chunk`, whose first row is `first` of the picture.
+fn paint_rows(place: &Place, part: &Prepared, chunk: &mut [[f32; 4]], first: usize, width: usize) {
+    let rows = chunk.len() / width.max(1);
+    let (from, to) = (part.top.max(first), part.bottom.min(first + rows));
+    if from >= to {
+        return;
+    }
+    let (shape, p, dark, margin) = (part.shape, part.p, place.dark, part.margin);
+    let (cx, cy, s) = (place.centre.x, place.centre.y, place.scale);
+    let (ox, oy) = (place.origin.x, place.origin.y);
+    let w = part.right - part.left;
+    let point = |i: usize, row: usize| {
+        (
+            ox + (part.left + i) as f32 / s + 0.5 / s,
+            oy + row as f32 / s + 0.5 / s,
+        )
+    };
+    // The distance first, with a row more on each side: the bevel needs the slope
+    // between neighbours.
+    let (d_from, d_to) = (
+        from.saturating_sub(1).max(part.top),
+        (to + 1).min(part.bottom),
+    );
+    let mut distances = vec![1e9f32; w * (d_to - d_from)];
+    // The angle of each pixel from the centre, taken once for the distance and the
+    // light.
+    let mut angles = vec![0f32; w * (to - from)];
+    for row in d_from..d_to {
+        let line = &mut distances[(row - d_from) * w..(row - d_from + 1) * w];
+        let inside = (from..to).contains(&row);
+        for &(a, b) in &part.spans[row - part.top] {
+            for (i, d) in line.iter_mut().enumerate().take(b).skip(a) {
+                let (x, y) = point(i, row);
+                let th = (x - cx).atan2(cy - y);
+                *d = shape.distance_at(cx, cy, x, y, th);
+                if inside {
+                    angles[(row - from) * w + i] = th;
+                }
+            }
+        }
+    }
+    let at = |row: usize, i: usize| distances[(row - d_from) * w + i];
+    let shade = place.shade;
+    let base = part.colour;
+    let grain = grain();
+    for row in from..to {
+        let line =
+            &mut chunk[(row - first) * width + part.left..(row - first) * width + part.right];
+        let columns = part.spans[row - part.top].iter().flat_map(|&(a, b)| a..b);
+        for i in columns {
+            let out = &mut line[i];
+            let (x, y) = point(i, row);
+            let d = at(row, i);
+            let cover = (0.5 - d * s).clamp(0.0, 1.0);
+            // The shadow reaches 1.1 times its reach beyond the shape moved down, and
+            // no distance changes faster than the point that it is taken from. Deep
+            // inside, the shadow is whole: no distance to take.
+            if p.shadow > 0.0 && d - p.drop <= p.reach * 1.1 + 1.0 {
+                let deep_inside = d + p.drop < -p.reach * 0.5 - 0.5;
+                let ds = if deep_inside {
+                    -p.reach
+                } else {
+                    shape.distance(cx, cy, x, y - p.drop)
+                };
+                let fall = 1.0 - ((ds + p.reach * 0.5) / (p.reach * 1.6)).clamp(0.0, 1.0);
+                let alpha = p.shadow * fall * fall * if dark { 1.0 } else { 0.55 };
+                over(out, alpha, rgb(shade));
+            }
+            if let Some((glow, strength, reach)) = p.glow {
+                let alpha = strength
+                    * (-d.max(0.0) / reach).exp()
+                    * (1.0 - d / (margin - 6.0)).clamp(0.0, 1.0)
+                    * (1.0 - cover);
+                over(out, alpha, rgb(glow));
+            }
+            if cover <= 0.0 {
+                continue;
+            }
+            let (dx, dy) = (x - cx, y - cy);
+            let r = dx.hypot(dy);
+            let th = angles[(row - from) * w + i];
+            let mut c = rgb(base);
+            if let Some((g0, g1, lit, soft)) = p.second {
+                let turn = |v: f32| ((v + PI).rem_euclid(2.0 * PI) - PI).clamp(-1.5, 1.5);
+                let (a0, a1) = (g0.to_radians(), g1.to_radians());
+                let q = (r * turn(th - a0).sin()).min(r * turn(a1 - th).sin());
+                let q = (q / soft + 0.5).clamp(0.0, 1.0);
+                let q = q * q * (3.0 - 2.0 * q);
+                c = blend(c, rgb(lit), q);
+            }
+            if let Some((stripe, period, strength)) = p.hatch {
+                let b = ((x + y) * 2.0 * PI / period).sin() * period / 6.0 + 0.5;
+                c = blend(c, rgb(stripe), b.clamp(0.0, 1.0) * strength);
+            }
+            if p.brush != 0.0 || p.light != 0.0 {
+                let lobes = 0.62 * (2.0 * (th + 38f32.to_radians())).cos()
+                    + 0.38 * (4.0 * (th + 20f32.to_radians())).cos().powi(3);
+                let g = sample(grain, (r * 1.7) % 11990.0);
+                let (fan, fine) = if dark { (0.085, 0.016) } else { (0.030, 0.007) };
+                let factor = 1.0 + p.brush * (fan * lobes + fine * g) + p.light;
+                c = c.map(|v| v * factor);
+            }
+            if p.bevel != 0.0 {
+                let slope = |a: usize, b: usize, step: f32| step / ((b - a) as f32 / s);
+                let gx = {
+                    let (a, b) = (i.saturating_sub(1), (i + 1).min(w - 1));
+                    slope(a, b, at(row, b) - at(row, a))
+                };
+                let gy = {
+                    let (a, b) = (
+                        row.saturating_sub(1).max(part.top),
+                        (row + 1).min(part.bottom - 1),
+                    );
+                    slope(a, b, at(b, i) - at(a, i))
+                };
+                let n = (gx * -0.50 + gy * -0.86) * if p.sunk { -1.0 } else { 1.0 };
+                let e = ((d + 2.6) / 2.1).clamp(0.0, 1.0) * p.bevel;
+                if n > 0.0 {
+                    let up = n * e * if dark { 0.20 } else { 0.30 };
+                    c = c.map(|v| v + up * (1.0 - v) * 1.2);
+                } else if n < 0.0 {
+                    let down = -n * e * if dark { 0.45 } else { 0.20 };
+                    c = c.map(|v| v * (1.0 - down));
+                }
+            }
+            if p.sunk && d + p.drop >= -p.reach - 0.5 {
+                let di = shape.distance(cx, cy, x, y - p.drop);
+                let deep = ((di + p.reach) / p.reach).clamp(0.0, 1.0);
+                let factor = 1.0 - if dark { 0.5 } else { 0.16 } * deep * deep;
+                c = c.map(|v| v * factor);
+            }
+            if let Some(line) = p.line {
+                let lw = p.line_width * s;
+                let q = (lw / 2.0 + 0.5 - (d * s + lw / 2.0).abs()).clamp(0.0, 1.0);
+                c = blend(c, rgb(line), q);
+            }
+            over(out, cover * p.alpha, c.map(|v| v.clamp(0.0, 1.0)));
+        }
+    }
 }
 
 /// Runs `work` on each row of `rows` (`width` long), on several threads.
@@ -515,8 +695,10 @@ pub enum Kind {
 
 /// Pictures already painted, by what they depend on.
 struct Kept {
-    pictures: HashMap<u64, (raster::Handle, u64)>,
+    /// Each picture, when it was last used, its size in bytes.
+    pictures: HashMap<u64, (raster::Handle, u64, usize)>,
     tick: u64,
+    bytes: usize,
 }
 
 fn kept() -> &'static Mutex<Kept> {
@@ -525,45 +707,136 @@ fn kept() -> &'static Mutex<Kept> {
         Mutex::new(Kept {
             pictures: HashMap::new(),
             tick: 0,
+            bytes: 0,
         })
     })
 }
 
 /// The picture of `key`, painted by `paint` when it is not kept yet.
 pub fn picture(key: impl Hash, paint: impl FnOnce() -> Sheet) -> raster::Handle {
-    let mut hasher = DefaultHasher::new();
-    key.hash(&mut hasher);
-    let key = hasher.finish();
-    {
-        let mut kept = kept()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        kept.tick += 1;
-        let tick = kept.tick;
-        if let Some((handle, used)) = kept.pictures.get_mut(&key) {
-            *used = tick;
-            return handle.clone();
-        }
+    let key = hashed(key);
+    if let Some(handle) = kept_picture(key) {
+        return handle;
     }
     // Painted without the lock: another widget may paint meanwhile.
-    let sheet = paint();
+    keep(key, &paint())
+}
+
+fn hashed(key: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The picture of `key` when it is already painted.
+fn kept_picture(key: u64) -> Option<raster::Handle> {
+    let mut kept = kept()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    kept.tick += 1;
+    let tick = kept.tick;
+    let (handle, used, _) = kept.pictures.get_mut(&key)?;
+    *used = tick;
+    Some(handle.clone())
+}
+
+fn keep(key: u64, sheet: &Sheet) -> raster::Handle {
     let (width, height) = sheet.size();
     let handle = raster::Handle::from_rgba(width as u32, height as u32, sheet.bytes());
     let mut kept = kept()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let tick = kept.tick;
-    if kept.pictures.len() >= KEPT
-        && let Some(oldest) = kept
+    let bytes = width * height * 4;
+    // The oldest go first, until the new one has its room.
+    while !kept.pictures.is_empty()
+        && (kept.pictures.len() >= KEPT || kept.bytes + bytes > KEPT_BYTES)
+    {
+        let oldest = kept
             .pictures
             .iter()
-            .min_by_key(|(_, (_, used))| *used)
-            .map(|(key, _)| *key)
-    {
-        kept.pictures.remove(&oldest);
+            .min_by_key(|(_, (_, used, _))| *used)
+            .map(|(key, _)| *key);
+        let Some((_, _, size)) = oldest.and_then(|oldest| kept.pictures.remove(&oldest)) else {
+            break;
+        };
+        kept.bytes = kept.bytes.saturating_sub(size);
     }
-    kept.pictures.insert(key, (handle.clone(), tick));
+    if let Some((_, _, size)) = kept.pictures.insert(key, (handle.clone(), tick, bytes)) {
+        kept.bytes = kept.bytes.saturating_sub(size);
+    }
+    kept.bytes += bytes;
     handle
+}
+
+/// The keys of the pictures that are being painted away from the window, and what
+/// tells when one is done.
+fn painting() -> &'static (Mutex<Vec<u64>>, std::sync::Condvar) {
+    static PAINTING: OnceLock<(Mutex<Vec<u64>>, std::sync::Condvar)> = OnceLock::new();
+    PAINTING.get_or_init(|| (Mutex::new(Vec::new()), std::sync::Condvar::new()))
+}
+
+/// The picture of `key` if it is painted. Otherwise it starts to be painted on
+/// another thread, one picture at a time, and `None` says to look again later: the
+/// window never waits for a large picture.
+pub fn picture_later(
+    key: impl Hash,
+    paint: impl FnOnce() -> Sheet + Send + 'static,
+) -> Option<raster::Handle> {
+    let key = hashed(key);
+    if let Some(handle) = kept_picture(key) {
+        return Some(handle);
+    }
+    let (busy, done) = painting();
+    let mut busy = busy
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !busy.is_empty() {
+        return None;
+    }
+    busy.push(key);
+    let started = std::thread::Builder::new()
+        .name("gigas painter".into())
+        .spawn(move || {
+            let sheet = paint();
+            keep(key, &sheet);
+            let (busy, done) = painting();
+            let mut busy = busy
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            busy.retain(|one| *one != key);
+            done.notify_all();
+        });
+    if started.is_err() {
+        // No thread could start: the flat drawing stays until the next frame tries
+        // again.
+        busy.retain(|one| *one != key);
+        done.notify_all();
+    }
+    None
+}
+
+/// Whether a picture is being painted away from the window.
+pub fn is_painting() -> bool {
+    let (busy, _) = painting();
+    !busy
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_empty()
+}
+
+/// Waits until no picture is being painted. Only the tests wait: their time jumps
+/// ahead of the painting.
+pub fn wait_for_painting() {
+    let (busy, done) = painting();
+    let mut busy = busy
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    while !busy.is_empty() {
+        busy = done
+            .wait(busy)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
 }
 
 /// Draws a picture over `bounds`.
@@ -1128,6 +1401,26 @@ mod tests {
             well: hex(0x090909),
             ..base
         }
+    }
+
+    /// A long session visits many folders: their pictures stay under a weight.
+    #[test]
+    fn the_kept_pictures_stay_under_their_weight() {
+        let area = Rectangle::new(Point::ORIGIN, Size::new(1024.0, 1024.0));
+        let sheet = Sheet::new(lily(), false, area, Point::ORIGIN, 1.0);
+        for key in 0..80_u64 {
+            keep(0xD1A1_0000_0000 + key, &sheet);
+        }
+        let kept = kept()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(kept.bytes <= KEPT_BYTES, "{} bytes", kept.bytes);
+        let counted: usize = kept.pictures.values().map(|(_, _, size)| size).sum();
+        assert_eq!(kept.bytes, counted);
+        assert!(
+            kept.pictures.contains_key(&(0xD1A1_0000_0000 + 79)),
+            "the last one stays"
+        );
     }
 
     fn parchment() -> Tones {
