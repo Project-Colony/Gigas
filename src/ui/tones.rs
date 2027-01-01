@@ -67,12 +67,19 @@ impl Tones {
     pub fn of(palette: &ThemePalette, accent: Color, strong: bool) -> Self {
         let dark = !palette.bg_primary.is_light();
         let text_floor = if strong { 7.0 } else { 4.5 };
-        let matter = palette.text_muted;
+        let muted = palette.text_muted;
+        // The metal of a light theme is its muted text a quarter of the way to its
+        // ground: Parchment's #6e5a3e gives the design's #8c7f63.
+        let matter = if dark {
+            muted
+        } else {
+            mix(muted, palette.bg_primary, 0.25)
+        };
         // A light ground is a little darker, so that the page stands above it.
         let ground = if dark {
             palette.bg_primary
         } else {
-            mix(palette.bg_primary, matter, 0.12)
+            mix(palette.bg_primary, muted, 0.12)
         };
         let ink = if dark {
             mix(palette.text_primary, WHITE, 0.75)
@@ -90,7 +97,7 @@ impl Tones {
             (
                 mix(palette.bg_primary, WHITE, 0.5),
                 mix(palette.bg_primary, WHITE, 0.75),
-                mix(ground, matter, 0.27),
+                mix(ground, muted, 0.27),
             )
         };
         // Readable on the page and on the ground, whichever is harder.
@@ -603,10 +610,8 @@ mod tests {
             // Gaps of the palette, kept on purpose. Growth: the theme's warning is a
             // brown (#b87333) and Gigas keeps its hue, deeper than the drawn #e2600c.
             near("parchment growth", parchment.growth, 0xe2600c, 72);
-            // Matter: the theme's muted text (#6e5a3e) is darker than the drawn
-            // #8c7f63. The metal of light themes is mixed with white where it is
-            // painted, so it comes out lighter.
-            near("parchment matter", parchment.matter, 0x8c7f63, 40);
+            // Matter: the theme's muted text (#6e5a3e) moved towards its ground.
+            near("parchment matter", parchment.matter, 0x8c7f63, 6);
             assert!(!parchment.dark && !parchment.cold);
         });
     }
