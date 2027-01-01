@@ -688,7 +688,7 @@ fn command_width(look: &Look, kind: &Type, label: &str) -> f32 {
 impl Columns {
     /// Where the commands of a line start and the room they have: at 424 pixels of
     /// list.png, earlier when they would not fit before the size, never over the
-    /// first 40 pixels of the name.
+    /// first 220 pixels of the name (list.png's "surtout Skyrim, 37 Gio").
     fn commands_place(&self, look: &Look, kind: &Type, list: &[Command]) -> (f32, f32) {
         let u = self.u;
         let wanted: f32 = list
@@ -700,7 +700,7 @@ impl Columns {
         let at = self
             .commands()
             .min(end - wanted)
-            .max(self.name() + 40.0 * u);
+            .max(self.name() + 220.0 * u);
         (at, (end - at).max(0.0))
     }
 }
