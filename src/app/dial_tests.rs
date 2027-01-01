@@ -8,7 +8,7 @@ use super::tests::{node, send, view};
 use super::*;
 use crate::i18n::Locale;
 use crate::screens::circle;
-use crate::ui::dial::names;
+use crate::ui::dial::{Mark, names};
 use crate::ui::{Look, Plan, ring};
 use colony_ui::preferences::Change as Preference;
 use colony_ui::{FontSize, TextSize};
@@ -155,6 +155,51 @@ fn the_band_tells_the_numbers_of_the_disk() {
         assert_eq!(dial.centre.label, "Coché");
         assert_eq!(dial.centre.size.0, "95");
         assert_eq!(dial.centre.unit.as_deref(), Some("Gio sur 159"));
+        // go.png: what can go takes the place of the folder that holds it in the second
+        // ring, the folder keeps the rest.
+        let named = |name: &str| {
+            let piece = dial.pieces.iter().find(|piece| piece.name == name);
+            piece.unwrap_or_else(|| panic!("{name} in the dial"))
+        };
+        assert!(
+            dial.pieces
+                .iter()
+                .all(|piece| piece.name != "colony-builds")
+        );
+        for (name, ticked) in [
+            ("Gigas", 1.0),
+            ("Providence", 0.0),
+            ("Levoire", 0.0),
+            ("Paquets AUR", 1.0),
+            ("Shaders de Steam", 0.0),
+        ] {
+            let piece = named(name);
+            assert_eq!(piece.slice.ring, 1, "{name}");
+            assert_eq!(piece.mark, Mark::CanGo, "{name}");
+            assert!(
+                (piece.ticked - ticked).abs() < 1e-4,
+                "{name}: {}",
+                piece.ticked
+            );
+        }
+        let share = named("share");
+        assert_eq!((share.size.0.as_str(), share.mark), ("54", Mark::None));
+        let steam = named("Shaders de Steam");
+        let ratio = steam.slice.sweep / share.slice.sweep;
+        assert!((ratio - 6.0 / 54.0).abs() < 1e-3, "{ratio}");
+        assert_eq!(steam.slice.start, share.slice.start + share.slice.sweep);
+        // Elsewhere the dial draws the folders as they are.
+        let in_go = dial.pieces.len();
+        drop(dial);
+        send(&mut app, Message::CloseSide);
+        let today = circle::dial(&app, view(&app), &look, &plan);
+        assert!(
+            today
+                .pieces
+                .iter()
+                .any(|piece| piece.name == "colony-builds")
+        );
+        assert_eq!(today.pieces.len() + 3, in_go);
     });
 }
 

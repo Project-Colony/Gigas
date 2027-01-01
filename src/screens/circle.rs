@@ -35,7 +35,12 @@ pub fn dial<'a>(
     let folder = explorer.folder();
     let rings = explorer.rings();
     let hidden = rings.hidden as f64 / rings.total.max(1) as f64;
-    let slices = rings.slices;
+    let is_go = matches!(app.side, Side::Caches(_));
+    let can_go = is_go.then(|| explorer.what_can_go());
+    let slices = match &can_go {
+        Some(lit) => explorer.with_what_can_go(rings.slices, lit),
+        None => rings.slices,
+    };
     let chosen = slices
         .iter()
         .position(|slice| Some(slice.what) == explorer.chosen());
@@ -46,8 +51,6 @@ pub fn dial<'a>(
         hint: t("hint_list").to_string(),
         ..Centre::default()
     };
-    let is_go = matches!(app.side, Side::Caches(_));
-    let can_go = is_go.then(|| explorer.what_can_go());
     let is_asked = matches!(&app.side, Side::Basket(_));
     let mut waiting = app.waiting.nodes();
     // What the pointer carries leaves the same empty place.
@@ -103,6 +106,32 @@ pub fn dial<'a>(
         })
         .max_by_key(|(_, slice)| gain(slice.what))
         .map(|(index, _)| index);
+    // What each part of the second ring gave of its place to what can go in it.
+    let given: Vec<Vec<NodeId>> = slices
+        .iter()
+        .map(|slice| {
+            if !is_go || slice.ring != 1 {
+                return Vec::new();
+            }
+            let brothers = slices
+                .iter()
+                .filter(|other| other.ring == 1 && other.parent == slice.parent);
+            brothers
+                .map(|other| other.what)
+                .filter(|node| tree.ancestors(*node).any(|above| above == slice.what))
+                .collect()
+        })
+        .collect();
+    let sum_of = |nodes: &[NodeId], of: &dyn Fn(NodeId) -> u64| -> u64 {
+        nodes.iter().map(|node| of(*node)).sum()
+    };
+    let size_of = |node: NodeId| tree.node(node).size;
+    let shown_room = |index: usize| {
+        let node = slices[index].what;
+        explorer
+            .room_of(node)
+            .saturating_sub(sum_of(&given[index], &size_of))
+    };
     let pieces: Vec<_> = slices
         .iter()
         .enumerate()
@@ -118,7 +147,11 @@ pub fn dial<'a>(
             let apart = explorer.left_out().get(&node);
             let apart = apart.or_else(|| explorer.gone().get(&node));
             let is_gone = tree.node(node).kind == Kind::Gone;
-            let room = apart.copied().unwrap_or(tree.node(node).size);
+            let given = &given[index];
+            let room = apart
+                .copied()
+                .unwrap_or(tree.node(node).size)
+                .saturating_sub(sum_of(given, &size_of));
             let size = wording::amount(room);
             // Marked where it is drawn deepest: not a part whose own parts say it.
             let inside = |holds: &dyn Fn(NodeId) -> bool| {
@@ -127,6 +160,12 @@ pub fn dial<'a>(
                     .any(|other| other.parent == Some(index) && holds(other.what))
             };
             let can = |node: NodeId| can_go.as_ref().is_some_and(|lit| lit.is_about(tree, node));
+            // A part that gave its place keeps the mark only for what it still holds.
+            let can_here = can(node)
+                && can_go.as_ref().is_none_or(|lit| {
+                    given.is_empty()
+                        || lit.in_folder(node) > sum_of(given, &|one| lit.in_folder(one))
+                });
             let copy = |node: NodeId| {
                 if tied.is_empty() {
                     !copies::is_dimmed(explorer, node)
@@ -135,20 +174,27 @@ pub fn dial<'a>(
                 }
             };
             let mark = match mode {
-                Mode::Go if can(node) && !inside(&can) => Mark::CanGo,
+                Mode::Go if can_here && !inside(&can) => Mark::CanGo,
                 Mode::Copies if copy(node) && !inside(&copy) => Mark::Copy,
                 _ if !waiting.is_empty() && waits(node) => Mark::Waits,
                 _ => Mark::None,
             };
             let inside: u64 = slices
                 .iter()
-                .filter(|other| other.parent == Some(index))
-                .map(|other| explorer.room_of(other.what))
+                .enumerate()
+                .filter(|(_, other)| other.parent == Some(index))
+                .map(|(other, _)| shown_room(other))
                 .sum();
             let rest = (slice.ring == 0 && !slice.alone)
                 .then(|| explorer.room_of(node).saturating_sub(inside))
                 .filter(|rest| *rest > 0)
                 .map(wording::amount);
+            let is_a_unit = slice.ring == 1 && can_go.as_ref().is_some_and(|lit| lit.holds(node));
+            let name = if is_a_unit {
+                explorer.name_in_what_can_go(node)
+            } else {
+                explorer.name_of(node)
+            };
             let new = if grown {
                 (gain(node) as f64 / room.max(1) as f64) as f32
             } else {
@@ -165,7 +211,8 @@ pub fn dial<'a>(
                 plus: (Some(index) == most).then(|| format!("+{}", wording::amount(gain(node)).0)),
                 mark,
                 ticked: if is_go {
-                    (ticked_in(node) as f64 / tree.node(node).size.max(1) as f64) as f32
+                    let ticked = ticked_in(node).saturating_sub(sum_of(given, &ticked_in));
+                    (ticked as f64 / room.max(1) as f64) as f32
                 } else {
                     0.0
                 },
@@ -175,7 +222,7 @@ pub fn dial<'a>(
                 reading: is_read(node),
                 tied: tied.contains(&node),
                 rest,
-                ..Piece::new(slice.clone(), explorer.name_of(node), size)
+                ..Piece::new(slice.clone(), name, size)
             }
         })
         .collect();
