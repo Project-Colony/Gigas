@@ -1136,6 +1136,42 @@ fn shots_of_the_cadran_for_every_eye() {
     });
 }
 
+/// An error takes a band at the top and moves the window down: each painted picture
+/// (the keys, the bin, the dial) moves with its widget. Under the band the window is
+/// the one of a window that much lower.
+#[test]
+fn an_error_moves_the_pictures_with_the_window() {
+    with_globals(|| {
+        // Large enough for the text to stay at its largest scale with and without
+        // the band: both windows then have the same plan under it.
+        let (width, height) = (3440.0, 1500.0);
+        let mut failed = cadran_at(width, height);
+        drop(failed.update(Message::EditPath));
+        drop(failed.update(Message::TypePath("/nowhere/that/is/not/there".into())));
+        drop(failed.update(Message::GoToPath));
+        let room = crate::screens::page_size(&failed).height;
+        let taken = (height - room).round();
+        assert!(taken > 20.0, "the error takes a band: {taken}");
+        let moved = at_one(&failed, "error-moves-the-window");
+        let plain = at_one(&cadran_at(width, height - taken), "error-without-it");
+        // The crown, the corners of the dial and the bin, under the band.
+        let (line, band) = (width as usize * 4, taken as usize);
+        let mut far = 0;
+        let mut seen = 0;
+        for y in (150..1100).step_by(3) {
+            for x in (30..1600).step_by(3) {
+                let a = &moved[(y + band) * line + x * 4..][..3];
+                let b = &plain[y * line + x * 4..][..3];
+                seen += 1;
+                if a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 40) {
+                    far += 1;
+                }
+            }
+        }
+        assert!(far * 100 < seen, "{far} of {seen} pixels are elsewhere");
+    });
+}
+
 /// The four pictures of the README, in English: the dial of the mock-ups, a day of
 /// the past, what can go with two ticked, identical files with two groups ticked.
 #[test]

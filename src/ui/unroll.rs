@@ -157,7 +157,7 @@ pub fn ruler<'a, Message: Clone + 'a>(
             });
         }
     })
-    .under(move |renderer: &mut Renderer, _bounds, _status| {
+    .under(move |renderer: &mut Renderer, shown, _status| {
         let handle = metal::picture(key, || {
             let mut sheet = Sheet::new(
                 tones,
@@ -204,7 +204,13 @@ pub fn ruler<'a, Message: Clone + 'a>(
             }
             sheet
         });
-        metal::show(renderer, &handle, area, 1.0);
+        // Painted in the plan's place: the window may have moved the ruler.
+        metal::show(
+            renderer,
+            &handle,
+            area + (shown.position() - at.position()),
+            1.0,
+        );
     })
     .width(at.width)
     .height(at.height);

@@ -454,16 +454,20 @@ fn tip_of(look: &Look, word: &str, more: &str) -> Tip {
     }
 }
 
-/// The plates of a key in a state: its face, then the hover face over it.
+/// The plates of a key in a state: its face, then the hover face over it. `placed`
+/// is where the plan puts the key: the window may have moved it (an error takes a
+/// band at the top), and the pictures, painted in the plan's places, move with it.
 fn key_plates(
     look: &Look,
     shape: Shape,
     centre: Point,
     area: Rectangle,
+    placed: Rectangle,
     face: Face,
 ) -> impl Fn(&mut iced::Renderer, Rectangle, Status) + use<> {
     let look = *look;
-    move |renderer, _bounds, status| {
+    move |renderer, bounds, status| {
+        let shown = area + (bounds.position() - placed.position());
         let tones = look.tones;
         let flat = look.strong;
         let scale = metal::scale();
@@ -483,7 +487,7 @@ fn key_plates(
                 sheet.paint(&shape, tones.face(state), paint);
                 sheet
             });
-            metal::show(renderer, &handle, area, opacity);
+            metal::show(renderer, &handle, shown, opacity);
         };
         let state = match face {
             Face::Off => Face::Off,
@@ -576,7 +580,7 @@ fn crown_key<'a, Message: Clone + 'a>(
     .shape(move |point| {
         hit.distance(centre.x, centre.y, point.x + bounds.x, point.y + bounds.y) <= 0.0
     })
-    .under(key_plates(&look, shape, ring.centre, area, face))
+    .under(key_plates(&look, shape, ring.centre, area, bounds, face))
     .on_press_maybe(key.message)
     .width(bounds.width)
     .height(bounds.height);
@@ -843,7 +847,7 @@ fn box_key<'a, Message: Clone + 'a>(
             plate_ring(frame, &look, 7.0);
         }
     })
-    .under(key_plates(&look, shape, centre, area, face))
+    .under(key_plates(&look, shape, centre, area, bounds, face))
     .on_press_maybe(key.message)
     .width(bounds.width)
     .height(bounds.height);

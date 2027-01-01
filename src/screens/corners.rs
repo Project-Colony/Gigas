@@ -437,7 +437,10 @@ fn bin<'a>(app: &App, look: &Look, corners: &Corners) -> Element<'a, Message> {
             plate_ring(frame, &look, 10.0);
         }
     })
-    .under(move |renderer, _bounds, status| {
+    .under(move |renderer, shown, status| {
+        // Painted in the plan's place; the window may have moved the bin (an error
+        // takes a band at the top).
+        let picture = picture + (shown.position() - bounds.position());
         let flat = look.strong;
         let scale = metal::scale();
         let state = if off {
