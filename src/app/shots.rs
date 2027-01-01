@@ -932,6 +932,245 @@ fn shots_of_the_cadran_lists() {
     });
 }
 
+/// The windows the cadran is drawn in: the three of the mock-ups, the usual screens,
+/// halves and quarters of them, and the smallest window.
+const SIZES: [(f32, f32); 10] = [
+    (2540.0, 1400.0),
+    (1920.0, 1080.0),
+    (3440.0, 1440.0),
+    (1270.0, 1400.0),
+    (1270.0, 700.0),
+    (1160.0, 560.0),
+    (960.0, 540.0),
+    (760.0, 1200.0),
+    (400.0, 640.0),
+    (360.0, 320.0),
+];
+
+/// The cadran and its list in every window of `SIZES`, and at 168 % in four of them.
+#[test]
+fn shots_of_the_cadran_at_every_size() {
+    with_globals(|| {
+        for (width, height) in SIZES {
+            at_one(
+                &cadran_at(width, height),
+                &format!("cadran-{width}x{height}"),
+            );
+        }
+        for (width, height) in [
+            (1920.0, 1080.0),
+            (3440.0, 1440.0),
+            (1160.0, 560.0),
+            (960.0, 540.0),
+            (760.0, 1200.0),
+        ] {
+            let name = format!("cadran-list-{width}x{height}");
+            at_one(&listed_at(width, height), &name);
+        }
+        for (width, height) in [
+            (1920.0, 1080.0),
+            (1270.0, 1400.0),
+            (960.0, 540.0),
+            (400.0, 640.0),
+        ] {
+            let name = format!("cadran-{width}x{height}-168");
+            at_one(&change(cadran_at(width, height), LARGE), &name);
+        }
+        crate::preferences::Prefs::default().standard.apply();
+    });
+}
+
+/// The mean light of a picture's pixels, from 0 (black) to 1 (white).
+fn lightness(pixels: &[u8]) -> f32 {
+    let sum: u64 = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| u64::from(pixel[0]) + u64::from(pixel[1]) + u64::from(pixel[2]))
+        .sum();
+    sum as f32 / (pixels.len() / 4 * 3 * 255) as f32
+}
+
+/// Every light theme of colony-ui draws a light window, in the stacked form of
+/// half.png, which has the crown, the dial, the bin and the page.
+#[test]
+fn shots_of_the_light_themes() {
+    with_globals(|| {
+        let mut count = 0;
+        for family in colony_ui::theme::THEME_FAMILIES {
+            for variant in family.variants.iter().filter(|variant| variant.is_light()) {
+                let app = change(
+                    cadran_at(1270.0, 1400.0),
+                    [Change::Theme {
+                        family: family.key,
+                        variant: variant.key,
+                    }],
+                );
+                let name = format!("cadran-light-{}-{}", family.key, variant.key);
+                let light = lightness(&at_one(&app, &name));
+                assert!(light > 0.55, "{name}: {light}");
+                count += 1;
+            }
+        }
+        assert_eq!(count, 23, "the light themes of colony-ui");
+        crate::preferences::Prefs::default().standard.apply();
+        let dark = lightness(&at_one(&cadran_at(1270.0, 1400.0), "cadran-half"));
+        assert!(dark < 0.3, "Lily is dark: {dark}");
+    });
+}
+
+/// The other eyes: the dyslexia font, the cold themes, high contrast on pages and on
+/// a light theme, the names of the keys at 168 % under the pointer and the keyboard,
+/// the effects off, and the pages in English.
+#[test]
+fn shots_of_the_cadran_for_every_eye() {
+    with_globals(|| {
+        let letters = [Change::DyslexiaFont(true)];
+        at_one(
+            &change(cadran_at(2540.0, 1400.0), letters),
+            "cadran-dyslexia",
+        );
+        at_one(
+            &change(listed_at(2540.0, 1400.0), letters),
+            "cadran-list-dyslexia",
+        );
+        at_one(
+            &change(cadran_at(1270.0, 700.0), letters),
+            "cadran-short-dyslexia",
+        );
+        crate::preferences::Prefs::default().standard.apply();
+
+        for (family, variant, name) in [
+            ("tokyonight", "night", "cadran-cold-tokyonight"),
+            ("nord", "dark", "cadran-cold-nord-list"),
+        ] {
+            let theme = [Change::Theme { family, variant }];
+            let app = if name.ends_with("list") {
+                listed_at(2540.0, 1400.0)
+            } else {
+                cadran_at(2540.0, 1400.0)
+            };
+            at_one(&change(app, theme), name);
+        }
+        let nord = [Change::Theme {
+            family: "nord",
+            variant: "dark",
+        }];
+        let go = change(cadran_at(2540.0, 1400.0), nord);
+        at_one(&with(go, [Message::ShowAllCaches]), "cadran-cold-nord-go");
+        crate::preferences::Prefs::default().standard.apply();
+
+        let strong = [Change::HighContrast(true)];
+        let go = change(cadran_at(2540.0, 1400.0), strong);
+        at_one(
+            &with(go, [Message::ShowAllCaches]),
+            "cadran-high-contrast-go",
+        );
+        let past = change(cadran_at(2540.0, 1400.0), strong);
+        at_one(
+            &with(past, [Message::TravelTo(3)]),
+            "cadran-high-contrast-past",
+        );
+        let light = [
+            Change::Theme {
+                family: "parchment",
+                variant: "light",
+            },
+            Change::HighContrast(true),
+        ];
+        at_one(
+            &change(cadran_at(2540.0, 1400.0), light),
+            "cadran-high-contrast-light",
+        );
+        crate::preferences::Prefs::default().standard.apply();
+
+        // At 168 % the keys show their icons only and tell their names in a tip.
+        let large = change(cadran_at(2540.0, 1400.0), LARGE);
+        let look = crate::ui::Look::current(large.window);
+        let plan = crate::ui::Plan::new(large.window, &look);
+        let crate::ui::crown::Places::Rail(keys) =
+            crate::ui::crown::places(&look, plan.circle, plan.radius, plan.keys)
+        else {
+            panic!("at 168 % the keys are a rail");
+        };
+        let key = keys[1].center();
+        let mut window = Window::new(&large);
+        window.point_at(key);
+        window.save_at("cadran-168-tip-hover", 1.0);
+        let mut window = Window::new(&large);
+        (0..7).for_each(|_| window.tab());
+        window.save_at("cadran-168-tip-focus", 1.0);
+        // Without effects, and with the matter painted above, the two frames differ by
+        // the tip only.
+        let calm = change(large, [Change::Animations(false)]);
+        let under_the_pointer = |after: u64| {
+            let mut window = Window::new(&calm);
+            window.point_at(key);
+            let start = Instant::now();
+            window.frame(start);
+            window.frame(start + Duration::from_millis(after));
+            window.save_now(&format!("cadran-168-tip-after-{after}"), 1.0)
+        };
+        let before = under_the_pointer(200);
+        assert!(
+            before != under_the_pointer(400),
+            "the tip shows after a moment under the pointer"
+        );
+        crate::preferences::Prefs::default().standard.apply();
+
+        let still = [Change::Animations(false)];
+        at_one(
+            &change(listed_at(2540.0, 1400.0), still),
+            "cadran-effects-off-list",
+        );
+        crate::preferences::Prefs::default().standard.apply();
+
+        set_locale(Locale::En);
+        at_one(&cadran_at(1270.0, 1400.0), "cadran-english-half");
+        at_one(&cadran_at(1270.0, 700.0), "cadran-english-short");
+        let mut bin = cadran_at(2540.0, 1400.0);
+        let items = ["Jeux/Skyrim", ".cache/paru"].map(|path| node(&bin, path));
+        bin = with(bin, [Message::SetAside(items.to_vec()), Message::ShowBin]);
+        at_one(&bin, "cadran-english-bin");
+        set_locale(Locale::Fr);
+    });
+}
+
+/// The four pictures of the README, in English: the dial of the mock-ups, a day of
+/// the past, what can go with two ticked, identical files with two groups ticked.
+#[test]
+fn shots_for_the_readme() {
+    with_globals(|| {
+        set_locale(Locale::En);
+        at_one(&cadran_at(2540.0, 1400.0), "readme-circle");
+        let past = with(cadran_at(2540.0, 1400.0), [Message::TravelTo(3)]);
+        at_one(&past, "readme-past");
+        let mut go = cadran_at(2540.0, 1400.0);
+        let gigas = node(&go, ".cache/colony-builds/Gigas-target");
+        let paru = node(&go, ".cache/paru/clone");
+        go = with(
+            go,
+            [
+                Message::ShowAllCaches,
+                Message::Tick(gigas),
+                Message::Tick(paru),
+            ],
+        );
+        at_one(&go, "readme-what-can-go");
+        let copies = sized(copies_found("btrfs"), 2540.0, 1400.0);
+        let ticked: Vec<Message> = explorer(&copies)
+            .copies
+            .results()
+            .map(|results| results.found.groups.iter().take(2))
+            .into_iter()
+            .flatten()
+            .map(|group| Message::Copies(Ask::TickGroup(group.number)))
+            .collect();
+        at_one(&with(copies, ticked), "readme-copies");
+        set_locale(Locale::Fr);
+    });
+}
+
 #[test]
 fn shots_of_the_accessibility() {
     with_globals(|| {
